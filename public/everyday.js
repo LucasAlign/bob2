@@ -1,0 +1,665 @@
+const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
+
+import { grantPrefill, organizationOptions, organizations } from './grants.js';
+
+export function emailFrom(request) {
+  const normalized = request.replace(/\bat sign\b/gi, '@')
+    .replace(/([\w.+-]+)\s+at\s+([\w-]+)\s+dot\s+([\w-]+)/gi, '$1@$2.$3')
+    .replace(/\s*@\s*/g, '@')
+    .replace(/(@[\w.-]+)\s+dot\s+([\w-]+)/gi, '$1.$2');
+  const matches = [...new Set((normalized.match(new RegExp(emailPattern.source, 'gi')) ?? []).map(value => value.toLowerCase()))];
+  return matches.length === 1 ? matches[0] : '';
+}
+
+export function eventTiming(phrase, now = new Date()) {
+  const iso = phrase.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const weekday = days.findIndex(day => new RegExp('\\b' + day + '\\b', 'i').test(phrase));
+  const date = new Date(now);
+  let day;
+  if (iso && Number.isFinite(Date.parse(iso)) && new Date(iso).toISOString().slice(0, 10) === iso) day = iso;
+  else if (weekday >= 0 || /\b(today|tomorrow)\b/i.test(phrase)) {
+    const offset = weekday >= 0 ? ((weekday - date.getDay() + 7) % 7 || (/\bnext\b/i.test(phrase) ? 7 : 0)) : /tomorrow/i.test(phrase) ? 1 : 0;
+    date.setDate(date.getDate() + offset);
+    day = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  }
+  const clock = phrase.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i);
+  const twentyFour = phrase.match(/\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b/);
+  let minute;
+  if (clock && +clock[1] >= 1 && +clock[1] <= 12) minute = (+clock[1] % 12 + (/^p/i.test(clock[3]) ? 12 : 0)) * 60 + Number(clock[2] ?? 0);
+  else if (twentyFour) minute = +twentyFour[1] * 60 + +twentyFour[2];
+  else if (/\bnoon\b/i.test(phrase)) minute = 720;
+  return { day, minute };
+}
+
+export function intentFor(request, now = new Date()) {
+  const phrase = request.trim();
+  const recipient = emailFrom(phrase);
+  const teaching = phrase.match(/^when i say\s+(.+?),?\s+(?:i mean|remember that i mean)\s+(.+?)[.!?]?$/i);
+  if (teaching) {
+    const unquote = part => part.trim().replace(/^["“]|["”]$/g, '').trim();
+    return { kind: 'teach', phrase: unquote(teaching[1]), meaning: unquote(teaching[2]) };
+  }
+  if (/^teach (?:bob |you )?(?:a |my )?phrase[.!?]?$/i.test(phrase)) return { kind: 'teach' };
+  if (/^(?:show|list|open)(?: me)? (?:my )?(?:learned|remembered) phrases[.!?]?$/i.test(phrase)) return { kind: 'phrases' };
+  const grant = /\b(?:grant applications?|grant forms?|apply for (?:a |the )?grant|(?:train|teach)\b.+\b(?:organizations?|nonprofits?)|organi[sz]ation profiles?)\b/i.test(phrase);
+  const publicUrl = phrase.match(/https?:\/\/[^\s<>"“”]+/i)?.[0];
+  const browse = /^(?:(?:can|could|would) you |please |hey bob[, ]+)*(?:open|inspect|visit|browse|show me|go to)\s+(?:(?:the |a |this )?(?:website|web ?page|public page|link|form)\b|https?:\/\/)/i.test(phrase);
+  if (publicUrl && (grant || browse || publicUrl === phrase)) return { kind: 'public-page', url: publicUrl };
+  if (/\b(?:help(?: me)?(?: to)? fill(?: out| in)?|auto[ -]?fill|fill(?: out| in)?|help me with)\s+(?:this|the open|my open)\s+grant\b/i.test(phrase) ||
+      /\b(?:auto[ -]?fill|fill(?: out| in)?)\b.+\bgrant\b.+\b(?:this|the|my) tab\b/i.test(phrase)) return { kind: 'live-grant' };
+  if (grant) return { kind: 'view', view: 'grants' };
+  if (browse) return { kind: 'public-page' };
+  if (/\bbrowser registration\b/i.test(phrase) || /\b(?:find|open|fill(?: out)?|try|help(?: me)? with)\b.+\bregistration form\b/i.test(phrase)) {
+    const name = phrase.match(/(?:\bname\s*[:=]\s*|\bname is\s+)([^,;\n]+?)(?=\s+(?:and )?email\b|[,;\n]|$)/i)?.[1]?.trim();
+    return { kind: 'browser', name, recipient, session: /\bafternoon\b/i.test(phrase) ? 'afternoon' : 'morning' };
+  }
+  if (/\bproposal\b/i.test(phrase) && /\bfollow[ -]?up\b/i.test(phrase)) {
+    const name = phrase.match(/(?:called|named|file name contains)\s+["“]?([^"”,]+?)(?=\s+(?:and|then|for|to)\b|[.!?]?$)/i);
+    return { kind: 'proposal', recipient, keyword: name?.[1].trim() ?? 'proposal' };
+  }
+  if (/\b(draft|compose|write|send|email|e-mail)\b/i.test(phrase) &&
+      /\b(email|e-mail|message|write to)\b/i.test(phrase)) {
+    const message = phrase.match(/\b(?:saying|say|with the message|tell (?:him|her|them)(?: that)?)\s+(.+)/is)?.[1] ?? '';
+    const topic = phrase.match(/\b(?:subject(?: line)?(?: is| should be)?|about)\s*[:]?\s*(.+?)(?=\s+(?:saying|with the message|tell (?:him|her|them))\b|$)/is)?.[1] ?? '';
+    return { kind: 'email', recipient, subject: topic.slice(0, 160), body: message };
+  }
+  const command = phrase.replace(/^(?:(?:can|could|would) you |please |hey bob[, ]+)+/i, '').replace(/[?!.]+$/, '');
+  if (/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(?:bob(?:’s|'s) )?(?:file manager|file explorer|windows explorer|shared folder|files folder|bob folder)$/i.test(command)) return { kind: 'folder' };
+  const tools = { calendar: 'calendar', 'quick links': 'shortcuts', shortcuts: 'shortcuts', 'saved work': 'saved', 'saved drafts': 'saved', connections: 'connections', settings: 'connections' };
+  const openTool = command.match(/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(.+)$/i)?.[1]?.toLowerCase();
+  if (openTool && Object.hasOwn(tools, openTool)) return { kind: 'view', view: tools[openTool] };
+  if (openTool && ['gmail', 'google calendar', 'mail', 'notes'].includes(openTool)) {
+    const name = { gmail: 'Email', 'google calendar': 'Calendar', mail: 'Email', notes: 'Notes' }[openTool];
+    return { kind: 'shortcut', name };
+  }
+  const namedShortcut = command.match(/^open\s+(?:my\s+)?(.+?)\s+shortcut$/i)?.[1];
+  if (namedShortcut) return { kind: 'shortcut', name: namedShortcut };
+  const edit = command.match(/^(?:edit|move|reschedule)\s+(?:the |my )?(.+?)(?:\s+to\s+(.+))?$/i);
+  if (edit) {
+    const title = edit[1].replace(/^event\s+(?:called|named)\s+/i, '').replace(/["“”]/g, '').trim();
+    return { kind: 'event-edit', title, ...eventTiming(edit[2] ?? '', now) };
+  }
+  const create = command.match(/^(?:schedule|add|create|put|set up|book)\s+(.+)$/i);
+  if (create && (/^(?:schedule|book)\b/i.test(command) || /\b(event|appointment|meeting|on (?:my |the )?calendar)\b/i.test(command))) {
+    const title = create[1].replace(/^(?:(?:a|an|the)\s+)?event(?:\s+(?:called|named))?\b\s*/i, '')
+      .replace(/\s+on (?:my |the )?calendar\b/ig, '')
+      .replace(/(?:^|\s+)(?:on |for )?(?:today|tomorrow|(?:next |this )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|\d{4}-\d{2}-\d{2})\b.*$/i, '')
+      .replace(/\s+at\s+(?:noon|\d.+)$/i, '').replace(/^(?:a|an)\s+/i, '').trim();
+    return { kind: 'event', title, ...eventTiming(command, now) };
+  }
+  if (/\b(calendar|schedule|meetings?|appointments?|agenda|upcoming|coming up|on my day|what.+ tomorrow|what.+ today)\b/i.test(phrase) &&
+      !/\b(find|open|locate)\b.+\b(file|spreadsheet|document|photo)\b/i.test(phrase)) {
+    const period = /\btomorrow\b/i.test(phrase) ? 'tomorrow' : /\btoday\b/i.test(phrase) ? 'today' :
+      /\bweek\b/i.test(phrase) ? 'week' : 'next';
+    return { kind: 'brief', period };
+  }
+  const file = phrase.match(/\b(find|open|locate|look for|show me|bring up|pull up)\b\s*(.*)/i);
+  if (file) {
+    const recent = /\byesterday\b/i.test(file[2]) ? 'yesterday' : null;
+    const quoted = file[2].match(/["“]([^"”]+)["”]/)?.[1];
+    let keyword = quoted ?? file[2].replace(/[?!.,]+$/, '')
+      .replace(/^(?:(?:the|my|a|an|latest|newest|recent)\s+)+/i, '')
+      .replace(/\s+(?:(?:that )?I (?:worked on|edited|used)|from|on)?\s*yesterday\b.*$/i, '')
+      .replace(/\s+(?:on my (?:computer|pc)|for me|please|in (?:Word|Excel|PowerPoint))(?:\s*[,!.]*)$/i, '')
+      .replace(/^(?:file|document|spreadsheet|photo|presentation)\s+(?:called|named)\s+/i, '').trim();
+    if (!quoted) keyword = keyword.replace(/\s+(?:file|spreadsheet|document|photo|presentation)$/i, '');
+    if (/^(files?|stuff|something)$/i.test(keyword)) keyword = '';
+    if (/^(spreadsheets|photos|documents|presentations)$/i.test(keyword)) keyword = keyword.toLowerCase().slice(0, -1);
+    return { kind: 'files', keyword: keyword.slice(0, 120), recent, open: /^(open|bring up|pull up)$/i.test(file[1]) };
+  }
+  return { kind: 'unknown' };
+}
+
+const periods = { today: 'today', tomorrow: 'tomorrow', week: 'over the next seven days', next: 'coming up next' };
+
+export async function waitForWindows(api, id) {
+  const end = Date.now() + 65000;
+  while (Date.now() < end) {
+    const { result } = await api('search?id=' + encodeURIComponent(id));
+    if (result?.error) throw new Error(result.error);
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('Windows took too long to respond.');
+}
+
+const phrasingKey = 'bob-learned-phrases-v1';
+const normalizePhrase = value => value.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+
+function rememberedPhrases() {
+  try {
+    const entries = JSON.parse(localStorage.getItem(phrasingKey));
+    return Array.isArray(entries) ? entries.filter(row => typeof row?.phrase === 'string' && typeof row.meaning === 'string') : [];
+  } catch { return []; }
+}
+
+export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, modelEnabled, submitProposal, openLiveGrant }) {
+  function make(tag, label) {
+    const node = document.createElement(tag);
+    if (label) node.textContent = label;
+    return node;
+  }
+  const content = $('answer-content');
+  const status = $('answer-status');
+  const demoMode = () => $('demo').checked;
+  let followUp;
+
+  async function interpret(request, drafting = false) {
+    if (!modelEnabled()) return null;
+    try {
+      const { intent } = await api('interpret', { request, drafting });
+      return intent?.kind === 'unknown' ? null : intent;
+    } catch { return null; }
+  }
+
+  function say(text) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }
+
+  function answer(message, ...nodes) {
+    $('answer').hidden = false;
+    status.textContent = message;
+    content.replaceChildren(...nodes);
+  }
+
+  function readAloud(message) {
+    return button('Read aloud', () => say(message));
+  }
+
+  function button(label, handler) {
+    const result = make('button', label);
+    result.type = 'button';
+    result.className = 'quiet';
+    result.addEventListener('click', handler);
+    return result;
+  }
+
+  function field(parent, label, options = {}) {
+    const wrapper = make('label', label);
+    const input = make(options.multiline ? 'textarea' : 'input');
+    if (options.multiline) input.rows = 7;
+    else input.type = options.type ?? 'text';
+    input.value = options.value ?? '';
+    input.required = true;
+    input.maxLength = options.maxLength ?? 120;
+    wrapper.append(input);
+    parent.append(wrapper);
+    return input;
+  }
+
+  function submitButton(form, label) {
+    const submit = make('button', label);
+    submit.className = 'primary';
+    submit.type = 'submit';
+    form.append(submit);
+    return submit;
+  }
+
+  function showError(error) {
+    $('answer').hidden = false;
+    status.textContent = error.message;
+    if (/connect|pair/i.test(error.message) && !content.querySelector('[data-connections]')) {
+      const setup = button('Open Connections', () => openView('connections'));
+      setup.dataset.connections = '';
+      content.append(setup);
+    }
+  }
+
+  function showFilePrompt(intent, message, voice) {
+    const form = make('form');
+    const query = field(form, 'File name or type', { value: intent.keyword });
+    const submit = submitButton(form, 'Search Windows');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      try { await files({ ...intent, keyword: query.value }); }
+      catch (error) { showError(error); }
+      finally { submit.disabled = false; }
+    });
+    answer(message, form);
+    followUp = async reply => files({ ...intent, keyword: reply.trim().replace(/[.!?]$/, '') });
+    query.focus();
+    if (voice) say(message);
+  }
+
+  async function files(intent, voice = false) {
+    if (!intent.keyword && !intent.recent) {
+      return showFilePrompt(intent, 'What file should I look for?', voice);
+    }
+    answer('Searching your shared folder on Windows…');
+    const { id } = await api('files', { keyword: intent.keyword, recent: intent.recent });
+    const result = await waitForWindows(api, id);
+    if (!result.files.length) return showFilePrompt(intent, 'I couldn’t find a match in the shared folder. Try another name.', voice);
+    const list = make('ul');
+    list.className = 'results';
+    for (const file of result.files) {
+      const row = make('li');
+      const name = make('strong', file.name);
+      const meta = make('small', [file.folder, 'Edited ' + new Date(file.modified).toLocaleDateString()].filter(Boolean).join(' · '));
+      const open = button('Open on Windows', async () => {
+        open.disabled = true;
+        status.textContent = 'Opening ' + file.name + '…';
+        try {
+          const job = await api('open-file', { id, fileId: file.id });
+          await waitForWindows(api, job.id);
+          status.textContent = 'Opened ' + file.name + ' on Windows.';
+        } catch (error) { showError(error); }
+        finally { open.disabled = false; }
+      });
+      open.setAttribute('aria-label', 'Open ' + file.name + ' on Windows');
+      const details = make('div');
+      details.append(name, meta);
+      row.append(details, open);
+      list.append(row);
+    }
+    const count = result.files.length;
+    answer(count === 1 ? (intent.open ? 'I found one match. Open it below.' : 'I found one match.') :
+      'I found ' + count + ' matches. Choose the file you want.', list);
+  }
+
+  async function brief(intent, voice) {
+    answer('Checking what’s coming up…');
+    const result = await api('brief', {
+      demo: demoMode(), period: intent.period, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    const items = make('ul');
+    items.className = 'results';
+    const spoken = [];
+    const date = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const dateTime = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    for (const event of result.events) {
+      const when = event.date ? date.format(new Date(event.date)) + ', all day' : dateTime.format(new Date(event.dateTime));
+      const row = make('li');
+      row.append(make('strong', event.title), make('span', when));
+      items.append(row);
+      spoken.push(event.title + ', ' + when + '.');
+    }
+    const heading = result.events.length
+      ? (result.demo ? 'On your demo calendar ' : 'On your calendar ') + periods[result.period] + '.'
+      : 'There are no calendar events ' + periods[result.period] + '.';
+    const nodes = result.events.length ? [items] : [];
+    if (result.tasks.length) {
+      const tasks = make('ul');
+      for (const task of result.tasks) tasks.append(make('li', task.title));
+      nodes.push(make('h3', 'Recently saved'), tasks);
+    }
+    const summary = heading + ' ' + spoken.join(' ');
+    if (window.speechSynthesis) nodes.push(readAloud(summary));
+    answer(heading, ...nodes);
+    if (voice) say(summary);
+  }
+
+  function calendarEditor(intent, event) {
+    openView('calendar');
+    prepareEvent({ ...intent, event });
+  }
+
+  async function editCalendarEvent(intent) {
+    answer('Looking for that event…');
+    const result = await api('brief', {
+      demo: demoMode(), period: 'home', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    const query = intent.title.toLowerCase();
+    const matches = result.events.filter(event => event.title.toLowerCase().includes(query));
+    if (!matches.length) return answer('I couldn’t find that event in the next 30 days. Try its title or open the calendar.',
+      button('Open Calendar', () => openView('calendar')));
+    const choices = matches.map(event => {
+      const date = event.date || new Date(event.dateTime).toLocaleString();
+      return button(event.title + ' · ' + date, () => calendarEditor(intent, event));
+    });
+    answer('Choose the event to review.', ...choices);
+  }
+
+  function shortcut(name) {
+    const link = getShortcut(name);
+    if (!link) return answer('That shortcut isn’t set up yet.', button('Open Quick links', () => openView('shortcuts')));
+    const launch = make('a', 'Open ' + link.name);
+    launch.className = 'action-link';
+    launch.href = link.url;
+    launch.target = '_blank';
+    launch.rel = 'noopener noreferrer';
+    answer('Your shortcut is ready.', launch);
+  }
+
+  function teach(meaning = '', phrase = '') {
+    const form = make('form');
+    const original = field(form, 'When I say', { value: phrase, maxLength: 120 });
+    const action = field(form, 'I mean', { value: meaning, maxLength: 300 });
+    submitButton(form, 'Remember phrase');
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const wording = original.value.trim();
+      const request = action.value.trim();
+      if (!wording || !request || ['unknown', 'teach', 'phrases'].includes(intentFor(request).kind) ||
+          ['teach', 'phrases'].includes(intentFor(wording).kind)) {
+        status.textContent = 'Enter a phrase and a request Bob can already handle, such as “Open my calendar.”';
+        return;
+      }
+      try {
+        const phrases = rememberedPhrases().filter(entry => normalizePhrase(entry.phrase) !== normalizePhrase(wording));
+        phrases.push({ phrase: wording, meaning: request });
+        localStorage.setItem(phrasingKey, JSON.stringify(phrases.slice(-40)));
+        answer('I’ll remember “' + wording + '” on this browser.', button('View remembered phrases', showPhrases));
+      } catch { status.textContent = 'This browser could not save the phrase.'; }
+    });
+    answer('Teach Bob what your wording means.', form);
+    if (!phrase) original.focus();
+  }
+
+  function showPhrases() {
+    const entries = rememberedPhrases();
+    const list = make('ul');
+    list.className = 'results';
+    for (const entry of entries) {
+      const row = make('li');
+      row.append(make('span', entry.phrase + ' → ' + entry.meaning), button('Forget', () => {
+        try {
+          localStorage.setItem(phrasingKey, JSON.stringify(rememberedPhrases().filter(other => other.phrase !== entry.phrase)));
+          showPhrases();
+        } catch { status.textContent = 'This browser could not remove the phrase.'; }
+      }));
+      list.append(row);
+    }
+    answer(entries.length ? 'Phrases remembered on this browser.' : 'Bob hasn’t learned any phrases on this browser yet.',
+      list, button('Teach a phrase', () => teach()));
+  }
+
+  function browserRegistration(intent) {
+    const form = make('form');
+    const name = field(form, 'Full name', { value: intent.name || 'Jamie Example', maxLength: 100 });
+    const email = field(form, 'Email address', { type: 'email', value: intent.recipient || 'jamie@example.com', maxLength: 254 });
+    const wrapper = make('label', 'Workshop session');
+    const slot = make('select');
+    for (const [value, title] of [['morning', 'Morning'], ['afternoon', 'Afternoon']]) {
+      const option = make('option', title);
+      option.value = value;
+      slot.append(option);
+    }
+    slot.value = intent.session;
+    wrapper.append(slot);
+    form.append(wrapper);
+    const start = submitButton(form, 'Fill practice form');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      start.disabled = true;
+      $('ask').disabled = true;
+      let stop;
+      try {
+        status.textContent = 'Starting the practice browser…';
+        const { id } = await api('browser/start', { name: name.value, email: email.value, session: slot.value });
+        stop = button('Stop browser', async () => {
+          stop.disabled = true;
+          try { await api('browser/stop', { id }); }
+          catch (error) { status.textContent = error.message; stop.disabled = false; }
+        });
+        answer('Starting the practice browser…', stop);
+        const deadline = Date.now() + 35000;
+        while (Date.now() < deadline) {
+          const run = await api('browser/status?id=' + encodeURIComponent(id));
+          status.textContent = run.message;
+          if (run.state === 'ready') {
+            const review = make('dl');
+            for (const [label, value] of [['Full name', run.values.name], ['Email address', run.values.email],
+              ['Session', run.values.session === 'morning' ? 'Morning' : 'Afternoon']]) {
+              review.append(make('dt', label), make('dd', value));
+            }
+            const preview = make('img');
+            preview.className = 'browser-preview';
+            preview.src = '/api/browser/preview?id=' + encodeURIComponent(id);
+            preview.alt = 'Practice registration form after Bob filled it in';
+            answer('Ready for review. Bob stopped before submitting.', review, preview,
+              button('Try again', () => browserRegistration(intent)), button('Teach a phrase for this', () => teach('Try browser registration')));
+            return;
+          }
+          if (run.state !== 'running') {
+            answer(run.message, button('Try again', () => browserRegistration(intent)));
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        answer('The practice browser took too long.', button('Try again', () => browserRegistration(intent)));
+      } catch (error) {
+        answer(error.message, form);
+      } finally {
+        start.disabled = false;
+        $('ask').disabled = false;
+      }
+    });
+    answer('Try a workshop registration on a practice website. You can change these sample details.', form);
+  }
+
+  async function runPublicBrowser(path, payload, onReady, onRetry) {
+    $('ask').disabled = true;
+    try {
+      answer('Starting the browser preview…');
+      const { id } = await api(path, payload);
+      const stop = button('Stop browser', async () => {
+        stop.disabled = true;
+        try { await api('browser/stop', { id }); }
+        catch (error) { status.textContent = error.message; stop.disabled = false; }
+      });
+      answer('Starting the browser preview…', stop);
+      const deadline = Date.now() + 35000;
+      while (Date.now() < deadline) {
+        const run = await api('browser/status?id=' + encodeURIComponent(id));
+        status.textContent = run.message;
+        if (run.state === 'ready') { onReady(run.result, id); return; }
+        if (run.state !== 'running') { onRetry(run.message); return; }
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+      onRetry('The browser took too long. Open the page again to retry.');
+    } catch (error) { onRetry(error.message); }
+    finally { $('ask').disabled = false; }
+  }
+
+  function publicPage(intent) {
+    const addressForm = make('form');
+    const address = field(addressForm, 'Public page address', { type: 'url', value: intent.url, maxLength: 2048 });
+    submitButton(addressForm, 'Inspect page');
+    let selectedProfile = intent.organization ?? '';
+    const showAddress = (message = 'Paste the address of a public HTTPS page.') => answer(message, addressForm);
+    const start = url => {
+      address.value = url;
+      return runPublicBrowser('browser/public/start', { url }, showPage, showAddress);
+    };
+    addressForm.addEventListener('submit', event => {
+      event.preventDefault();
+      start(address.value.trim());
+    });
+
+    function showPage(page, id, previousInputs = {}) {
+      const title = make('h3', page.title);
+      const link = make('a', page.url);
+      link.className = 'public-page-address';
+      link.href = page.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const nodes = [title, link];
+      if (page.text) {
+        const excerpt = make('details');
+        excerpt.append(make('summary', 'Page excerpt'), make('p', page.text));
+        nodes.push(excerpt);
+      }
+      if (page.filled) {
+        const review = make('dl');
+        for (const { label, value } of page.filled) review.append(make('dt', label), make('dd', value));
+        const preview = make('img');
+        preview.className = 'browser-preview';
+        preview.src = '/api/browser/preview?id=' + encodeURIComponent(id);
+        preview.alt = 'Application preview after filling the selected fields';
+        nodes.push(review, preview);
+      }
+      if (page.fields.length) {
+        const form = make('form');
+        const profiles = organizations();
+        const inputs = new Map();
+        if (profiles.length) {
+          const label = make('label', 'Use an organization profile');
+          const select = make('select');
+          organizationOptions(select, profiles, selectedProfile);
+          select.addEventListener('change', () => {
+            selectedProfile = select.value;
+            if ([...inputs.values()].some(input => input.value) || page.filled) {
+              showPage({ ...page, filled: undefined }, id);
+              status.textContent = 'The form was cleared when you changed organizations.';
+              $('answer-content').querySelector('select')?.focus();
+            }
+          });
+          label.append(select);
+          form.append(label, button('Use saved facts', () => {
+            const profile = profiles.find(profile => profile.id === select.value);
+            if (!profile) { select.focus(); return; }
+            let count = 0;
+            for (const [id, value] of grantPrefill(profile, page.fields)) {
+              const input = inputs.get(id);
+              if (input.value) continue;
+              input.value = value;
+              if (input.value) count++;
+            }
+            status.textContent = count ? 'Added ' + count + ' matching facts. Review the values below.' :
+              'No blank fields matched the saved facts for this organization.';
+          }));
+        }
+        form.append(make('p', 'Enter only the fields you want Bob to fill in the preview.'));
+        for (const item of page.fields) {
+          const label = make('label', item.label + (item.required ? ' (required on site)' : ''));
+          const input = make(item.choices ? 'select' : item.type === 'textarea' ? 'textarea' : 'input');
+          if (item.choices) {
+            input.append(new Option('Leave blank', ''), ...item.choices.map(choice => new Option(choice.label, choice.value)));
+          } else if (item.type === 'textarea') {
+            input.rows = 4;
+            input.maxLength = 3000;
+          } else {
+            input.type = item.type;
+            input.maxLength = 3000;
+          }
+          input.value = previousInputs[item.id] ?? '';
+          label.append(input);
+          form.append(label);
+          inputs.set(item.id, input);
+        }
+        submitButton(form, 'Fill preview');
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          const fields = Object.fromEntries([...inputs].map(([id, input]) => [id, input.value]));
+          runPublicBrowser('browser/public/fill', { id, fields }, (result, runId) => showPage(result, runId, fields),
+            error => answer(error, form, button('Reopen this page', () => start(page.url))));
+        });
+        nodes.push(form);
+      }
+      if (page.links.length) {
+        const links = make('div');
+        links.className = 'public-page-links';
+        for (const link of page.links) links.append(button('Inspect ' + link.label, () => start(link.url)));
+        nodes.push(links);
+      }
+      nodes.push(button('Open another page', () => showAddress()),
+        button('Go to Grants', () => openView('grants')));
+      answer(page.filled ? 'Preview ready for review. Open the original page to complete and submit it.' :
+        page.fields.length ? 'Bob found fields you can prepare for review.' :
+          'Bob found no supported fields on this page. Try an application link or paste the questions in Grants.', ...nodes);
+    }
+    if (intent.url) return start(intent.url);
+    showAddress();
+  }
+
+  function email(intent, voice) {
+    const demo = demoMode();
+    const form = make('form');
+    const to = field(form, 'To', { type: 'email', value: intent.recipient, maxLength: 254 });
+    const subject = field(form, 'Subject', { value: intent.subject || (intent.body ? 'Quick note' : ''), maxLength: 160 });
+    const body = field(form, 'Message', { multiline: true, value: intent.body, maxLength: 8000 });
+    const save = submitButton(form, demo ? 'Save demo draft' : 'Save Gmail draft');
+    let id;
+    let lockedRecipient;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        const recipient = to.value.trim().toLowerCase();
+        if (!id || lockedRecipient !== recipient) {
+          ({ id } = await api('prepare-email', { recipient, demo }));
+          lockedRecipient = recipient;
+        }
+        await api('commit', { id, subject: subject.value, body: body.value });
+        status.textContent = demo ? 'Demo draft saved in Bob.' : 'Draft saved to Gmail. Open Gmail when you’re ready to send it.';
+        for (const input of [to, subject, body]) input.readOnly = true;
+        refresh().catch(() => {});
+      } catch (error) {
+        showError(error);
+        save.disabled = false;
+      }
+    });
+    function updatePrompt(voice = false) {
+      const question = !to.validity.valid ? 'Who should I address the email to? Say or enter their email address.' :
+        !body.value.trim() ? 'What should the email say?' : 'Review your email before saving it as a draft.';
+      status.textContent = question;
+      followUp = !to.validity.valid || !body.value.trim() ? async (reply, spoken) => {
+        if (!to.validity.valid) to.value = emailFrom(reply);
+        else if (!body.value.trim()) {
+          status.textContent = 'Writing your draft…';
+          const draft = await interpret(reply, true);
+          if (!body.value.trim()) body.value = draft?.body || reply.trim();
+          if (!subject.value.trim()) subject.value = draft?.subject || 'Quick note';
+        }
+        updatePrompt(spoken);
+      } : null;
+      if (voice && followUp) say(question);
+    }
+    answer('', form);
+    updatePrompt(voice);
+    if (!to.value) to.focus();
+    else if (!body.value) body.focus();
+  }
+
+  let running = false;
+  return async function handle(request, { voice = false, organization } = {}) {
+    if (running || !request.trim()) return;
+    running = true;
+    $('ask').disabled = true;
+    try {
+      const learned = rememberedPhrases().find(entry => normalizePhrase(entry.phrase) === normalizePhrase(request));
+      const effectiveRequest = learned?.meaning ?? request;
+      const local = intentFor(effectiveRequest);
+      if (followUp && local.kind === 'unknown') {
+        const reply = followUp;
+        followUp = null;
+        await reply(request, voice);
+        return;
+      }
+      followUp = null;
+      const useModel = modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind);
+      if (useModel) answer('Working on your request…');
+      const assisted = useModel ? await interpret(effectiveRequest) : null;
+      const intent = assisted ? { ...assisted, ...eventTiming(assisted.when ?? ''), recipient: emailFrom(effectiveRequest) } : local;
+      if (intent.kind === 'proposal') {
+        $('answer').hidden = true;
+        submitProposal(intent);
+      } else if (intent.kind === 'files') await files(intent, voice);
+      else if (intent.kind === 'brief') await brief(intent, voice);
+      else if (intent.kind === 'email') email(intent, voice);
+      else if (intent.kind === 'view') { $('answer').hidden = true; openView(intent.view); }
+      else if (intent.kind === 'folder') {
+        answer('Opening Bob’s folder on Windows…');
+        await openFolder();
+        answer('Opened Bob’s folder in Windows Explorer.');
+      } else if (intent.kind === 'shortcut') shortcut(intent.name);
+      else if (intent.kind === 'event') { $('answer').hidden = true; calendarEditor(intent); }
+      else if (intent.kind === 'event-edit') await editCalendarEvent(intent);
+      else if (intent.kind === 'browser') browserRegistration(intent);
+      else if (intent.kind === 'public-page') await publicPage({ ...intent, organization });
+      else if (intent.kind === 'live-grant') openLiveGrant();
+      else if (intent.kind === 'teach') teach(intent.meaning, intent.phrase);
+      else if (intent.kind === 'phrases') showPhrases();
+      else answer('I’m not sure what you meant. Try asking me to find a file, open a tool, schedule an event, or draft an email.',
+        button('Teach Bob this phrase', () => teach('', request.slice(0, 120))));
+    } catch (error) { showError(error); }
+    finally {
+      running = false;
+      $('ask').disabled = false;
+    }
+  };
+}

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101111">
+  <title>Bob 2.0</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#home" data-open-view="home"><span class="mark" aria-hidden="true">B</span> Bob <span class="version">2.0</span></a>
+    <details class="tools-menu" id="tools-menu">
+      <summary>Tools</summary>
+      <nav aria-label="Bob tools">
+        <a href="#calendar" data-open-view="calendar">Calendar</a>
+        <a href="#grants" data-open-view="grants">Grants</a>
+        <a href="#shortcuts" data-open-view="shortcuts">Quick links</a>
+        <a href="#saved" data-open-view="saved">Saved work</a>
+        <a href="#connections" data-open-view="connections">Connections</a>
+      </nav>
+    </details>
+  </header>
+  <main>
+    <div id="home" data-view>
+    <section class="voice" aria-labelledby="greeting">
+      <div id="orb" class="orb" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      <h1 id="greeting">What can I help with?</h1>
+      <div class="input-area">
+        <form class="composer" id="request-form">
+          <label for="request" class="sr-only">Tell Bob what you need</label>
+          <textarea id="request" rows="2" maxlength="4000" required placeholder="Ask Bob to do something…"></textarea>
+          <div class="composer-actions">
+            <button id="mic" class="mic" type="button" aria-label="Start listening" aria-pressed="false" title="Start listening"><span class="mic-icon" aria-hidden="true"></span></button>
+            <button id="ask" type="submit" aria-label="Ask Bob" title="Ask Bob"><span class="send-icon" aria-hidden="true"></span></button>
+          </div>
+        </form>
+        <p id="voice-note" class="muted" aria-live="polite"></p>
+      </div>
+      <div class="prompt-suggestions" aria-label="Suggested requests">
+        <button class="quiet" type="button" data-request="Find the spreadsheet I worked on yesterday">Find yesterday’s spreadsheet</button>
+        <button class="quiet" type="button" data-request="What’s on my calendar tomorrow?">See what’s on tomorrow</button>
+        <button class="quiet" type="button" data-request="Draft an email about rescheduling our meeting saying I need to find a new time and asking what works for them.">Draft a rescheduling email</button>
+        <button class="quiet" type="button" data-request="Find the latest proposal and draft a follow-up">Prepare a proposal follow-up</button>
+        <button class="quiet" type="button" data-request="Try browser registration">Try a browser task</button>
+        <button class="quiet" type="button" data-request="Help me fill out a grant application">Get help with a grant</button>
+      </div>
+    </section>
+
+    <p id="request-turn" class="request-turn" hidden></p>
+    <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
+      <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
+      <p id="answer-status" role="status"></p>
+      <div id="answer-content"></div>
+    </section>
+      <details class="panel home-panel" id="proposal-panel" hidden>
+        <summary id="followup">Proposal follow-up</summary>
+        <form id="workflow">
+          <div class="fields">
+            <label>Client email<input id="recipient" type="email" autocomplete="email" required placeholder="alex@example.com"></label>
+            <label>File name contains<input id="keyword" maxlength="120" value="proposal" required></label>
+          </div>
+          <button class="primary" type="submit" id="prepare">Prepare follow-up</button>
+        </form>
+        <p id="notice" role="status"></p>
+        <form id="review" hidden>
+          <h3>Review your follow-up</h3>
+          <dl>
+            <dt>Proposal</dt><dd id="proposal"></dd>
+            <dt>Availability</dt><dd id="availability"></dd>
+            <dt>To</dt><dd id="to"></dd>
+          </dl>
+          <label>Subject<input id="subject" maxlength="160" required></label>
+          <label>Message<textarea id="message" rows="9" maxlength="8000" required></textarea></label>
+          <button class="primary" id="save" type="submit">Save draft and task</button>
+        </form>
+      </details>
+    </div>
+    <section class="panel" id="grants" data-view hidden aria-labelledby="grants-title">
+      <h2 id="grants-title">Grant applications</h2>
+      <div id="grant-workbench" class="grant-workbench" hidden>
+        <section class="grant-card" aria-labelledby="grant-profile-heading">
+          <div class="grant-actions grant-picker">
+            <label>Organization<select id="grant-profile"></select></label>
+            <button class="quiet" id="grant-new" type="button">New organization</button>
+          </div>
+          <h3 id="grant-profile-heading">Organization facts</h3>
+          <p class="muted">Save facts Bob can reuse. Each organization’s profile and saved answers stay in this browser.</p>
+          <form id="grant-profile-form">
+            <div class="fields" id="grant-facts"></div>
+            <div id="grant-narratives"></div>
+            <button class="primary" type="submit">Save organization</button>
+          </form>
+          <p id="grant-profile-status" role="status"></p>
+          <details id="grant-saved-panel" hidden>
+            <summary>Remembered grant answers</summary>
+            <ul class="grant-results" id="grant-saved"></ul>
+          </details>
+        </section>
+        <section class="grant-card" aria-labelledby="grant-draft-heading">
+          <h3 id="grant-draft-heading">Prepare answers</h3>
+          <p class="muted" id="grant-needs-profile">Save an organization to start matching questions to its facts.</p>
+          <form id="grant-answers-form" hidden>
+            <label>Paste grant questions, one per line<textarea id="grant-questions" rows="5" maxlength="20000" placeholder="What is your mission statement?" required></textarea></label>
+            <button class="primary" type="submit">Prepare answers</button>
+          </form>
+          <p id="grant-draft-status" role="status"></p>
+          <ol id="grant-results" class="grant-results"></ol>
+          <form class="grant-url-form" id="grant-url-form">
+            <label>Public grant application link<input type="url" id="grant-url" placeholder="https://…" maxlength="2048" required></label>
+            <button class="quiet" type="submit">Inspect application</button>
+          </form>
+          <p><button class="quiet" id="grant-live-open" type="button">Autofill an open tab</button></p>
+        </section>
+      </div>
+    </section>
+    <section class="panel" id="live-grant" data-view hidden aria-labelledby="live-grant-title">
+      <h2 id="live-grant-title">Autofill a grant application</h2>
+      <p>Choose the organization you’re applying for. Keep this page and the application in two tabs in the same Chrome or Edge window.</p>
+      <form id="live-grant-form">
+        <label>Organization<select id="live-grant-profile" required></select></label>
+        <button class="primary" id="live-grant-start" type="submit">Prepare autofill</button>
+      </form>
+      <p id="live-grant-status" role="status"></p>
+      <p><a href="#grants" data-open-view="grants">Manage organizations</a></p>
+      <details id="live-grant-setup">
+        <summary>Set up Bob Grant Autofill</summary>
+        <ol>
+          <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code>.</li>
+          <li>Turn on <strong>Developer mode</strong> and choose <strong>Load unpacked</strong>.</li>
+          <li>Select the <code>extension</code> folder inside the <code>bob2</code> checkout.</li>
+          <li>Reload Bob. On the application tab, open <strong>Bob Grant Autofill</strong> from your browser’s Extensions menu.</li>
+        </ol>
+      </details>
+    </section>
+    <section class="panel" id="shortcuts" data-view hidden aria-labelledby="links-title">
+      <div class="panel-heading">
+        <h2 id="links-title">Quick links</h2>
+        <button id="links-edit" class="quiet" type="button" aria-expanded="false" aria-controls="links-form">Edit links</button>
+      </div>
+      <ul id="quick-links" class="quick-links"><li><button id="file-manager" type="button">File Manager</button></li></ul>
+      <p id="file-manager-status" class="muted" role="status"></p>
+      <form id="links-form" hidden>
+        <div id="link-fields"></div>
+        <div class="link-actions">
+          <button id="link-add" class="quiet" type="button">Add link</button>
+          <button class="primary" type="submit">Save links</button>
+        </div>
+        <p id="link-error" class="muted" role="status"></p>
+      </form>
+    </section>
+    <section class="panel" id="connections" data-view hidden aria-labelledby="connections-title">
+      <h2 id="connections-title">Connections</h2>
+      <label class="check"><input id="demo" type="checkbox"> Demo mode <span>Keeps calendar events and drafts on this computer.</span></label>
+      <p id="model-status" class="muted"></p>
+      <h3>Gmail &amp; Calendar</h3>
+      <p id="google-status" class="muted"></p>
+      <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect Google Calendar</a>
+      <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Gmail and Calendar</a>
+      <button id="disconnect-google" class="quiet" type="button" hidden>Disconnect Google</button>
+      <h3>Windows companion</h3>
+      <p id="device" class="muted"></p>
+      <button id="pair" class="quiet" type="button">Pair Windows</button>
+      <button id="unpair" class="quiet" type="button" hidden>Disconnect Windows</button>
+      <div id="pairing" hidden>
+        <p><a class="action-link" href="/BobCompanion.ps1" download>Download companion</a></p>
+        <p>Run the companion in PowerShell. It will ask for a folder and this code.</p>
+        <code id="code"></code>
+        <button id="copy" class="quiet" type="button">Copy code</button>
+        <p class="muted">The code expires in five minutes.</p>
+      </div>
+      <p id="connection-message" role="status"></p>
+    </section>
+    <section class="panel calendar-panel" id="calendar" data-view hidden aria-labelledby="calendar-title">
+      <div class="calendar-toolbar">
+        <h2 id="calendar-title" tabindex="-1">Calendar</h2>
+        <div class="calendar-nav">
+          <button id="calendar-prev" class="quiet" type="button" aria-label="Previous period">‹</button>
+          <button id="calendar-today" class="quiet" type="button">Today</button>
+          <button id="calendar-next" class="quiet" type="button" aria-label="Next period">›</button>
+        </div>
+        <div class="calendar-views" aria-label="Calendar views">
+          <button id="calendar-week-view" type="button" aria-pressed="false">Week</button>
+          <button id="calendar-month-view" type="button" aria-pressed="true">30 days</button>
+        </div>
+        <button id="calendar-refresh" class="quiet" type="button">Refresh</button>
+      </div>
+      <div class="calendar-caption">
+        <h3 id="calendar-range"></h3>
+        <div class="calendar-key" aria-label="Event colors">
+          <span data-color="grape">Steel</span><span data-color="mint">Mint</span><span data-color="sky">Blue</span>
+          <span data-color="amber">Amber</span><span data-color="rose">Rose</span>
+        </div>
+      </div>
+      <p id="calendar-status" class="muted" role="status"></p>
+      <div id="calendar-grid" class="calendar-grid"></div>
+      <dialog id="event-dialog" aria-labelledby="event-heading">
+        <form id="event-form">
+          <h2 id="event-heading">Event details</h2>
+          <fieldset id="event-fields">
+            <label>Title<input id="event-title" required maxlength="180"></label>
+            <label class="check"><input id="event-all-day" type="checkbox"> All day</label>
+            <div class="fields">
+              <label>Starts<input id="event-start" required></label>
+              <label>Ends<input id="event-end" required></label>
+            </div>
+            <div class="fields">
+              <label>Location<input id="event-location" maxlength="300"></label>
+              <label>Color<select id="event-color"><option value="grape">Steel</option><option value="mint">Mint</option><option value="sky">Blue</option><option value="amber">Amber</option><option value="rose">Rose</option></select></label>
+            </div>
+            <label>Notes<textarea id="event-notes" rows="3" maxlength="4000"></textarea></label>
+          </fieldset>
+          <p id="event-error" role="status"></p>
+          <div class="event-actions">
+            <button id="event-close" class="quiet" type="button">Cancel</button>
+            <button id="event-save" class="primary" type="submit">Save event</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+
+        <section class="panel" id="saved" data-view hidden aria-labelledby="tasks-title">
+          <h2 id="tasks-title">Saved work</h2>
+          <p class="muted" id="empty">Your drafts and follow-up tasks will appear here.</p>
+          <ul id="tasks"></ul>
+        </section>
+  </main>
+</body>
+</html>

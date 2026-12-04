@@ -1,0 +1,569 @@
+import { createServer } from 'node:http';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { authorizationUrl, exchangeCode, availability, calendarBrief, googleConfigured, saveDraft, writeCalendarEvent } from './google.mjs';
+import { interpretWithModel, modelConfigured } from './model.mjs';
+import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
+import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
+
+const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
+const host = process.env.BOB_HOST ?? '127.0.0.1';
+const port = Number(process.env.BOB_PORT ?? 3210);
+const localOnly = ['127.0.0.1', '::1', 'localhost'].includes(host);
+if (!localOnly && !origin.startsWith('https:')) throw new Error('Non-loopback hosting requires an HTTPS origin.');
+
+mkdirSync(process.env.BOB_DATA ?? 'data', { recursive: true });
+const db = new DatabaseSync((process.env.BOB_DATA ?? 'data') + '/bob.sqlite');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
+    mode TEXT NOT NULL, status TEXT NOT NULL, draftId TEXT, created TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS demo_drafts (id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS demo_events (owner TEXT NOT NULL, id TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY (owner, id));
+`);
+
+const files = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
+  ['/black-walnut.jpg', ['public/black-walnut.jpg', 'image/jpeg']],
+  ['/black-leather.jpg', ['public/black-leather.jpg', 'image/jpeg']],
+  ['/polished-chrome.jpg', ['public/polished-chrome.jpg', 'image/jpeg']],
+  ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
+  ['/everyday.js', ['public/everyday.js', 'text/javascript; charset=utf-8']],
+  ['/grants.js', ['public/grants.js', 'text/javascript; charset=utf-8']],
+  ['/live-grants.js', ['public/live-grants.js', 'text/javascript; charset=utf-8']],
+  ['/extension/grant-matching.js', ['extension/grant-matching.js', 'text/javascript; charset=utf-8']],
+  ['/home.js', ['public/home.js', 'text/javascript; charset=utf-8']],
+  ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
+]);
+const browsers = new Map();
+const devices = new Map();
+const codes = new Map();
+const minutes = 60000;
+const recentModelRequests = [];
+let activeBrowserRuns = 0;
+const random = (bytes = 32) => randomBytes(bytes).toString('hex');
+const online = session => session.device && Date.now() - session.device.seen < 15000;
+const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+const problem = (status, message) => Object.assign(new Error(message), { status });
+const colors = new Set(['grape', 'mint', 'sky', 'amber', 'rose']);
+
+function validDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+function calendarZone(value) {
+  const zone = text(value, 100);
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); }
+  catch { throw problem(400, 'The browser timezone could not be read.'); }
+  return zone;
+}
+
+function calendarEvent(input) {
+  const title = text(input.title, 180);
+  if (!title) throw problem(400, 'Enter an event title.');
+  const id = text(input.id, 1024);
+  const version = text(input.version, 256);
+  if (/[\r\n]/.test(version)) throw problem(400, 'Invalid event version.');
+  const event = { id, version, title, notes: text(input.notes, 4000), location: text(input.location, 300),
+    color: colors.has(input.color) ? input.color : undefined };
+  if (input.date) {
+    if (!validDate(input.date) || !validDate(input.endDate) || input.endDate <= input.date) {
+      throw problem(400, 'The end date must follow the start date.');
+    }
+    return { ...event, date: input.date, endDate: input.endDate };
+  }
+  const start = Date.parse(input.dateTime);
+  const end = Date.parse(input.endDateTime);
+  if (typeof input.dateTime !== 'string' || typeof input.endDateTime !== 'string' ||
+      !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    throw problem(400, 'The end time must follow the start time.');
+  }
+  return { ...event, dateTime: new Date(start).toISOString(), endDateTime: new Date(end).toISOString() };
+}
+
+function demoEvents(owner) {
+  return db.prepare("SELECT event FROM demo_events WHERE owner = ? AND id NOT GLOB 'sample-*'")
+    .all(owner).map(row => JSON.parse(row.event));
+}
+
+function saveDemoEvent(owner, event) {
+  const id = event.id || randomUUID();
+  const previous = db.prepare('SELECT event FROM demo_events WHERE owner = ? AND id = ?').get(owner, id);
+  if (event.id && (!previous || id.startsWith('sample-'))) throw problem(404, 'Event not found.');
+  if (previous && JSON.parse(previous.event).version !== event.version) throw problem(409, 'The event changed. Refresh and try again.');
+  const saved = { ...event, id, version: randomUUID(), color: event.color || 'grape', editable: true };
+  db.prepare('INSERT INTO demo_events VALUES (?, ?, ?) ON CONFLICT(owner, id) DO UPDATE SET event = excluded.event')
+    .run(owner, id, JSON.stringify(saved));
+  return saved;
+}
+
+function send(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+
+async function json(req, limit = 24000) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw problem(415, 'Expected JSON.');
+  if (Number(req.headers['content-length']) > limit) throw problem(413, 'Request is too large.');
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw problem(413, 'Request is too large.');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks)) ?? {}; }
+  catch { throw problem(400, 'Invalid JSON.'); }
+}
+
+function browser(req, res, create) {
+  const id = req.headers.cookie?.match(/(?:^|;\s*)bob=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (id && db.prepare('SELECT id FROM sessions WHERE id = ?').get(id)) {
+    if (!browsers.has(id)) browsers.set(id, { id, jobs: new Map() });
+    return browsers.get(id);
+  }
+  if (!create) throw problem(401, 'Reload Bob to start a session.');
+  const session = { id: random(), jobs: new Map() };
+  db.prepare('INSERT INTO sessions VALUES (?)').run(session.id);
+  browsers.set(session.id, session);
+  res.setHeader('Set-Cookie', 'bob=' + session.id + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' +
+    (origin.startsWith('https:') ? '; Secure' : ''));
+  return session;
+}
+
+const activeToken = token => token?.expires > Date.now() + 15000;
+
+function googleToken(session, service = 'combined') {
+  const calendar = service === 'calendar';
+  if (calendar && activeToken(session.calendar)) return session.calendar.value;
+  if (activeToken(session.google)) return session.google.value;
+  throw problem(401, 'Connect ' + (calendar ? 'Google Calendar' : 'Gmail and Calendar') + ' to continue, or use demo mode.');
+}
+
+function clearToken(session, token) {
+  if (session.calendar?.value === token) session.calendar = null;
+  if (session.google?.value === token) session.google = null;
+}
+
+function redirect(res, location) {
+  res.writeHead(303, { Location: location });
+  res.end();
+}
+
+function removeDevice(session) {
+  if (session.device) devices.delete(session.device.token);
+  session.device = null;
+  for (const job of session.jobs.values()) {
+    if (!job.result) job.result = { error: 'Windows disconnected. Pair again and retry.' };
+  }
+}
+
+async function deviceRoute(req, res, path) {
+  if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  const input = await json(req);
+  if (path === '/device/pair') {
+    const code = text(input.code, 48).toLowerCase().replace(/\s/g, '');
+    const entry = codes.get(code);
+    if (!entry || entry.expires < Date.now()) throw problem(403, 'Pairing code is invalid or expired.');
+    codes.delete(code);
+    const { session } = entry;
+    removeDevice(session);
+    session.code = null;
+    const device = { session, token: random(), name: text(input.name, 64) || 'Windows PC', seen: Date.now(), version: input.version };
+    devices.set(device.token, device);
+    session.device = device;
+    return send(res, 200, { token: device.token });
+  }
+  const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  const device = devices.get(token);
+  if (!device) throw problem(401, 'Pair this computer again.');
+  device.seen = Date.now();
+  if (path === '/device/poll') {
+    const next = [...device.session.jobs.values()].find(job => !job.result && job.deadline > Date.now());
+    return send(res, 200, { job: next ? {
+      id: next.id, keyword: next.keyword, action: next.action, recent: next.recent, fileId: next.fileId,
+    } : null });
+  }
+  if (path === '/device/result') {
+    const job = device.session.jobs.get(input.id);
+    if (!job || job.deadline <= Date.now()) throw problem(404, 'This search expired.');
+    if (!job.result) {
+      if (job.action === 'open' || job.action === 'open-folder') {
+        const error = job.action === 'open-folder' ? 'Windows could not open Bob’s folder. Check that it still exists.' :
+          'Windows could not open that file. Search again if it moved.';
+        job.result = input.opened === true ? { opened: true } : { error };
+        return send(res, 200, { received: true });
+      }
+      if (job.action === 'find') {
+        const files = Array.isArray(input.files) ? input.files.slice(0, 8).flatMap(item => {
+          const name = text(item?.name, 256);
+          const folder = text(item?.folder, 256);
+          const id = text(item?.id, 36);
+          const modified = Date.parse(item?.modified);
+          return name && /^[a-f0-9-]{36}$/.test(id) && Number.isFinite(modified)
+            ? [{ id, name, folder, modified: new Date(modified).toISOString() }] : [];
+        }) : [];
+        job.result = input.error ? { error: 'Windows could not finish searching that folder.' } : { files };
+        return send(res, 200, { received: true });
+      }
+      const name = text(input.name, 256);
+      const modified = Date.parse(input.modified);
+      job.result = input.error ? { error: 'Windows could not complete the folder search.' } :
+        { file: name && Number.isFinite(modified) ? { name, modified: new Date(modified).toISOString() } : null };
+    }
+    return send(res, 200, { received: true });
+  }
+  throw problem(404, 'Unknown companion request.');
+}
+
+function prepareWorkflow(input) {
+  const recipient = text(input.recipient, 254).toLowerCase();
+  if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid client email address.');
+  const keyword = text(input.keyword, 120) || 'proposal';
+  const timeZone = text(input.timeZone, 100);
+  try { new Intl.DateTimeFormat('en-US', { timeZone }); }
+  catch { throw problem(400, 'The browser timezone could not be read.'); }
+  return { recipient, keyword, timeZone, demo: input.demo === true };
+}
+
+function buildPreview(job, file, calendar) {
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone: job.timeZone, weekday: 'long', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  });
+  const times = calendar.slots.map(slot => format.format(new Date(slot)));
+  const choices = times.length
+    ? 'Would any of these times work for a 30-minute call?\n\n' + times.map(time => '- ' + time).join('\n')
+    : 'Could you share a few times that work for a 30-minute call?';
+  const body = 'Hi,\n\nI wanted to follow up on the proposal and see if you have any questions or feedback. ' +
+    'I would be happy to walk through it together.\n\n' + choices + '\n\nThanks!';
+  return { file, times, calendar: calendar.kind, recipient: job.recipient, subject: 'Following up on the proposal', body, demo: job.demo };
+}
+
+async function commit(res, session, input) {
+  const prior = db.prepare('SELECT id, title, mode, status, draftId FROM tasks WHERE id = ? AND owner = ?').get(text(input.id, 36), session.id);
+  if (prior?.status === 'saved') return send(res, 200, prior);
+  if (prior) throw problem(409, 'A draft save was already attempted. Check Gmail Drafts before starting another follow-up.');
+  const job = session.jobs.get(input.id);
+  if (!job?.preview) throw problem(404, 'Prepare a follow-up first.');
+  const subject = text(input.subject, 160);
+  const body = text(input.body, 8000);
+  if (!subject || !body || /[\r\n]/.test(subject)) throw problem(400, 'Enter a subject and message.');
+  const token = job.demo ? null : googleToken(session);
+  const title = job.preview.file ? 'Follow up with ' + job.recipient + ' about ' + job.preview.file.name :
+    'Email draft for ' + job.recipient;
+  const mode = job.demo ? 'demo' : 'live';
+  db.prepare('INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, ?)').run(job.id, session.id, title, mode, 'saving', new Date().toISOString());
+  let draftId;
+  try {
+    draftId = job.demo ? 'demo-' + job.id : await saveDraft(token, { recipient: job.recipient, subject, body });
+  } catch (error) {
+    if ([400, 401, 403, 404, 429].includes(error.status)) {
+      db.prepare('DELETE FROM tasks WHERE id = ?').run(job.id);
+      if (error.status === 401) session.google = null;
+      throw problem(502, 'Gmail declined the draft. Check the Google connection and try again.');
+    }
+    throw problem(502, 'Gmail did not confirm the draft. Check Gmail Drafts before starting another follow-up.');
+  }
+  db.exec('BEGIN');
+  try {
+    if (job.demo) db.prepare('INSERT INTO demo_drafts VALUES (?, ?, ?)').run(job.id, subject, body);
+    db.prepare("UPDATE tasks SET status = 'saved', draftId = ? WHERE id = ?").run(draftId, job.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  send(res, 200, { id: job.id, title, mode, draftId, status: 'saved' });
+}
+
+function beginBrowserRun(session, execute, readyMessage) {
+  if (session.browserRun?.state === 'running') throw problem(409, 'A browser run is already in progress.');
+  if (activeBrowserRuns >= 2) throw problem(429, 'Bob’s browsers are busy. Try again in a moment.');
+  const run = { id: randomUUID(), state: 'running', message: 'Starting…', controller: new AbortController() };
+  session.browserRun = run;
+  activeBrowserRuns++;
+  const deadline = setTimeout(() => run.controller.abort(), 30000);
+  execute({
+    signal: run.controller.signal,
+    progress(message) { if (run.state === 'running') run.message = message; },
+  }).then(result => {
+    if (run.state !== 'running' || run.controller.signal.aborted) return;
+    Object.assign(run, result, { state: 'ready', message: readyMessage });
+  }).catch(error => {
+    if (run.state !== 'running') return;
+    run.state = 'failed';
+    run.message = run.controller.signal.aborted ? 'The browser took too long. Try again.' :
+      error.message.startsWith('No browser could start') ? error.message : 'Bob could not complete this browser task.';
+  }).finally(() => {
+    clearTimeout(deadline);
+    activeBrowserRuns--;
+    if (run.state === 'running') Object.assign(run, { state: 'failed', message: 'The browser took too long. Try again.' });
+    setTimeout(() => { if (session.browserRun === run) session.browserRun = null; }, 10 * minutes).unref();
+  });
+  return run.id;
+}
+
+async function api(req, res, path) {
+  const session = browser(req, res, req.method === 'GET' && path === '/api/status');
+  if (req.method === 'GET' && ['/api/browser/status', '/api/browser/preview'].includes(path)) {
+    const run = session.browserRun;
+    if (!run || run.id !== new URL(req.url, origin).searchParams.get('id')) {
+      throw problem(404, 'This browser run expired. Start a new one.');
+    }
+    if (path === '/api/browser/preview') {
+      if (!run.screenshot) throw problem(404, 'The browser preview is unavailable.');
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      return res.end(run.screenshot);
+    }
+    return send(res, 200, { state: run.state, message: run.message, values: run.values, result: run.result });
+  }
+  if (req.method === 'GET' && path === '/api/status') {
+    return send(res, 200, {
+      googleConfigured, googleConnected: activeToken(session.google),
+      calendarConnected: activeToken(session.calendar) || activeToken(session.google),
+      modelConfigured: modelConfigured(),
+      device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
+      pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
+      tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
+        FROM tasks LEFT JOIN demo_drafts ON tasks.id = demo_drafts.id
+        WHERE owner = ? ORDER BY created DESC LIMIT 30`).all(session.id)
+        .map(({ subject, body, ...task }) => ({ ...task, preview: subject ? { subject, body } : null })),
+    });
+  }
+  if (req.method === 'GET' && path === '/api/search') {
+    const id = new URL(req.url, origin).searchParams.get('id');
+    const job = session.jobs.get(id);
+    if (!job) throw problem(404, 'Search expired. Start another follow-up.');
+    if (!job.result && Date.now() > job.deadline) job.result = { error: 'Windows did not finish in time. Check the companion and try again.' };
+    return send(res, 200, { result: job.result });
+  }
+  if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : undefined);
+  if (path === '/api/browser/stop') {
+    const run = session.browserRun;
+    if (!run || run.id !== input.id) throw problem(404, 'This browser run expired.');
+    if (run.state === 'running') {
+      run.state = 'stopped';
+      run.message = 'Browser run stopped.';
+      run.controller.abort();
+    }
+    return send(res, 200, { state: run.state });
+  }
+  if (path === '/api/browser/start') {
+    const name = text(input.name, 100);
+    const email = text(input.email, 254);
+    const slot = input.session;
+    if (!name || !emailPattern.test(email) || !['morning', 'afternoon'].includes(slot)) {
+      throw problem(400, 'Enter a name, a valid email address, and a workshop session.');
+    }
+    return send(res, 202, { id: beginBrowserRun(session, options => prepareRegistration({ name, email, session: slot }, options),
+      'Form filled and ready for review.') });
+  }
+  if (path === '/api/browser/public/start') {
+    let url;
+    try { url = publicPageUrl(text(input.url, 2048)).href; }
+    catch (error) { throw problem(400, error.message); }
+    const id = beginBrowserRun(session, async options => {
+      options.progress('Opening the public page…');
+      const snapshot = await fetchPublicPage(url, AbortSignal.any([options.signal, AbortSignal.timeout(10000)]));
+      return { ...await previewPublicPage(snapshot, null, options), snapshot };
+    }, 'The page is ready.');
+    return send(res, 202, { id });
+  }
+  if (path === '/api/browser/public/fill') {
+    const prior = session.browserRun;
+    if (prior?.id !== input.id || !prior.snapshot || !prior.result?.fields) throw problem(409, 'Open the page again before filling a form.');
+    const fills = Object.fromEntries(prior.result.fields.flatMap(field => {
+      const value = input.fields?.[field.id];
+      if (typeof value === 'string' && value.length > 3000) throw problem(400, 'Keep each preview field within 3,000 characters.');
+      return value ? [[field.id, value]] : [];
+    }).filter(([, value]) => typeof value === 'string' && value.trim()));
+    if (!Object.keys(fills).length) throw problem(400, 'Enter a value for at least one field.');
+    const id = beginBrowserRun(session, async options => ({
+      ...await previewPublicPage(prior.snapshot, fills, options), snapshot: prior.snapshot,
+    }), 'Form filled and ready for review.');
+    return send(res, 202, { id });
+  }
+  if (path === '/api/interpret') {
+    if (!modelConfigured()) return send(res, 200, { intent: null });
+    const request = text(input.request, 4000);
+    if (!request) throw problem(400, 'Tell Bob what you would like to do.');
+    const now = Date.now();
+    while (recentModelRequests.length && recentModelRequests[0] <= now - minutes) recentModelRequests.shift();
+    if (session.modelPending || recentModelRequests.length >= 30) return send(res, 200, { intent: null });
+    session.modelPending = true;
+    recentModelRequests.push(now);
+    let intent = null;
+    try { intent = await interpretWithModel(request, { drafting: input.drafting === true }); }
+    catch { /* The built-in request parser remains available when OpenAI is unreachable. */ }
+    finally { session.modelPending = false; }
+    return send(res, 200, { intent });
+  }
+  function queue(fields) {
+    for (const [id, job] of session.jobs) if (Date.now() > job.deadline + 30 * minutes) session.jobs.delete(id);
+    if (session.jobs.size >= 40) throw problem(429, 'Too many recent requests. Try again later.');
+    const id = randomUUID();
+    session.jobs.set(id, { ...fields, id, deadline: Date.now() + minutes });
+    return id;
+  }
+  if (path === '/api/files') {
+    if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
+    if (![2, 3].includes(session.device.version)) throw problem(409, 'Restart and pair the updated Windows companion.');
+    const keyword = text(input.keyword, 120);
+    if (!keyword && !input.recent) throw problem(400, 'What file should I look for?');
+    return send(res, 202, { id: queue({ keyword, action: 'find', recent: input.recent === 'yesterday' ? 'yesterday' : null, device: session.device }) });
+  }
+  if (path === '/api/open-file') {
+    if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
+    const search = session.jobs.get(input.id);
+    const file = search?.result?.files?.find(item => item.id === input.fileId);
+    if (!file || search.device !== session.device) throw problem(409, 'Find the file again before opening it.');
+    return send(res, 202, { id: queue({ action: 'open', fileId: file.id }) });
+  }
+  if (path === '/api/open-folder') {
+    if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
+    if (session.device.version !== 3) throw problem(409, 'Restart and pair the updated Windows companion.');
+    return send(res, 202, { id: queue({ action: 'open-folder' }) });
+  }
+  if (path === '/api/brief') {
+    const timeZone = calendarZone(input.timeZone);
+    const demo = input.demo === true;
+    const token = demo ? null : googleToken(session, 'calendar');
+    const period = ['today', 'tomorrow', 'week', 'home'].includes(input.period) ? input.period : 'next';
+    let events;
+    const anchor = period === 'home' ? input.anchor : undefined;
+    if (anchor !== undefined && !validDate(anchor)) throw problem(400, 'Choose a valid calendar date.');
+    const length = period === 'home' && input.length === 7 ? 7 : 30;
+    try { events = await calendarBrief({ period, timeZone, token, demo, anchor, length, localEvents: demo ? demoEvents(session.id) : [] }); }
+    catch (error) {
+      if (error.status === 401) clearToken(session, token);
+      throw problem(502, 'Bob could not read your calendar. Check the Google connection and try again.');
+    }
+    const tasks = db.prepare("SELECT title FROM tasks WHERE owner = ? AND status = 'saved' AND mode = ? ORDER BY created DESC LIMIT 3")
+      .all(session.id, demo ? 'demo' : 'live');
+    return send(res, 200, { events, tasks, demo, period });
+  }
+  if (path === '/api/calendar/save') {
+    const timeZone = calendarZone(input.timeZone);
+    const event = calendarEvent(input);
+    if (input.demo === true) return send(res, 200, { event: saveDemoEvent(session.id, event) });
+    const token = googleToken(session, 'calendar');
+    if (event.id && !event.version) throw problem(409, 'Refresh the calendar before editing this event.');
+    try { return send(res, 200, { event: await writeCalendarEvent(token, event, timeZone, input.move === true) }); }
+    catch (error) {
+      if (error.status === 401) clearToken(session, token);
+      if ([409, 412].includes(error.status)) throw problem(409, 'The event changed. Refresh and try again.');
+      if (error.status === 403) throw problem(403, 'Google Calendar did not allow this change.');
+      throw problem(502, 'Google Calendar did not confirm the change. Refresh before trying again.');
+    }
+  }
+  if (path === '/api/prepare-email') {
+    const recipient = text(input.recipient, 254).toLowerCase();
+    if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');
+    const demo = input.demo === true;
+    if (!demo) googleToken(session);
+    const preview = { recipient, demo };
+    return send(res, 200, { id: queue({ recipient, demo, preview, result: {} }) });
+  }
+  if (path === '/api/pair') {
+    codes.delete(session.code);
+    const code = random(12);
+    codes.set(code, { session, expires: Date.now() + 5 * minutes });
+    session.code = code;
+    return send(res, 200, { code });
+  }
+  if (path === '/api/unpair') {
+    codes.delete(session.code);
+    session.code = null;
+    removeDevice(session);
+    return send(res, 200, { disconnected: true });
+  }
+  if (path === '/api/disconnect-google') {
+    session.google = null;
+    session.calendar = null;
+    session.oauth = null;
+    return send(res, 200, { disconnected: true });
+  }
+  if (path === '/api/start') {
+    const workflow = prepareWorkflow(input);
+    if (!workflow.demo) googleToken(session);
+    if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
+    return send(res, 202, { id: queue(workflow) });
+  }
+  if (path === '/api/preview') {
+    const job = session.jobs.get(input.id);
+    if (!job?.result?.file) throw problem(409, 'Wait for Windows to find a proposal first.');
+    const token = job.demo ? null : googleToken(session);
+    try {
+      const calendar = await availability({ ...job, token });
+      job.preview = buildPreview(job, job.result.file, calendar);
+    } catch (error) {
+      if (error.status === 401) session.google = null;
+      throw problem(502, 'Calendar availability could not be checked. Check your Google connection and try again.');
+    }
+    return send(res, 200, job.preview);
+  }
+  if (path === '/api/commit') return commit(res, session, input);
+  throw problem(404, 'Unknown request.');
+}
+
+const server = createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  try {
+    if (req.headers.host !== new URL(origin).host) throw problem(400, 'Open Bob at its configured address.');
+    const url = new URL(req.url, origin);
+    const path = url.pathname;
+    if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
+    if (req.method === 'POST' && req.headers.origin !== origin) throw problem(403, 'Request origin was rejected.');
+    if (path.startsWith('/api/')) return await api(req, res, path);
+    if (req.method !== 'GET') throw problem(405, 'Use GET.');
+    if (path === '/auth/google' || path === '/auth/calendar') {
+      if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
+      const session = browser(req, res, false);
+      const verifier = randomBytes(48).toString('base64url');
+      const state = random();
+      const service = path === '/auth/calendar' ? 'calendar' : 'combined';
+      session.oauth = { state, verifier, service, expires: Date.now() + 10 * minutes };
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      return redirect(res, authorizationUrl(origin, state, challenge, service));
+    }
+    if (path === '/auth/callback') {
+      const session = browser(req, res, false);
+      const pending = session.oauth;
+      session.oauth = null;
+      const code = url.searchParams.get('code');
+      if (!code || !pending || pending.expires < Date.now() || pending.state !== url.searchParams.get('state')) {
+        return redirect(res, '/?google=error');
+      }
+      try {
+        const token = await exchangeCode(origin, code, pending.verifier, pending.service);
+        if (pending.service === 'calendar') session.calendar = token;
+        else session.google = token;
+      }
+      catch { return redirect(res, '/?google=error'); }
+      return redirect(res, '/?google=' + (pending.service === 'calendar' ? 'calendar' : 'connected'));
+    }
+    const file = files.get(path);
+    if (!file) throw problem(404, 'That page does not exist.');
+    if (path === '/') browser(req, res, true);
+    if (path === '/BobCompanion.ps1') res.setHeader('Content-Disposition', 'attachment; filename="BobCompanion.ps1"');
+    res.writeHead(200, { 'Content-Type': file[1] });
+    res.end(readFileSync(new URL(file[0], import.meta.url)));
+  } catch (error) {
+    if (res.headersSent) return res.end();
+    const status = error.status ?? 500;
+    if (status === 500) console.error(error);
+    send(res, status, { error: status === 500 ? 'Bob hit an unexpected error.' : error.message });
+  }
+});
+server.listen(port, host, () => console.log('Bob 2.0 is ready at ' + origin));

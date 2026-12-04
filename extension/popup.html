@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bob Grant Autofill</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" type="module"></script>
+</head>
+<body>
+  <h1>Bob Grant Autofill</h1>
+  <p id="status" role="status">Checking for a grant request…</p>
+  <form id="review" hidden>
+    <p id="destination"></p>
+    <fieldset id="fields"><legend>Choose what to fill</legend></fieldset>
+    <p id="missing"></p>
+    <p>The site may save as you type. Review the application before you submit.</p>
+    <button type="submit">Autofill this tab</button>
+  </form>
+  <button class="quiet" id="cancel" type="button" hidden>End grant session</button>
+  <a id="open-bob" href="http://localhost:3210/" target="_blank" rel="noopener" hidden>Open Bob</a>
+</body>
+</html>
