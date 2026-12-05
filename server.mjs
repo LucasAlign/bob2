@@ -2,10 +2,12 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { authorizationUrl, exchangeCode, availability, calendarBrief, googleConfigured, saveDraft, writeCalendarEvent } from './google.mjs';
+import { authorizationUrl, exchangeCode, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
+import { workspaces } from './workspace.mjs';
+import { grantJobs } from './grant-jobs.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
 const host = process.env.BOB_HOST ?? '127.0.0.1';
@@ -24,6 +26,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS demo_drafts (id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS demo_events (owner TEXT NOT NULL, id TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY (owner, id));
 `);
+const workspace = workspaces(db);
+const jobs = grantJobs(db);
+setInterval(() => {
+  try { jobs.tick(); } catch (error) { console.error('Grant queue:', error.message); }
+}, 2000).unref();
 
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
@@ -34,9 +41,24 @@ const files = new Map([
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/everyday.js', ['public/everyday.js', 'text/javascript; charset=utf-8']],
   ['/grants.js', ['public/grants.js', 'text/javascript; charset=utf-8']],
+  ['/grant-application-store.js', ['public/grant-application-store.js', 'text/javascript; charset=utf-8']],
+  ['/grant-tracker.js', ['public/grant-tracker.js', 'text/javascript; charset=utf-8']],
+  ['/grant-sources.js', ['public/grant-sources.js', 'text/javascript; charset=utf-8']],
+  ['/grant-document.js', ['public/grant-document.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/fflate.js', ['node_modules/fflate/esm/browser.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/pdf.mjs', ['node_modules/pdfjs-dist/build/pdf.min.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/pdf.worker.mjs', ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript; charset=utf-8']],
   ['/live-grants.js', ['public/live-grants.js', 'text/javascript; charset=utf-8']],
   ['/extension/grant-matching.js', ['extension/grant-matching.js', 'text/javascript; charset=utf-8']],
   ['/home.js', ['public/home.js', 'text/javascript; charset=utf-8']],
+  ['/productivity.js', ['public/productivity.js', 'text/javascript; charset=utf-8']],
+  ['/productivity-store.js', ['public/productivity-store.js', 'text/javascript; charset=utf-8']],
+  ['/workspace-data.js', ['public/workspace-data.js', 'text/javascript; charset=utf-8']],
+  ['/workspace-ui.js', ['public/workspace-ui.js', 'text/javascript; charset=utf-8']],
+  ['/work-library.js', ['public/work-library.js', 'text/javascript; charset=utf-8']],
+  ['/grant-job-data.js', ['public/grant-job-data.js', 'text/javascript; charset=utf-8']],
+  ['/grant-jobs-ui.js', ['public/grant-jobs-ui.js', 'text/javascript; charset=utf-8']],
+  ['/memory.js', ['public/memory.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -149,6 +171,8 @@ function googleToken(session, service = 'combined') {
 function clearToken(session, token) {
   if (session.calendar?.value === token) session.calendar = null;
   if (session.google?.value === token) session.google = null;
+  if (session.mail?.value === token) session.mail = null;
+  if (session.drive?.value === token) session.drive = null;
 }
 
 function redirect(res, location) {
@@ -312,6 +336,16 @@ function beginBrowserRun(session, execute, readyMessage) {
 
 async function api(req, res, path) {
   const session = browser(req, res, req.method === 'GET' && path === '/api/status');
+  if (path === '/api/grant-jobs' && req.method === 'GET') return send(res, 200, jobs.dispatch(session.id, 'status'));
+  const jobAction = path.match(/^\/api\/grant-jobs\/(publish|schedule|pause|enqueue|seen|approve|cancel)$/)?.[1];
+  if (jobAction && req.method === 'POST') {
+    return send(res, 200, jobs.dispatch(session.id, jobAction, await json(req, 500_000)));
+  }
+  if (path === '/api/workspace' && req.method === 'GET') return send(res, 200, workspace(session.id, 'status'));
+  const workspaceAction = path.match(/^\/api\/workspace\/(create|join|save|invite|revoke|leave)$/)?.[1];
+  if (workspaceAction && req.method === 'POST') {
+    return send(res, 200, workspace(session.id, workspaceAction, await json(req, 5_250_000)));
+  }
   if (req.method === 'GET' && ['/api/browser/status', '/api/browser/preview'].includes(path)) {
     const run = session.browserRun;
     if (!run || run.id !== new URL(req.url, origin).searchParams.get('id')) {
@@ -329,6 +363,8 @@ async function api(req, res, path) {
       googleConfigured, googleConnected: activeToken(session.google),
       calendarConnected: activeToken(session.calendar) || activeToken(session.google),
       modelConfigured: modelConfigured(),
+      mailSearchConnected: activeToken(session.mail) ?? false,
+      driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
@@ -405,6 +441,29 @@ async function api(req, res, path) {
     catch { /* The built-in request parser remains available when OpenAI is unreachable. */ }
     finally { session.modelPending = false; }
     return send(res, 200, { intent });
+  }
+  if (path === '/api/connected-search') {
+    const query = text(input.query, 160);
+    const inbox = input.inbox === true;
+    if (!query && !inbox) throw problem(400, 'Enter something to look for.');
+    const sources = {};
+    const requests = [];
+    if (inbox || input.provider !== 'drive') requests.push(['mail', session.mail, () => searchMail(session.mail.value, query, inbox)]);
+    if (!inbox && input.provider !== 'mail') requests.push(['drive', session.drive, () => searchDrive(session.drive.value, query)]);
+    await Promise.all(requests.map(async ([name, token, run]) => {
+      if (!activeToken(token)) { sources[name] = { connected: false }; return; }
+      try { sources[name] = { connected: true, items: await run() }; }
+      catch (error) {
+        if (error.status === 401) clearToken(session, token.value);
+        sources[name] = { connected: error.status !== 401, error: 'Could not read ' + (name === 'mail' ? 'Gmail' : 'Google Drive') + '. Check Connections and try again.' };
+      }
+    }));
+    return send(res, 200, { sources });
+  }
+  if (path === '/api/disconnect-search') {
+    session.mail = null;
+    session.drive = null;
+    return send(res, 200, { disconnected: true });
   }
   function queue(fields) {
     for (const [id, job] of session.jobs) if (Date.now() > job.deadline + 30 * minutes) session.jobs.delete(id);
@@ -527,12 +586,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && req.headers.origin !== origin) throw problem(403, 'Request origin was rejected.');
     if (path.startsWith('/api/')) return await api(req, res, path);
     if (req.method !== 'GET') throw problem(405, 'Use GET.');
-    if (path === '/auth/google' || path === '/auth/calendar') {
+    if (['/auth/google', '/auth/calendar', '/auth/mail', '/auth/drive'].includes(path)) {
       if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
       const session = browser(req, res, false);
       const verifier = randomBytes(48).toString('base64url');
       const state = random();
-      const service = path === '/auth/calendar' ? 'calendar' : 'combined';
+      const service = path === '/auth/google' ? 'combined' : path.slice('/auth/'.length);
       session.oauth = { state, verifier, service, expires: Date.now() + 10 * minutes };
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       return redirect(res, authorizationUrl(origin, state, challenge, service));
@@ -547,11 +606,10 @@ const server = createServer(async (req, res) => {
       }
       try {
         const token = await exchangeCode(origin, code, pending.verifier, pending.service);
-        if (pending.service === 'calendar') session.calendar = token;
-        else session.google = token;
+        session[pending.service === 'combined' ? 'google' : pending.service] = token;
       }
       catch { return redirect(res, '/?google=error'); }
-      return redirect(res, '/?google=' + (pending.service === 'calendar' ? 'calendar' : 'connected'));
+      return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
     }
     const file = files.get(path);
     if (!file) throw problem(404, 'That page does not exist.');

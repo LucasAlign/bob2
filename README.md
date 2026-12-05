@@ -11,6 +11,20 @@ pnpm install --frozen-lockfile
 node --env-file-if-exists=.env server.mjs
 ```
 
+### Run a demo in Replit
+
+Import `LucasAlign/bob2` and use Node.js 24 or newer. Install dependencies with `pnpm install --frozen-lockfile` and set the run command to `pnpm start`. Set these values in the Replit environment:
+
+| Variable | Value |
+| --- | --- |
+| `BOB_HOST` | `0.0.0.0` |
+| `BOB_PORT` | `3000` (match the internal port in Replit Networking) |
+| `BOB_ORIGIN` | The exact HTTPS address of the Replit preview, for example `https://<your-preview>.replit.dev` |
+
+Open the preview address in its own browser tab and start with demo mode. Google and OpenAI credentials are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects.
+
+Use fictional data for the hosted preview. The browser extension's current connection is scoped to local Bob on port 3210. Hosted browser previews also need Chromium installed on the server. Schedules run while Bob's process is running, and server-side pilot data uses SQLite.
+
 ## Try browser use
 
 Choose **Try a browser task** or ask Bob to find and fill a registration form. The practice form starts with example details. Click **Fill practice form** to let Bob open it in a separate browser and return a review. The run stops before submission. The practice site is served inside the browser session and makes no external requests. Use **Stop browser** to interrupt an active run.
@@ -25,6 +39,10 @@ Say “Help me fill out a grant application,” choose the prompt suggestion, or
 
 Paste the application questions one per line and choose **Prepare answers**. Bob starts with facts from the selected organization and flags questions that need your input. Edit or copy any answer. Choose **Remember this answer** to reuse the edited text for the same question on the same organization’s future applications. Manage remembered answers below the profile. Profiles and remembered answers are stored in the current browser. An API key is optional.
 
+Under **Past applications and reports**, add a PDF with selectable text, DOCX, XLSX, CSV, TXT, or Markdown file. Bob suggests matching excerpts with a filename and page, paragraph, or row. Review historical details before reusing them. Files are read in the browser, which keeps the extracted excerpts with the selected organization. Scanned PDFs need a text export.
+
+Use **New grant** to save the name, application link, deadline, status, and attachment checklist. Choose that grant before preparing answers to save your edits automatically. Check **Use this answer in browser autofill** on the drafts you have reviewed. The tracker shows which attachments and draft questions still need attention.
+
 For a public application page, paste its link under **Prepare answers** and choose **Inspect application**. When Bob finds supported fields, choose **Use saved facts**, review the entries, and choose **Fill preview**. Use the original link to complete and submit the actual application.
 
 ### Autofill the actual browser tab
@@ -35,11 +53,43 @@ In desktop Chrome or Edge, open `chrome://extensions` or `edge://extensions`, en
 2. Switch to the application and open **Bob Grant Autofill** from the browser toolbar or Extensions menu. Review the destination and the proposed values, uncheck anything you want to skip, then choose **Autofill this tab**.
 3. Review the fields on the original application before you submit. Reopen the extension for the next page in the same window while the 15-minute session is active. Choose **End grant session** to clear it early.
 
+For a tracked grant, select **Resume browser autofill** in Grants. When you fill a page, Bob saves the fields it verified on that page. Later, open the saved application link and return to the same form page. Bob offers to restore those values in blank fields. Drafts and saved browser pages are kept per grant in this browser. Entries you type directly into the grant site are saved by that site according to its own behavior. Reload the extension from the browser’s Extensions page after updating Bob.
+
 The extension reads supported blank fields in the top-level page after you open it on the application tab. It can work on signed-in forms with standard HTML fields, including forms rendered by scripts. Existing answers, sensitive fields, embedded forms, and PDFs require manual entry. A site may save changes as fields are edited. The extension leaves the submission controls to you. No model key is needed.
 
 ## Teach Bob your wording
 
 Say or type “When I say check my day, I mean open my calendar.” Review the mapping and click **Remember phrase**. Bob will recognize the phrase in this browser, including when you say it aloud. Use “Show my learned phrases” to review or forget what you taught it. You can also teach a phrase when Bob gets stuck or after a browser run.
+
+## Plan your day and run projects
+
+Ask **“What needs my attention today?”** for tasks, project and grant deadlines, calendar events, waiting tasks, and recent drafts. Switch to **Next 7 days** for the week ahead. From the home prompt, ask **“Open the first item”** to pick up the first next action. **“Remind me to get the budget on Thursday”** opens a task with the date filled in. Saving it puts it on Today when due.
+
+In **Projects & tasks**, save a project with its notes and next actions. Give each task a due date, an owner, and a status. Ask **“Who am I waiting on?”** for tasks marked Waiting. Tracked grants appear under Projects and on Today when a deadline is in range.
+
+Try **“Search my work for the budget”** to search saved projects, tasks, grants, and draft information. The same results screen can search filenames through the paired Windows companion. **“Get my Friday update ready”** creates an editable summary from completed work, upcoming deadlines, and waiting tasks.
+
+Ask **“What did you change?”** to see Activity and undo a recent project or task change. **“Undo that calendar move”** restores the previous time for the latest move in the active browser tab, using the event version to protect newer edits. Projects, tasks, and activity are stored in the current browser.
+
+### Connected search, notes, and workflows
+
+Connect **Gmail search** and **Google Drive search** in Connections. Search Work shows matching results with links to the original app. To search only one provider, ask **“Search Gmail for the budget”** or **“Search Google Drive for the budget.”** **“Check my inbox”** shows unread or starred messages. Choose **Track follow-up** to open a task draft. The search connections are separate from the mail drafting and Calendar connections. Enable both APIs on your Google Cloud project and configure the additional read-only scopes for your OAuth consent screen.
+
+Use **Notes** or **“Take a note: Ask Jamie about the budget”** for text you want to find later. Under **Workflows**, save a named checklist. **“Run workflow monthly close”** opens a new project with those steps ready for review and saving.
+
+### Continue from another device
+
+Open **Linked devices**, create a workspace, and invite another browser with the single-use link. Both browsers must use the same Bob address. For phone access, run your private Bob instance behind an HTTPS reverse proxy that preserves the configured Host, set `BOB_ORIGIN` to that HTTPS address, and open it on both devices. Localhost is suitable for testing with separate browser profiles on the same computer.
+
+Use **Sync now** to publish or retrieve the latest copy. If both devices changed the workspace, Bob asks which copy to keep and offers a backup first. The linked workspace includes tasks, projects, activity, notes, workflows, and organization and grant records. Google permissions, Windows pairing, and the browser extension remain specific to each browser. Choose **Download this device’s backup** and **Restore a workspace backup** to transfer a copy without linking devices.
+
+### Schedule checks and review background work
+
+Ask **“Every Monday at 9 a.m., check grant deadlines and attachments”** or open **Work queue**. Review the weekday, local time, time zone, and how far ahead to look, then save the schedule. Bob can run it with the browser closed while its server is running. It uses grant headings, deadlines, and attachment checklists last saved to the server by this browser. Results appear in the queue, and unread reports with deadlines appear on Today. You can run a check on demand or pause the schedule.
+
+Choose **Prepare application packet** from a tracked grant and select a budget source. Bob queues the work, then shows the draft answers, source references, budget excerpts, and attachment checklist for review. Mark it ready to download a print-ready HTML document. Open it in a browser to print or save it as PDF. To include original files, choose them on the queue page and download the packet ZIP. Bob builds that ZIP in the current browser.
+
+Ask **“What do you remember?”** to open Memory. Edit or remove phrases and remembered grant answers. Select a working organization to use its scoped phrases. An organization phrase takes precedence over the same global phrase only while you’re working with that organization. Grant facts still open in the organization profile.
 
 Open [Bob 2.0](http://localhost:3210) in Chrome or Edge. Other browsers can use the text fields or keyboard dictation. Browser voice recognition may use the browser vendor's speech service, depending on the browser.
 

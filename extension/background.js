@@ -5,12 +5,13 @@ const popup = chrome.runtime.getURL('popup.html');
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === 'prepare' && sender.tab && sender.frameId === 0 && allowedOrigins.has(sender.origin)) {
     const profile = message.profile;
-    if (typeof profile?.facts?.name !== 'string' || !Array.isArray(profile.answers)) return;
+    if (typeof profile?.facts?.name !== 'string' || !Array.isArray(profile.answers) || typeof message.requestId !== 'string') return;
     const key = requestKey(sender.tab.windowId);
     chrome.storage.session.set({ [key]: {
-      id: crypto.randomUUID(),
+      id: message.requestId,
       bobTab: sender.tab.id,
       profile,
+      application: message.application ?? null,
       expires: Date.now() + 15 * 60 * 1000,
     } }).then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
@@ -34,6 +35,23 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     chrome.storage.session.get(key).then(entries => {
       if (entries[key]?.id === message.id) return chrome.storage.session.remove(key);
     }).then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
+  if (message.type === 'checkpoint') {
+    chrome.storage.session.get(key).then(async entries => {
+      const request = entries[key];
+      if (request?.id !== message.id || !request.application || request.expires <= Date.now()) return false;
+      const checkpoint = await chrome.tabs.sendMessage(request.bobTab, {
+        type: 'save-progress', id: request.id, page: message.page,
+      });
+      if (!checkpoint) return false;
+      const latest = (await chrome.storage.session.get(key))[key];
+      if (latest?.id === request.id) {
+        latest.application.pages = [...latest.application.pages.filter(row => row.key !== checkpoint.key), checkpoint].slice(-30);
+        await chrome.storage.session.set({ [key]: latest });
+      }
+      return true;
+    }).then(ok => reply({ ok }), () => reply({ ok: false }));
     return true;
   }
 });

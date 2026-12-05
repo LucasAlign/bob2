@@ -14,6 +14,15 @@
     <details class="tools-menu" id="tools-menu">
       <summary>Tools</summary>
       <nav aria-label="Bob tools">
+        <a href="#today" data-open-view="today">Today</a>
+        <a href="#projects" data-open-view="projects">Projects &amp; tasks</a>
+        <a href="#work-search" data-open-view="work-search">Search work</a>
+        <a href="#notes" data-open-view="notes">Notes</a>
+        <a href="#workflows" data-open-view="workflows">Workflows</a>
+        <a href="#queue" data-open-view="queue">Work queue <span id="queue-nav-count" hidden></span></a>
+        <a href="#memory" data-open-view="memory">Memory</a>
+        <a href="#devices" data-open-view="devices">Linked devices</a>
+        <a href="#activity" data-open-view="activity">Activity</a>
         <a href="#calendar" data-open-view="calendar">Calendar</a>
         <a href="#grants" data-open-view="grants">Grants</a>
         <a href="#shortcuts" data-open-view="shortcuts">Quick links</a>
@@ -39,6 +48,7 @@
         <p id="voice-note" class="muted" aria-live="polite"></p>
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
+        <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
         <button class="quiet" type="button" data-request="Find the spreadsheet I worked on yesterday">Find yesterday’s spreadsheet</button>
         <button class="quiet" type="button" data-request="What’s on my calendar tomorrow?">See what’s on tomorrow</button>
         <button class="quiet" type="button" data-request="Draft an email about rescheduling our meeting saying I need to find a new time and asking what works for them.">Draft a rescheduling email</button>
@@ -77,6 +87,216 @@
         </form>
       </details>
     </div>
+    <section class="panel" id="today" data-view hidden aria-labelledby="today-title">
+      <div class="panel-heading">
+        <h2 id="today-title">Today</h2>
+        <button class="quiet" type="button" id="today-add">Add a task</button>
+      </div>
+      <div class="grant-actions" aria-label="Time range">
+        <button class="quiet" type="button" id="today-day" aria-pressed="true">Today</button>
+        <button class="quiet" type="button" id="today-week" aria-pressed="false">Next 7 days</button>
+        <button class="quiet" type="button" id="today-waiting" aria-pressed="false">Waiting on someone</button>
+        <button class="quiet" type="button" id="today-update">Draft weekly update</button>
+        <button class="quiet" type="button" id="today-inbox">Check inbox</button>
+        <a class="action-link" href="#queue" data-open-view="queue" id="today-grant-alert" hidden></a>
+      </div>
+      <div class="work-dashboard">
+        <section><h3 id="today-actions-title">Next actions</h3><ul class="work-list" id="today-actions"></ul></section>
+        <section id="today-calendar-section"><h3>Calendar</h3><p id="today-calendar-status" role="status"></p><ul class="work-list" id="today-calendar"></ul></section>
+        <section id="today-waiting-section"><h3>Waiting on someone</h3><ul class="work-list" id="today-waiting-list"></ul></section>
+        <section id="today-drafts-section"><h3>Recent drafts and follow-ups</h3><ul class="work-list" id="today-drafts"></ul></section>
+      </div>
+      <section id="weekly-update" hidden>
+        <h3>Weekly update draft</h3>
+        <label>Review and edit<textarea id="weekly-update-text" rows="10"></textarea></label>
+        <button type="button" class="quiet" id="weekly-update-copy">Copy update</button>
+        <p id="weekly-update-status" role="status"></p>
+      </section>
+      <section id="today-mail-section" hidden>
+        <h3>Unread or starred mail</h3>
+        <p id="today-mail-status" role="status"></p>
+        <ul id="today-mail-results" class="work-list"></ul>
+      </section>
+    </section>
+    <section class="panel" id="projects" data-view hidden aria-labelledby="projects-title">
+      <div class="panel-heading"><h2 id="projects-title">Projects &amp; tasks</h2></div>
+      <div class="grant-actions">
+        <button type="button" class="primary" id="project-add">New project</button>
+        <button type="button" class="quiet" id="task-add">Add a task</button>
+      </div>
+      <div class="work-dashboard">
+        <section><h3>Projects</h3><ul class="work-list" id="project-list"></ul></section>
+        <section><h3>Tasks</h3>
+          <label>Show tasks for<select id="task-project-filter"></select></label>
+          <label>Status<select id="task-state-filter"><option value="">All statuses</option><option>Open</option><option>Waiting</option><option>Done</option></select></label>
+          <ul class="work-list" id="task-list"></ul>
+        </section>
+        <section><h3>Grants</h3><ul class="work-list" id="project-grants"></ul></section>
+      </div>
+    </section>
+    <section class="panel" id="work-search" data-view hidden aria-labelledby="work-search-title">
+      <h2 id="work-search-title">Search work</h2>
+      <form id="work-search-form">
+        <label>Search projects, tasks, grants, and saved drafts<input id="work-query" type="search" maxlength="120" required></label>
+        <button type="submit" class="primary">Search</button>
+      </form>
+      <p id="work-search-status" role="status"></p>
+      <ul class="work-list" id="work-search-results"></ul>
+      <button type="button" class="quiet" id="work-search-files" hidden>Search my Windows files for this</button>
+      <section id="work-connected" hidden>
+        <h3>Gmail and Google Drive</h3>
+        <p id="work-connected-status" role="status"></p>
+        <ul id="work-connected-results" class="work-list"></ul>
+      </section>
+    </section>
+    <section class="panel" id="notes" data-view hidden aria-labelledby="notes-heading">
+      <div class="panel-heading"><h2 id="notes-heading">Notes</h2><button class="quiet" type="button" id="notes-new">New note</button></div>
+      <form id="notes-form">
+        <input type="hidden" id="notes-id">
+        <label>Note title<input id="notes-title" required maxlength="160"></label>
+        <label>Note<textarea id="notes-text" rows="6" required maxlength="12000"></textarea></label>
+        <button class="primary" type="submit">Save note</button>
+      </form>
+      <p id="notes-status" role="status"></p>
+      <ul id="notes-list" class="work-list"></ul>
+    </section>
+    <section class="panel" id="workflows" data-view hidden aria-labelledby="workflows-heading">
+      <div class="panel-heading"><h2 id="workflows-heading">Workflows</h2><button class="quiet" type="button" id="workflows-new">New workflow</button></div>
+      <p>Save a checklist for repeated work. Each run opens a new project for review.</p>
+      <form id="workflows-form">
+        <input type="hidden" id="workflows-id">
+        <label>Workflow name<input id="workflows-title" required maxlength="160"></label>
+        <label>Steps, one per line<textarea id="workflows-text" rows="5" required maxlength="3000"></textarea></label>
+        <button class="primary" type="submit">Save workflow</button>
+      </form>
+      <p id="workflows-status" role="status"></p>
+      <ul id="workflows-list" class="work-list"></ul>
+    </section>
+    <section class="panel" id="devices" data-view hidden aria-labelledby="devices-heading">
+      <h2 id="devices-heading">Linked devices</h2>
+      <p>Use the same Bob address on both devices. On a phone, use an HTTPS address both devices can reach.</p>
+      <p id="workspace-status" role="status"></p>
+      <div id="workspace-join-controls">
+        <button class="primary" id="workspace-create" type="button">Create linked workspace</button>
+        <form id="workspace-join">
+          <label>Invitation code<input id="workspace-code" required maxlength="32" autocomplete="off"></label>
+          <button class="quiet" type="submit">Join workspace</button>
+        </form>
+        <details>
+          <summary>Restore a workspace backup</summary>
+          <form id="workspace-restore">
+            <label>Bob backup file<input id="workspace-backup-file" type="file" required accept=".json"></label>
+            <button class="quiet" type="submit">Restore backup</button>
+          </form>
+        </details>
+      </div>
+      <div id="workspace-link-controls" hidden>
+        <button class="primary" type="button" id="workspace-sync">Sync now</button>
+        <div class="grant-actions" id="workspace-owner-controls">
+          <button class="quiet" type="button" id="workspace-invite">Invite a device</button>
+          <button class="quiet" type="button" id="workspace-revoke">Unlink other devices</button>
+        </div>
+        <button class="quiet" type="button" id="workspace-leave" hidden>Unlink this device</button>
+      </div>
+      <div id="workspace-invitation" hidden>
+        <label>Invitation link<input id="workspace-link" readonly></label>
+        <button class="quiet" type="button" id="workspace-copy">Copy invitation</button>
+      </div>
+      <div id="workspace-conflict" class="grant-actions" hidden>
+        <button class="quiet" type="button" id="workspace-use-remote">Use linked copy</button>
+        <button class="quiet" type="button" id="workspace-use-local">Keep this device’s copy</button>
+      </div>
+      <p><button class="quiet" type="button" id="workspace-backup">Download this device’s backup</button></p>
+    </section>
+    <section class="panel" id="queue" data-view hidden aria-labelledby="queue-title">
+      <div class="panel-heading">
+        <h2 id="queue-title">Work queue</h2>
+        <button class="quiet" type="button" id="queue-refresh">Refresh</button>
+      </div>
+      <details id="queue-scheduler">
+        <summary>Schedule grant deadline checks</summary>
+        <p>Bob checks open grants and their attachment lists while its server is running. Results appear here and on Today.</p>
+        <form id="queue-schedule-form">
+          <div class="fields">
+            <label>Weekday<select id="queue-weekday"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+            <label>Time<input id="queue-time" type="time" value="09:00" required></label>
+            <label>Look ahead (days)<input id="queue-days" type="number" min="1" max="60" value="14" required></label>
+            <label>Time zone<input id="queue-zone" value="America/New_York" maxlength="100" required></label>
+          </div>
+          <div class="grant-actions">
+            <button class="primary" type="submit">Save schedule</button>
+            <button class="quiet" type="button" id="queue-pause" hidden>Pause checks</button>
+          </div>
+        </form>
+      </details>
+      <p id="queue-schedule-status" class="muted"></p>
+      <button class="quiet" type="button" id="queue-run">Check grant deadlines now</button>
+      <p id="queue-status" role="status"></p>
+      <ul id="queue-items" class="work-list"></ul>
+      <section id="queue-result" hidden aria-labelledby="queue-result-title">
+        <h3 id="queue-result-title">Result</h3>
+        <div id="queue-result-body"></div>
+        <div id="queue-result-actions" class="grant-actions"></div>
+      </section>
+    </section>
+    <section class="panel" id="memory" data-view hidden aria-labelledby="memory-title">
+      <h2 id="memory-title">What Bob remembers</h2>
+      <label>Working organization<select id="memory-organization"></select></label>
+      <p class="muted">Organization phrases apply while that organization is selected. Global phrases work everywhere.</p>
+      <div class="work-dashboard">
+        <section>
+          <h3>Phrases</h3>
+          <form id="memory-phrase-form">
+            <label>When I say<input id="memory-phrase" maxlength="120" required></label>
+            <label>What I mean<input id="memory-meaning" maxlength="500" required></label>
+            <label>Applies to<select id="memory-scope"></select></label>
+            <button class="primary" type="submit">Save phrase</button>
+          </form>
+          <ul id="memory-phrases" class="work-list"></ul>
+        </section>
+        <section>
+          <h3>Remembered grant answers</h3>
+          <button type="button" id="memory-facts" class="quiet" hidden>Edit organization facts</button>
+          <ul id="memory-answers" class="work-list"></ul>
+        </section>
+      </div>
+      <p id="memory-status" role="status"></p>
+    </section>
+    <dialog id="packet-editor" aria-labelledby="packet-editor-title">
+      <form id="packet-form">
+        <h2 id="packet-editor-title">Prepare application packet</h2>
+        <p id="packet-grant-name"></p>
+        <label>Budget source<select id="packet-budget"></select></label>
+        <p class="muted">The packet will include this grant’s answers, source references, and attachment checklist. You can add original files to a ZIP after review.</p>
+        <div class="grant-actions"><button class="primary" type="submit">Add to work queue</button><button class="quiet" id="packet-close" type="button">Cancel</button></div>
+        <p id="packet-status" role="status"></p>
+      </form>
+    </dialog>
+    <section class="panel" id="activity" data-view hidden aria-labelledby="activity-title">
+      <h2 id="activity-title">Activity</h2>
+      <button type="button" class="quiet" id="calendar-undo" hidden>Undo last calendar move</button>
+      <p id="work-activity-status" role="status"></p>
+      <ul class="work-list" id="work-activity"></ul>
+    </section>
+    <dialog id="work-editor" aria-labelledby="work-editor-title">
+      <form id="work-editor-form">
+        <h2 id="work-editor-title">Add a task</h2>
+        <label>Title<input id="work-title" maxlength="160" required></label>
+        <div class="fields">
+          <label id="work-project-label">Project<select id="work-project"></select></label>
+          <label>Owner or person to follow up with<input id="work-owner" maxlength="120"></label>
+          <label>Due date<input id="work-due" type="date"></label>
+          <label>Status<select id="work-state"><option>Open</option><option>Waiting</option><option>Done</option></select></label>
+        </div>
+        <label>Notes<textarea id="work-notes" rows="4" maxlength="8000"></textarea></label>
+        <label id="work-next-label" hidden>Next actions, one per line<textarea id="work-next" rows="3" maxlength="3000"></textarea></label>
+        <div class="grant-actions">
+          <button type="submit" class="primary">Save</button>
+          <button type="button" class="quiet" id="work-close">Cancel</button>
+        </div>
+        <p id="work-edit-status" role="status"></p>
+      </form>
+    </dialog>
     <section class="panel" id="grants" data-view hidden aria-labelledby="grants-title">
       <h2 id="grants-title">Grant applications</h2>
       <div id="grant-workbench" class="grant-workbench" hidden>
@@ -97,8 +317,45 @@
             <summary>Remembered grant answers</summary>
             <ul class="grant-results" id="grant-saved"></ul>
           </details>
+          <section id="grant-library" hidden aria-labelledby="grant-library-title">
+            <h3 id="grant-library-title">Past applications and reports</h3>
+            <p class="muted">Add proposals, budgets, or reports to find excerpts when drafting answers. Bob reads the files in this browser.</p>
+            <form id="grant-sources-form">
+              <label>Choose a source file<input id="grant-source-file" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.md" required></label>
+              <button class="quiet" type="submit">Add source</button>
+            </form>
+            <p id="grant-source-status" role="status"></p>
+            <ul class="grant-results" id="grant-sources-list"></ul>
+          </section>
         </section>
         <section class="grant-card" aria-labelledby="grant-draft-heading">
+          <section id="grant-tracker" hidden aria-labelledby="grant-tracker-title">
+            <h3 id="grant-tracker-title">Grant tracker</h3>
+            <div class="grant-actions grant-picker">
+              <label>Application<select id="tracked-grant"></select></label>
+              <button class="quiet" type="button" id="tracked-new">New grant</button>
+            </div>
+            <details id="tracked-editor">
+              <summary id="tracked-editor-title">Add a grant to track</summary>
+              <form id="tracked-form">
+                <label>Grant name<input id="tracked-title" maxlength="160" required></label>
+                <label>Application link<input id="tracked-link" type="url" maxlength="2048" placeholder="https://…"></label>
+                <div class="fields">
+                  <label>Deadline<input id="tracked-deadline" type="date"></label>
+                  <label>Status<select id="tracked-stage"><option>Drafting</option><option>Ready for review</option><option>Submitted</option><option>Closed</option></select></label>
+                </div>
+                <label>Required attachments, one per line<textarea id="tracked-attachments" rows="3" maxlength="3000"></textarea></label>
+                <button class="primary" type="submit">Save grant</button>
+              </form>
+            </details>
+            <p id="grant-track-status" role="status"></p>
+            <div id="tracked-attachments-list"></div>
+            <div id="tracked-progress" class="muted"></div>
+            <div class="grant-actions">
+              <button class="quiet" type="button" id="tracked-resume" hidden>Resume browser autofill</button>
+              <button class="quiet" type="button" id="tracked-packet" hidden>Prepare application packet</button>
+            </div>
+          </section>
           <h3 id="grant-draft-heading">Prepare answers</h3>
           <p class="muted" id="grant-needs-profile">Save an organization to start matching questions to its facts.</p>
           <form id="grant-answers-form" hidden>
@@ -120,9 +377,11 @@
       <p>Choose the organization you’re applying for. Keep this page and the application in two tabs in the same Chrome or Edge window.</p>
       <form id="live-grant-form">
         <label>Organization<select id="live-grant-profile" required></select></label>
+        <label id="live-grant-application-label" hidden>Grant to resume<select id="live-grant-application"></select></label>
         <button class="primary" id="live-grant-start" type="submit">Prepare autofill</button>
       </form>
       <p id="live-grant-status" role="status"></p>
+      <p><a id="live-grant-link" target="_blank" rel="noopener noreferrer" hidden>Open saved application link</a></p>
       <p><a href="#grants" data-open-view="grants">Manage organizations</a></p>
       <details id="live-grant-setup">
         <summary>Set up Bob Grant Autofill</summary>
@@ -159,6 +418,11 @@
       <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect Google Calendar</a>
       <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Gmail and Calendar</a>
       <button id="disconnect-google" class="quiet" type="button" hidden>Disconnect Google</button>
+      <h3>Connected search</h3>
+      <p id="connected-search-status" class="muted"></p>
+      <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect Gmail search</a>
+      <a id="connect-drive-search" class="action-link" href="/auth/drive" hidden>Connect Google Drive search</a>
+      <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect search accounts</button>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
       <button id="pair" class="quiet" type="button">Pair Windows</button>

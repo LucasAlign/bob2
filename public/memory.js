@@ -1,0 +1,140 @@
+import { organizations, editOrganization } from './grants.js';
+
+const phraseKey = 'bob-learned-phrases-v1';
+const contextKey = 'bob-active-memory-organization';
+const normalize = value => value.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+
+export function rememberedPhrases(storage = localStorage) {
+  try {
+    const rows = JSON.parse(storage.getItem(phraseKey));
+    return Array.isArray(rows) ? rows.filter(row => typeof row?.phrase === 'string' && typeof row.meaning === 'string') : [];
+  } catch { return []; }
+}
+
+function same(a, b) {
+  return (a.organization || '') === (b.organization || '') && normalize(a.phrase) === normalize(b.phrase);
+}
+
+export function savePhrase(entry, replacing, storage = localStorage) {
+  const rows = rememberedPhrases(storage).filter(row => !same(row, entry) && (!replacing || !same(row, replacing)));
+  storage.setItem(phraseKey, JSON.stringify([...rows, entry].slice(-80)));
+}
+
+export function forgetPhrase(entry, storage = localStorage) {
+  storage.setItem(phraseKey, JSON.stringify(rememberedPhrases(storage).filter(row => !same(row, entry))));
+}
+
+export function resolvePhrase(request, storage = localStorage) {
+  const organization = storage.getItem(contextKey);
+  const candidates = rememberedPhrases(storage).filter(row => normalize(row.phrase) === normalize(request));
+  return candidates.find(row => row.organization && row.organization === organization)?.meaning ??
+    candidates.find(row => !row.organization)?.meaning ?? request;
+}
+
+export function validPhrase(wording, meaning, intentFor) {
+  return Boolean(wording && meaning && !['unknown', 'teach', 'phrases'].includes(intentFor(meaning).kind) &&
+    !['teach', 'phrases'].includes(intentFor(wording).kind));
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function action(label, run) {
+  const node = element('button', label);
+  node.type = 'button';
+  node.className = 'quiet';
+  node.addEventListener('click', run);
+  return node;
+}
+
+export function memoryView($, intentFor, openFacts) {
+  const active = $('memory-organization');
+  const scope = $('memory-scope');
+  let editing;
+  const notify = message => { $('memory-status').textContent = message; };
+
+  function options(select, label, rows, value = '') {
+    select.replaceChildren(new Option(label, ''), ...rows.map(row => new Option(row.facts.name, row.id)));
+    select.value = rows.some(row => row.id === value) ? value : '';
+  }
+
+  function render() {
+    const rows = organizations();
+    options(active, 'No organization selected', rows, localStorage.getItem(contextKey));
+    options(scope, 'Everywhere', rows, scope.value);
+    const phrases = rememberedPhrases();
+    $('memory-phrases').replaceChildren(...phrases.map(entry => {
+      const item = element('li');
+      const text = element('div');
+      text.append(element('strong', entry.phrase + ' → ' + entry.meaning),
+        element('p', rows.find(row => row.id === entry.organization)?.facts.name ?? 'Everywhere'));
+      item.append(text, action('Edit phrase', () => {
+        editing = entry;
+        $('memory-phrase').value = entry.phrase;
+        $('memory-meaning').value = entry.meaning;
+        scope.value = entry.organization ?? '';
+        $('memory-phrase').focus();
+      }), action('Forget phrase', () => {
+        try {
+          forgetPhrase(entry);
+          editing = null;
+          $('memory-phrase-form').reset();
+          render();
+          notify('Phrase removed.');
+        } catch (error) { notify(error.message); }
+      }));
+      return item;
+    }));
+    if (!phrases.length) $('memory-phrases').append(element('li', 'Teach Bob a phrase to get started.'));
+
+    const profile = rows.find(row => row.id === active.value);
+    $('memory-facts').hidden = !profile;
+    $('memory-answers').replaceChildren(...(profile?.answers ?? []).map(entry => {
+      const row = element('li');
+      const label = element('label', entry.question);
+      const input = element('textarea');
+      input.rows = 3;
+      input.maxLength = 3000;
+      input.value = entry.text;
+      label.append(input);
+      function change(remove) {
+        const text = input.value.trim();
+        if (!remove && !text) { input.focus(); return; }
+        try {
+          editOrganization(profile.id, current => ({ ...current, answers: current.answers.flatMap(answer =>
+            answer.question !== entry.question ? [answer] : remove ? [] : [{ ...answer, text }]) }));
+          render();
+          notify(remove ? 'Remembered answer removed.' : 'Remembered answer updated.');
+        } catch (error) { notify(error.message); }
+      }
+      row.append(label, action('Save answer', () => change(false)), action('Forget answer', () => change(true)));
+      return row;
+    }));
+    if (!profile?.answers.length) $('memory-answers').append(element('li', profile ? 'No remembered answers for this organization.' :
+      'Select an organization to edit its remembered answers.'));
+  }
+
+  active.addEventListener('change', () => {
+    localStorage.setItem(contextKey, active.value);
+    scope.value = active.value;
+    render();
+  });
+  $('memory-facts').addEventListener('click', () => openFacts(active.value));
+  $('memory-phrase-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const phrase = $('memory-phrase').value.trim();
+    const meaning = $('memory-meaning').value.trim();
+    if (!validPhrase(phrase, meaning, intentFor)) { notify('Use a request Bob already understands, such as “Open my calendar.”'); return; }
+    try {
+      savePhrase({ phrase, meaning, organization: scope.value }, editing);
+      editing = null;
+      $('memory-phrase-form').reset();
+      render();
+      notify('Phrase saved.');
+    } catch (error) { notify(error.message); }
+  });
+  return render;
+}

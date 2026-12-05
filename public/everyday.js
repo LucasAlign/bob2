@@ -1,6 +1,7 @@
 const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
+import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
 
 export function emailFrom(request) {
   const normalized = request.replace(/\bat sign\b/gi, '@')
@@ -42,6 +43,8 @@ export function intentFor(request, now = new Date()) {
   }
   if (/^teach (?:bob |you )?(?:a |my )?phrase[.!?]?$/i.test(phrase)) return { kind: 'teach' };
   if (/^(?:show|list|open)(?: me)? (?:my )?(?:learned|remembered) phrases[.!?]?$/i.test(phrase)) return { kind: 'phrases' };
+  const work = productivityIntent(phrase, now);
+  if (work) return work;
   const grant = /\b(?:grant applications?|grant forms?|apply for (?:a |the )?grant|(?:train|teach)\b.+\b(?:organizations?|nonprofits?)|organi[sz]ation profiles?)\b/i.test(phrase);
   const publicUrl = phrase.match(/https?:\/\/[^\s<>"“”]+/i)?.[0];
   const browse = /^(?:(?:can|could|would) you |please |hey bob[, ]+)*(?:open|inspect|visit|browse|show me|go to)\s+(?:(?:the |a |this )?(?:website|web ?page|public page|link|form)\b|https?:\/\/)/i.test(phrase);
@@ -111,6 +114,62 @@ export function intentFor(request, now = new Date()) {
   return { kind: 'unknown' };
 }
 
+function productivityIntent(phrase, now) {
+  const command = phrase.replace(/^(?:(?:can|could|would) you |please |hey bob[, ]+)+/i, '').replace(/[?!.]+$/, '');
+  const work = (action, options = {}) => ({ kind: 'productivity', action, ...options });
+  if (/^(?:open|show)(?: me)? (?:bob['’]s |my |the )?(?:work queue|memory)$|^what do you remember$/i.test(command)) {
+    return { kind: 'view', view: /queue$/i.test(command) ? 'queue' : 'memory' };
+  }
+  if (/\bgrants?\b/i.test(command) && /\b(?:deadlines?|attachments?)\b/i.test(command)) {
+    const weekly = command.match(/\bevery\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i);
+    if (weekly || /\b(?:weekly|schedule)\b/i.test(command)) {
+      const { minute } = eventTiming(command, now);
+      const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+      return work('grant-schedule', {
+        weekday: weekly ? weekdays.indexOf(weekly[1].toLowerCase()) : undefined,
+        time: minute === undefined ? undefined : String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0'),
+      });
+    }
+    if (/^(?:check|show|what|which)\b/i.test(command)) return work('grant-check');
+  }
+  if (/^(?:check|show|open)(?: me)? (?:my |the )?(?:gmail )?inbox$/i.test(command)) return work('inbox');
+  if (/^(?:open|show)(?: me)? (?:my )?(?:linked devices|workflows|bob['’]s notes)$/i.test(command)) {
+    const view = /devices$/i.test(command) ? 'devices' : /notes$/i.test(command) ? 'notes' : 'workflows';
+    return { kind: 'view', view };
+  }
+  const note = command.match(/^(?:take a note|make a note|save a note)(?:\s*(?::|saying|that)\s*([\s\S]+))?$/i);
+  if (note) return work('note', { text: note[1] ?? '' });
+  const workflow = command.match(/^(?:run|start)(?: my| the)? workflow\s+(.+)$/i);
+  if (workflow) return work('workflow', { name: workflow[1] });
+  const external = command.match(/^(?:search (?:my )?(gmail|google drive|drive) for|find (?:an? |the )?(email|drive file) (?:about|called))\s+(.+)$/i);
+  if (external) return work('search', { query: external[3].slice(0, 120),
+    provider: /gmail|email/i.test(external[1] ?? external[2]) ? 'mail' : 'drive' });
+  if (/^undo (?:the |my |that )?(?:last )?calendar move$/i.test(command)) return work('calendar-undo');
+  if (/^(?:what did you change|show (?:me )?(?:my |your |the )?activity|open activity)$/i.test(command)) return work('activity');
+  if (/^(?:take care of|work on|open|start) (?:the )?first (?:one|item|task)$/i.test(command)) return work('first');
+  if (/\b(?:weekly|friday) (?:status )?(?:update|report)\b/i.test(command) && /^(?:get|draft|prepare|write|make)\b/i.test(command)) return work('weekly-update');
+  if (/^(?:who|what) am i waiting on$|^(?:show|list)(?: me)?(?: my)? (?:waiting tasks|follow-ups)$/i.test(command)) return work('today', { period: 'waiting' });
+  if (/^(?:what needs my attention(?: today| this week)?|what(?:’|'| i)?s due(?: today| this week(?:,? and who am i waiting on)?)?|plan my day|open today|show (?:me )?today)$/i.test(command)) {
+    return work('today', { period: /week/i.test(command) ? 'week' : 'today' });
+  }
+  if (/^(?:open|show|list)(?: me)?(?: my)? (?:projects|tasks|projects and tasks)$/i.test(command)) return work('projects');
+  const search = command.match(/^(?:search (?:my |saved )?work for|find in (?:my )?(?:work|projects|grants))\s+(.+)$/i);
+  if (search) return work('search', { query: search[1].slice(0, 120) });
+  if (/^turn (?:these |my |the )?(?:meeting )?notes into a project\b/i.test(command)) {
+    return work('project', { notes: command.match(/:\s*([\s\S]+)/)?.[1] ?? '' });
+  }
+  const project = command.match(/^(?:(?:create|start|add) (?:a |new |a new )?project|new project)(?:\s+(?:called |named )?(.+))?$/i);
+  if (project) return work('project', { title: project[1] });
+  const waiting = command.match(/^i(?:['’]m| am) waiting on (.{1,120}?) (?:for|to) (.+)$/i);
+  if (waiting) return work('task', { title: waiting[2], owner: waiting[1], state: 'Waiting' });
+  const task = command.match(/^(?:remind me to|add (?:a |the )?task(?: called| to)?|make a to-do(?: to)?|track a follow-up to)\s+(.+)$/is);
+  if (task) {
+    const deadline = task[1].match(/\s+(?:(?:on|by|due)\s+)?((?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|today|tomorrow|\d{4}-\d{2}-\d{2})(?:\s+at .+)?$/i);
+    const timing = deadline ? eventTiming(deadline[1], now) : {};
+    return work('task', { title: timing.day ? task[1].slice(0, deadline.index) : task[1], due: timing.day });
+  }
+}
+
 const periods = { today: 'today', tomorrow: 'tomorrow', week: 'over the next seven days', next: 'coming up next' };
 
 export async function waitForWindows(api, id) {
@@ -124,17 +183,7 @@ export async function waitForWindows(api, id) {
   throw new Error('Windows took too long to respond.');
 }
 
-const phrasingKey = 'bob-learned-phrases-v1';
-const normalizePhrase = value => value.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
-
-function rememberedPhrases() {
-  try {
-    const entries = JSON.parse(localStorage.getItem(phrasingKey));
-    return Array.isArray(entries) ? entries.filter(row => typeof row?.phrase === 'string' && typeof row.meaning === 'string') : [];
-  } catch { return []; }
-}
-
-export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, modelEnabled, submitProposal, openLiveGrant }) {
+export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity }) {
   function make(tag, label) {
     const node = document.createElement(tag);
     if (label) node.textContent = label;
@@ -333,15 +382,12 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       event.preventDefault();
       const wording = original.value.trim();
       const request = action.value.trim();
-      if (!wording || !request || ['unknown', 'teach', 'phrases'].includes(intentFor(request).kind) ||
-          ['teach', 'phrases'].includes(intentFor(wording).kind)) {
+      if (!validPhrase(wording, request, intentFor)) {
         status.textContent = 'Enter a phrase and a request Bob can already handle, such as “Open my calendar.”';
         return;
       }
       try {
-        const phrases = rememberedPhrases().filter(entry => normalizePhrase(entry.phrase) !== normalizePhrase(wording));
-        phrases.push({ phrase: wording, meaning: request });
-        localStorage.setItem(phrasingKey, JSON.stringify(phrases.slice(-40)));
+        savePhrase({ phrase: wording, meaning: request });
         answer('I’ll remember “' + wording + '” on this browser.', button('View remembered phrases', showPhrases));
       } catch { status.textContent = 'This browser could not save the phrase.'; }
     });
@@ -350,21 +396,21 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
   }
 
   function showPhrases() {
-    const entries = rememberedPhrases();
+    const entries = rememberedPhrases().filter(entry => !entry.organization);
     const list = make('ul');
     list.className = 'results';
     for (const entry of entries) {
       const row = make('li');
       row.append(make('span', entry.phrase + ' → ' + entry.meaning), button('Forget', () => {
         try {
-          localStorage.setItem(phrasingKey, JSON.stringify(rememberedPhrases().filter(other => other.phrase !== entry.phrase)));
+          forgetPhrase(entry);
           showPhrases();
         } catch { status.textContent = 'This browser could not remove the phrase.'; }
       }));
       list.append(row);
     }
     answer(entries.length ? 'Phrases remembered on this browser.' : 'Bob hasn’t learned any phrases on this browser yet.',
-      list, button('Teach a phrase', () => teach()));
+      list, button('Teach a phrase', () => teach()), button('Open Memory', () => openView('memory')));
   }
 
   function browserRegistration(intent) {
@@ -621,8 +667,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     running = true;
     $('ask').disabled = true;
     try {
-      const learned = rememberedPhrases().find(entry => normalizePhrase(entry.phrase) === normalizePhrase(request));
-      const effectiveRequest = learned?.meaning ?? request;
+      const effectiveRequest = resolvePhrase(request);
       const local = intentFor(effectiveRequest);
       if (followUp && local.kind === 'unknown') {
         const reply = followUp;
@@ -652,6 +697,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       else if (intent.kind === 'browser') browserRegistration(intent);
       else if (intent.kind === 'public-page') await publicPage({ ...intent, organization });
       else if (intent.kind === 'live-grant') openLiveGrant();
+      else if (intent.kind === 'productivity') await openProductivity(intent, voice ? say : null);
       else if (intent.kind === 'teach') teach(intent.meaning, intent.phrase);
       else if (intent.kind === 'phrases') showPhrases();
       else answer('I’m not sure what you meant. Try asking me to find a file, open a tool, schedule an event, or draft an email.',

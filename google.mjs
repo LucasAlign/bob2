@@ -5,7 +5,13 @@ const calendarScopes = [
 
 export const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
-const scopesFor = service => service === 'calendar' ? calendarScopes : ['https://www.googleapis.com/auth/gmail.compose', ...calendarScopes];
+const scopes = {
+  calendar: calendarScopes,
+  combined: ['https://www.googleapis.com/auth/gmail.compose', ...calendarScopes],
+  mail: ['https://www.googleapis.com/auth/gmail.readonly'],
+  drive: ['https://www.googleapis.com/auth/drive.metadata.readonly'],
+};
+const scopesFor = service => scopes[service] ?? scopes.combined;
 
 export function authorizationUrl(origin, state, challenge, service) {
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -119,6 +125,56 @@ export async function saveDraft(token, message) {
   });
   if (!draft.id) throw new Error('Gmail returned no draft ID.');
   return draft.id;
+}
+
+export async function searchMail(token, query, inbox = false) {
+  const base = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+  const url = new URL(base);
+  url.search = new URLSearchParams({
+    q: inbox ? 'in:inbox {is:unread is:starred}' : query,
+    maxResults: '8', fields: 'messages(id,threadId)',
+  });
+  const options = { headers: { Authorization: 'Bearer ' + token } };
+  const { messages = [] } = await googleRequest(url, options);
+  const results = await Promise.allSettled(messages.slice(0, 8).map(async ({ id, threadId }) => {
+    const detail = new URL(base + '/' + encodeURIComponent(id));
+    detail.search = new URLSearchParams([
+      ['format', 'metadata'], ['metadataHeaders', 'Subject'], ['metadataHeaders', 'From'],
+      ['fields', 'internalDate,payload(headers),labelIds'],
+    ]);
+    const result = await googleRequest(detail, options);
+    const headers = new Map((result.payload?.headers ?? []).map(row => [row.name.toLowerCase(), row.value]));
+    return {
+      title: (headers.get('subject') || '(No subject)').slice(0, 250),
+      detail: (headers.get('from') || '').slice(0, 250),
+      date: Number(result.internalDate) || 0,
+      url: 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(threadId || id),
+    };
+  }));
+  const failures = results.filter(result => result.status === 'rejected');
+  if (failures.length) throw failures[0].reason;
+  return results.map(result => result.value);
+}
+
+export async function searchDrive(token, query) {
+  const value = query.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const url = new URL('https://www.googleapis.com/drive/v3/files');
+  url.search = new URLSearchParams({
+    q: "trashed = false and (name contains '" + value + "' or fullText contains '" + value + "')",
+    pageSize: '12', orderBy: 'modifiedTime desc', includeItemsFromAllDrives: 'true', supportsAllDrives: 'true',
+    fields: 'files(id,name,description,modifiedTime,webViewLink)',
+  });
+  const { files = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  return files.map(file => {
+    const fallback = 'https://drive.google.com/open?id=' + encodeURIComponent(file.id);
+    let link = fallback;
+    try {
+      const original = new URL(file.webViewLink);
+      if (original.protocol === 'https:' && ['drive.google.com', 'docs.google.com'].includes(original.hostname)) link = original.href;
+    } catch { /* Some Drive results omit a viewer link. */ }
+    return { title: (file.name || 'Untitled file').slice(0, 250), detail: (file.description || '').slice(0, 300),
+      date: Date.parse(file.modifiedTime) || 0, url: link };
+  });
 }
 
 export function calendarWindow(period, timeZone, now = Date.now(), anchor, length = 30) {

@@ -42,7 +42,8 @@ export function pageFields(operation, inspectionId, values) {
       if (records.length === 100) break;
     }
     globalThis.bobGrantInspection = { id: inspectionId, url: location.href, records };
-    return { site: location.host, title: document.title.slice(0, 160), fields: records.map(({ info }, id) => ({ id, ...info })) };
+    return { origin: location.origin, address: location.href, site: location.host, title: document.title.slice(0, 160),
+      fields: records.map(({ info }, id) => ({ id, ...info })) };
   }
 
   const inspection = globalThis.bobGrantInspection;
@@ -51,6 +52,7 @@ export function pageFields(operation, inspectionId, values) {
   }
   delete globalThis.bobGrantInspection;
   const filled = [];
+  const saved = [];
   const skipped = [];
   for (const [id, value] of values) {
     const { field, info } = inspection.records[id];
@@ -73,8 +75,10 @@ export function pageFields(operation, inspectionId, values) {
     }
     field.dispatchEvent(new Event('input', { bubbles: true }));
     field.dispatchEvent(new Event('change', { bubbles: true }));
-    if (field.isConnected && field.value === value) filled.push(info.label);
-    else skipped.push(info.label);
+    if (field.isConnected && field.value === value) {
+      filled.push(info.label);
+      saved.push([id, value]);
+    } else skipped.push(info.label);
   }
-  return { filled, skipped };
+  return { filled, skipped, saved };
 }

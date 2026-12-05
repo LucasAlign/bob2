@@ -37,7 +37,8 @@ test('live grant autofill validates the field again and leaves existing answers 
     const values = grantPrefill(profile, inspected.fields.filter(field => !field.occupied));
     await page.getByLabel('Mission statement').fill('Written while Bob was reviewing');
     const result = await page.evaluate(values => window.pageFields('fill', 'first', values), values);
-    assert.deepEqual(result, { filled: ['Organization name', 'State'], skipped: ['Mission statement'] });
+    assert.deepEqual(result, { filled: ['Organization name', 'State'], skipped: ['Mission statement'],
+      saved: [[0, 'Harbor Literacy'], [3, 'NY']] });
     assert.equal(await page.getByLabel('Organization name').inputValue(), 'Harbor Literacy');
     assert.equal(await page.getByLabel('Mission statement').inputValue(), 'Written while Bob was reviewing');
     assert.equal(await page.getByLabel('Contact name').inputValue(), 'Existing contact');

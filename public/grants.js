@@ -1,4 +1,6 @@
 import { facts, grantAnswer, keyFor } from '../extension/grant-matching.js';
+import { evidenceFor, grantSources, sourcesFor } from './grant-sources.js';
+import { grantTracker } from './grant-tracker.js';
 export { grantAnswer, grantPrefill } from '../extension/grant-matching.js';
 
 const storageKey = 'bob-organizations-v1';
@@ -8,6 +10,15 @@ export function organizations() {
     const rows = JSON.parse(localStorage.getItem(storageKey));
     return Array.isArray(rows) ? rows.filter(row => typeof row?.id === 'string' && typeof row.facts?.name === 'string' && Array.isArray(row.answers)) : [];
   } catch { return []; }
+}
+
+export function editOrganization(id, edit) {
+  const rows = organizations();
+  const current = rows.find(row => row.id === id);
+  if (!current) throw new Error('This organization is no longer available.');
+  const next = edit(current);
+  localStorage.setItem(storageKey, JSON.stringify(rows.map(row => row.id === id ? next : row)));
+  return next;
 }
 
 function element(tag, text) {
@@ -28,7 +39,7 @@ export function organizationOptions(select, profiles, current = '') {
   select.value = current;
 }
 
-export function createGrants($, openApplication) {
+export function createGrants($, openApplication, openLive, openPacket) {
   const selector = $('grant-profile');
   const form = $('grant-profile-form');
   const workbench = $('grant-workbench');
@@ -39,7 +50,13 @@ export function createGrants($, openApplication) {
   const saved = $('grant-saved');
   let current = '';
   let profiles = organizations();
-  const active = () => profiles.find(profile => profile.id === current);
+  const active = () => organizations().find(profile => profile.id === current);
+  const showSources = grantSources($);
+  const tracker = grantTracker($, row => {
+    questions.value = row?.questions ?? '';
+    renderDrafts(row?.drafts ?? []);
+  }, openLive, openPacket);
+  window.addEventListener('bob-grant-progress', tracker.renderProgress);
   const inputs = facts.map(([id, title, , multiline]) => {
     const label = element('label', title);
     const input = element(multiline ? 'textarea' : 'input');
@@ -58,9 +75,11 @@ export function createGrants($, openApplication) {
   function persist(next) {
     localStorage.setItem(storageKey, JSON.stringify(next));
     profiles = next;
+    window.dispatchEvent(new Event('bob-grant-change'));
   }
 
   function replaceProfile(profile) {
+    profiles = organizations();
     persist(profiles.some(existing => existing.id === profile.id)
       ? profiles.map(existing => existing.id === profile.id ? profile : existing)
       : [...profiles, profile]);
@@ -95,9 +114,8 @@ export function createGrants($, openApplication) {
     $('grant-profile-heading').textContent = profile ? 'Organization facts' : 'New organization';
     $('grant-answers-form').hidden = !profile;
     $('grant-needs-profile').hidden = Boolean(profile);
-    questions.value = '';
-    results.replaceChildren();
-    draftStatus.textContent = '';
+    showSources(profile ? id : '');
+    tracker.setOrganization(profile ? id : '');
     profileStatus.textContent = '';
     renderSaved(profile);
   }
@@ -123,34 +141,43 @@ export function createGrants($, openApplication) {
     else {
       organizationOptions(selector, profiles, current);
       renderSaved(active());
-      results.replaceChildren();
-      draftStatus.textContent = '';
     }
     profileStatus.textContent = values.name + ' saved.';
   });
 
-  $('grant-answers-form').addEventListener('submit', event => {
-    event.preventDefault();
-    const profile = active();
-    if (!profile) return;
-    const prompts = questions.value.split('\n').map(line => line.trim()).filter(Boolean);
-    if (!prompts.length || prompts.length > 20 || prompts.some(prompt => prompt.length > 1000)) {
-      draftStatus.textContent = 'Enter up to 20 questions, one per line, with up to 1,000 characters each.';
-      return;
-    }
-    let matched = 0;
-    results.replaceChildren(...prompts.map(question => {
-      const suggestion = grantAnswer(profile, question);
-      if (suggestion) matched++;
+  function renderDrafts(rows) {
+    draftStatus.textContent = '';
+    results.replaceChildren(...rows.map(({ question, text, basis, historical, forAutofill }) => {
       const item = element('li');
       const label = element('label', question);
       const draft = element('textarea');
-      draft.value = suggestion?.text ?? '';
+      draft.value = text;
       draft.rows = 4;
       draft.maxLength = maxAnswerLength;
       label.append(draft);
-      const source = element('p', suggestion ? 'From ' + suggestion.source : 'Needs information from you.');
+      const source = element('p', basis ? (historical ? 'Past source · ' + basis + ' · Check that this still applies.' :
+        'From ' + basis) : text ? 'Your draft' : 'Needs information from you.');
       source.className = 'muted';
+      const includeLabel = element('label', ' Use this answer in browser autofill');
+      includeLabel.className = 'check';
+      includeLabel.hidden = !tracker.active();
+      const include = element('input');
+      include.type = 'checkbox';
+      include.checked = Boolean(forAutofill);
+      include.disabled = !text.trim();
+      includeLabel.prepend(include);
+      function saveCurrentDraft() {
+        tracker.updateDrafts(prior => ({
+          drafts: (prior.drafts ?? []).map(row => row.question === question ?
+            { ...row, text: draft.value, forAutofill: include.checked } : row),
+        }));
+      }
+      draft.addEventListener('input', () => {
+        include.checked = false;
+        include.disabled = !draft.value.trim();
+        saveCurrentDraft();
+      });
+      include.addEventListener('change', saveCurrentDraft);
       const actions = element('div');
       actions.className = 'grant-actions';
       const copy = element('button', 'Copy answer');
@@ -176,10 +203,34 @@ export function createGrants($, openApplication) {
         } catch { draftStatus.textContent = 'This browser could not save the answer.'; }
       });
       actions.append(copy, remember);
-      item.append(label, source, actions);
+      item.append(label, source, includeLabel, actions);
       return item;
     }));
-    draftStatus.textContent = matched + ' of ' + prompts.length + ' questions matched saved information.';
+  }
+
+  questions.addEventListener('input', () => tracker.updateDrafts(() => ({ questions: questions.value })));
+  $('grant-answers-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const profile = active();
+    if (!profile) return;
+    const prompts = [...new Set(questions.value.split('\n').map(line => line.trim()).filter(Boolean))];
+    if (!prompts.length || prompts.length > 20 || prompts.some(prompt => prompt.length > 1000)) {
+      draftStatus.textContent = 'Enter up to 20 questions, one per line, with up to 1,000 characters each.';
+      return;
+    }
+    const existing = new Map((tracker.active()?.drafts ?? []).map(row => [keyFor(row.question), row]));
+    const documents = sourcesFor(profile.id);
+    const rows = prompts.map(question => {
+      const prior = existing.get(keyFor(question));
+      if (prior?.text.trim()) return { ...prior, question };
+      const approved = grantAnswer(profile, question);
+      const suggestion = approved ?? evidenceFor(documents, question);
+      return { question, text: suggestion?.text ?? '', basis: suggestion?.source ?? '', historical: !approved && Boolean(suggestion) };
+    });
+    tracker.updateDrafts(() => ({ questions: questions.value, drafts: rows }));
+    renderDrafts(rows);
+    const answered = rows.filter(row => row.text.trim()).length;
+    draftStatus.textContent = answered + ' of ' + rows.length + ' questions have a draft.';
   });
 
   $('grant-url-form').addEventListener('submit', event => {
@@ -188,4 +239,9 @@ export function createGrants($, openApplication) {
   });
   switchProfile(profiles[0]?.id ?? '');
   workbench.hidden = false;
+  return (organization, application) => {
+    profiles = organizations();
+    switchProfile(organization);
+    if (application !== undefined) tracker.select(application);
+  };
 }

@@ -1,7 +1,13 @@
-import { createEveryday, waitForWindows } from './everyday.js';
+import { createEveryday, intentFor, waitForWindows } from './everyday.js';
 import { createGrants } from './grants.js';
 import { liveGrants } from './live-grants.js';
 import { homeCalendar, shortcuts } from './home.js';
+import { productivityTools } from './productivity.js';
+import { workStore } from './productivity-store.js';
+import { workLibrary } from './work-library.js';
+import { workspaceControls } from './workspace-ui.js';
+import { grantCenter } from './grant-jobs-ui.js';
+import { memoryView } from './memory.js';
 
 const $ = id => document.getElementById(id);
 let currentId;
@@ -10,6 +16,9 @@ let pairingTimer;
 let firstStatus = true;
 let modelEnabled = false;
 let currentView = 'home';
+let productivity;
+let savedWork = [];
+const work = workStore();
 
 function notice(message, error = false) {
   $('notice').textContent = message;
@@ -49,10 +58,24 @@ function openView(name, { navigate = true, focus = true } = {}) {
     if (name !== 'home') heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
+  library.show(name);
+  if (name === 'devices') linkedDevices.show();
+  if (name === 'memory') showMemory();
+  if (name === 'queue') return grantWork.show();
+  return productivity?.show(name);
 }
 
+const library = workLibrary($, openView, template => productivity.startProject(template));
+const linkedDevices = workspaceControls($, api);
+const grantWork = grantCenter($, api, openView);
+const showMemory = memoryView($, intentFor, organization => {
+  selectGrant(organization);
+  openView('grants');
+});
 const getShortcut = shortcuts($);
-const calendar = homeCalendar({ $, api });
+const calendar = homeCalendar({ $, api, onChange(label) {
+  try { work.log(label); } catch { /* Calendar edits are saved independently of local activity. */ }
+} });
 document.querySelectorAll('[data-open-view]').forEach(link => link.addEventListener('click', event => {
   event.preventDefault();
   openView(link.dataset.openView);
@@ -79,6 +102,9 @@ $('file-manager').addEventListener('click', async () => {
 
 async function refresh() {
   const state = await api('status');
+  const initial = firstStatus;
+  const draftsChanged = JSON.stringify(savedWork) !== JSON.stringify(state.tasks);
+  savedWork = state.tasks;
   modelEnabled = state.modelConfigured;
   $('model-status').textContent = modelEnabled
     ? 'GPT-5.4 mini is on. Bob sends request text to OpenAI to interpret requests and write drafts.'
@@ -90,6 +116,12 @@ async function refresh() {
   $('connect-google').hidden = state.googleConnected || !state.googleConfigured;
   $('connect-calendar').hidden = state.calendarConnected || !state.googleConfigured;
   $('disconnect-google').hidden = !state.calendarConnected;
+  $('connect-mail-search').hidden = !state.googleConfigured || state.mailSearchConnected;
+  $('connect-drive-search').hidden = !state.googleConfigured || state.driveSearchConnected;
+  $('disconnect-search').hidden = !state.mailSearchConnected && !state.driveSearchConnected;
+  $('connected-search-status').textContent = state.googleConfigured ?
+    [state.mailSearchConnected && 'Gmail search connected.', state.driveSearchConnected && 'Drive search connected.'].filter(Boolean).join(' ') :
+    'Gmail and Drive search require Google setup on this Bob instance.';
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Pair your PC to find and open files in a folder you choose.';
@@ -128,6 +160,9 @@ async function refresh() {
     }
     return row;
   }));
+  if (initial && currentView === 'today') productivity?.show('today');
+  else if (draftsChanged) productivity?.refreshDrafts();
+  grantWork.poll();
 }
 
 function report(error) {
@@ -169,15 +204,28 @@ $('disconnect-google').addEventListener('click', async () => {
   try { await api('disconnect-google', {}); await refresh(); }
   catch (error) { report(error); }
 });
+$('disconnect-search').addEventListener('click', async () => {
+  try { await api('disconnect-search', {}); await refresh(); }
+  catch (error) { report(error); }
+});
 
 const showLiveGrant = liveGrants($);
-function openLiveGrant(organization) {
-  showLiveGrant(organization);
+function openLiveGrant(organization, application) {
+  showLiveGrant(organization, application);
   openView('live-grant');
 }
 $('grant-live-open').addEventListener('click', () => openLiveGrant($('grant-profile').value));
 
 const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortcut, openLiveGrant,
+  async openProductivity(intent, speak) {
+    if (intent.action === 'workflow') return library.run(intent.name);
+    if (intent.action === 'note') return library.note({ text: intent.text });
+    if (intent.action === 'grant-schedule' || intent.action === 'grant-check') {
+      await openView('queue');
+      return intent.action === 'grant-schedule' ? grantWork.schedule(intent) : grantWork.check();
+    }
+    return productivity.run(intent, speak);
+  },
   prepareEvent: calendar.openEditor, modelEnabled: () => modelEnabled, submitProposal(intent) {
   $('proposal-panel').hidden = false;
   $('proposal-panel').open = true;
@@ -190,13 +238,30 @@ const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortc
   }
 } });
 
-createGrants($, (url, organization) => {
+const selectGrant = createGrants($, (url, organization) => {
   if ($('ask').disabled) return;
   openView('home', { focus: false });
   $('request-turn').textContent = 'Inspect grant application ' + url;
   $('request-turn').hidden = false;
   handle('Inspect grant application ' + url, { organization });
+}, openLiveGrant, grantWork.packet);
+
+productivity = productivityTools({
+  $, api, openView, calendar, store: work, savedWork: () => savedWork,
+  openNote: row => library.note(row),
+  openGrant(organization, application) {
+    selectGrant(organization, application);
+    openView('grants');
+  },
+  findFiles(query) {
+    const keyword = query.replace(/["“”]/g, '').trim();
+    if (!keyword) return;
+    openView('home');
+    $('request').value = 'Find a file called “' + keyword + '”';
+    submitRequest();
+  },
 });
+$('demo').addEventListener('change', () => { if (currentView === 'today') productivity.show('today'); });
 
 function submitRequest(options) {
   const input = $('request');
@@ -340,10 +405,18 @@ $('review').addEventListener('submit', async event => {
 
 const google = new URLSearchParams(location.search).get('google');
 if (google) history.replaceState(null, '', '/');
-openView(google ? 'connections' : location.hash.slice(1), { navigate: Boolean(google), focus: false });
+const [initialView, viewQuery] = location.hash.slice(1).split('?');
+if (initialView === 'devices' && viewQuery) {
+  linkedDevices.invitation(new URLSearchParams(viewQuery).get('invite') ?? '');
+  history.replaceState(null, '', '/#devices');
+}
+openView(google ? 'connections' : initialView, { navigate: Boolean(google), focus: false });
 refresh().then(() => {
   if (google === 'error') $('google-status').textContent = 'Google could not connect. Check that the requested permissions were approved.';
 }).catch(report);
 setInterval(() => {
   if (!pairingTimer && !document.hidden) refresh().catch(() => {});
 }, 8000);
+setInterval(() => {
+  if (!document.hidden && ['today', 'queue'].includes(currentView)) grantWork.poll(currentView === 'queue');
+}, 2000);

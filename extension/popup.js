@@ -12,6 +12,12 @@ async function inTab(tabId, ...args) {
   return response.result;
 }
 
+async function checkpointKey(page) {
+  const signature = JSON.stringify([page.address, page.fields.map(field => [field.label, field.type])]);
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(signature));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const windowId = tab?.windowId;
@@ -38,14 +44,26 @@ async function start() {
   let page;
   try { page = await inTab(tab.id, 'inspect', id, []); }
   catch { say('Bob cannot read this tab. Open a grant form in a regular web tab and reopen the extension.'); return; }
+  const application = request.application;
+  if (application?.origin && page.origin !== application.origin) {
+    say('This tab is on ' + page.site + '. Open the saved application site for ' + application.title + '.');
+    return;
+  }
+  const pageKey = application ? await checkpointKey(page) : '';
+  const checkpoint = new Map(application?.pages.find(row => row.key === pageKey)?.values ?? []);
 
   const candidates = page.fields.filter(field => !field.occupied);
-  const proposed = new Map(grantPrefill(request.profile, candidates).filter(([fieldId, value]) => {
-    const field = candidates.find(candidate => candidate.id === fieldId);
-    return field.maxLength == null || field.maxLength < 0 || value.length <= field.maxLength;
+  const approved = new Map(grantPrefill({ answers: application?.approved ?? [] }, candidates));
+  const matches = new Map(grantPrefill(request.profile, candidates));
+  const proposed = new Map(candidates.flatMap(field => {
+    const value = approved.get(field.id) ?? checkpoint.get(field.id) ?? matches.get(field.id);
+    if (!value || (field.maxLength >= 0 && value.length > field.maxLength) ||
+        (field.choices && !field.choices.some(choice => choice.value === value))) return [];
+    return [[field.id, value]];
   }));
   const missing = candidates.filter(field => field.required && !proposed.has(field.id));
-  $('destination').textContent = request.profile.facts.name + ' → ' + page.site + (page.title ? ' · ' + page.title : '');
+  $('destination').textContent = request.profile.facts.name + (application ? ' · ' + application.title : '') +
+    ' → ' + page.site + (page.title ? ' · ' + page.title : '');
   $('missing').textContent = missing.length ? 'Required fields for you to complete: ' + missing.map(field => field.label).join(', ') : '';
   if (!proposed.size) {
     say('No blank fields matched saved answers on ' + page.site + '. You can still paste questions into Bob’s Grants workspace.');
@@ -67,7 +85,7 @@ async function start() {
     check.addEventListener('change', () => { fill.disabled = !checks.some(item => item.check.checked); });
   }
   review.hidden = false;
-  say('Review the matches for the page you opened.');
+  say(checkpoint.size ? 'Review your saved progress and matches for this page.' : 'Review the matches for the page you opened.');
   review.addEventListener('submit', async event => {
     event.preventDefault();
     fill.disabled = true;
@@ -77,10 +95,18 @@ async function start() {
       const latest = await chrome.runtime.sendMessage({ type: 'pending', windowId });
       if (active?.id !== tab.id || latest?.id !== request.id) throw new Error('The tab or grant session changed.');
       const values = checks.filter(item => item.check.checked).map(item => [item.id, item.value]);
-      const { filled, skipped } = await inTab(tab.id, 'fill', id, values);
+      const { filled, skipped, saved } = await inTab(tab.id, 'fill', id, values);
       review.hidden = true;
+      let progress = '';
+      if (application && saved.length) {
+        const result = await chrome.runtime.sendMessage({
+          type: 'checkpoint', windowId, id: request.id,
+          page: { key: pageKey, site: page.site, title: page.title, values: saved },
+        }).catch(() => null);
+        progress = result?.ok ? ' Progress saved in Bob.' : ' Bob could not save progress for this page.';
+      }
       say('Filled ' + filled.length + ' ' + (filled.length === 1 ? 'field' : 'fields') + ' on ' + page.site + '. Review the application on the page.' +
-        (skipped.length ? ' Check these fields manually: ' + skipped.join(', ') + '.' : ''));
+        (skipped.length ? ' Check these fields manually: ' + skipped.join(', ') + '.' : '') + progress);
     } catch {
       review.hidden = true;
       say('Bob could not finish filling this tab. Review the page, then reopen the extension to try again.');

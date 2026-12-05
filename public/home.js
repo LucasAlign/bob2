@@ -150,7 +150,16 @@ function element(tag, className, text) {
   return node;
 }
 
-export function homeCalendar({ $, api }) {
+function eventTimes(event) {
+  return event.date ? { date: event.date, endDate: event.endDate } :
+    { dateTime: event.dateTime, endDateTime: event.endDateTime };
+}
+
+function timeKey(event) {
+  return event.date ? event.date + '/' + event.endDate : Date.parse(event.dateTime) + '/' + Date.parse(event.endDateTime);
+}
+
+export function homeCalendar({ $, api, onChange = () => {} }) {
   const grid = $('calendar-grid');
   const status = $('calendar-status');
   const dialog = $('event-dialog');
@@ -160,6 +169,8 @@ export function homeCalendar({ $, api }) {
   let anchor = dateKey.format(new Date());
   let view = 'month';
   let editing;
+  let original;
+  let lastMove;
   let dragging;
   let saving = false;
   let loading = false;
@@ -174,13 +185,14 @@ export function homeCalendar({ $, api }) {
     load();
   }
 
-  function showDialog(event, day, minute = 9 * 60, title = '') {
+  function showDialog(event, day, minute = 9 * 60, title = '', before = event) {
     if (saving) return;
     if (!canWrite()) {
       status.textContent = 'Connect Google or turn on demo mode to add events.';
       return;
     }
     editing = event;
+    original = before;
     const writable = !event || event.editable;
     $('event-heading').textContent = event ? 'Event details' : 'Add event';
     $('event-fields').disabled = !writable;
@@ -211,13 +223,21 @@ export function homeCalendar({ $, api }) {
     $('event-end').value = allDay ? end : end + 'T10:00';
   });
 
-  async function save(event, move = false) {
+  async function save(event, move = false, before) {
     if (saving) return false;
     const mode = demo();
     saving = true;
     $('event-save').disabled = true;
     try {
-      await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move });
+      const { event: saved } = await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move });
+      if (before && timeKey(before) !== timeKey(saved)) {
+        const { date, endDate, dateTime, endDateTime, ...details } = saved;
+        lastMove = { mode, event: { ...details, ...eventTimes(before) } };
+        onChange('Moved calendar event · ' + saved.title);
+      } else {
+        if (lastMove?.event.id === saved.id && lastMove.mode === mode) lastMove = undefined;
+        onChange((event.id ? 'Updated calendar event · ' : 'Added calendar event · ') + saved.title);
+      }
       if (dialog.open) dialog.close();
       await load(move ? 'Event moved.' : 'Event saved.');
       return true;
@@ -245,7 +265,7 @@ export function homeCalendar({ $, api }) {
       id: editing?.id, version: editing?.version, title: $('event-title').value, notes: $('event-notes').value,
       location: $('event-location').value, color: editing?.color === $('event-color').value && !demo() ? undefined : $('event-color').value,
       ...times,
-    });
+    }, false, original);
     if (result) $('calendar-title').focus({ preventScroll: true });
   });
 
@@ -300,7 +320,7 @@ export function homeCalendar({ $, api }) {
       const targetDay = shiftDay(key, -dayDistance(event.date || dateKey.format(new Date(event.dateTime)), sourceDay));
       const minute = getMinute && !event.date ? getMinute(drag) : undefined;
       if (key === sourceDay && minute === undefined) return;
-      save(moveEvent(event, targetDay, minute), true);
+      save(moveEvent(event, targetDay, minute), true, event);
     });
   }
 
@@ -457,11 +477,25 @@ export function homeCalendar({ $, api }) {
   return {
     update,
     show: load,
+    canUndoMove() { return Boolean(lastMove && lastMove.mode === demo() && canWrite()); },
+    async undoMove() {
+      if (!lastMove || lastMove.mode !== demo() || !canWrite()) throw new Error('There is no recent move to undo in this calendar.');
+      if (saving) throw new Error('Wait for the calendar to finish saving.');
+      const { event, mode } = lastMove;
+      saving = true;
+      try {
+        await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move: true });
+        lastMove = undefined;
+        onChange('Undid calendar move · ' + event.title);
+        if (!$('calendar').hidden) await load('Move undone.');
+        return 'Restored the earlier time for ' + event.title + '.';
+      } finally { saving = false; }
+    },
     openEditor({ title, day, minute, event }) {
       const key = day || event?.date || (event?.dateTime && dateKey.format(new Date(event.dateTime))) || today();
       if (key !== anchor) switchDate(key);
       const details = event?.editable && (day || minute !== undefined) ? moveEvent(event, key, minute) : event;
-      showDialog(details, key, minute, title);
+      showDialog(details, key, minute, title, event);
     },
   };
 }
