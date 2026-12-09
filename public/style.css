@@ -172,8 +172,8 @@ button, .action-link { border: 0; padding: .55rem .9rem; border-radius: .55rem; 
 .week-track { position: relative; cursor: crosshair; background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 48px); }
 .week-event { position: absolute; overflow: hidden; min-height: 15px; }
 .week-event strong { display: block; font-size: .79rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#event-dialog, #work-editor, #packet-editor { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
-#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop { background: #090a0ab8; }
+#event-dialog, #work-editor, #packet-editor, #helper-dialog { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
+#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop, #helper-dialog::backdrop { background: #090a0ab8; }
 #queue-schedule-form { margin-top: .75rem; }
 #queue-result { border-top: 1px solid var(--line); padding-top: .75rem; }
 #queue-result-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -291,3 +291,16 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .email-undo { margin: .5rem 0; }
 .email-confirm p { flex: 1 1 100%; font-size: 1.15rem; margin: .25rem 0; }
 .email-send-row, .email-confirm { margin-top: .75rem; }
+
+/* One-click helper setup */
+#helper-dialog { width: min(40rem, calc(100% - 2rem)); padding: 1.6rem; }
+#helper-dialog h2 { font-size: 1.5rem; margin-top: 0; }
+.helper-lead { font-size: 1.12rem; line-height: 1.5; }
+.helper-download { display: block; text-align: center; text-decoration: none; font-size: 1.25rem; padding: 1rem 1.2rem; margin: 1.1rem 0; }
+.helper-steps { font-size: 1.08rem; line-height: 1.55; padding-left: 1.4rem; }
+.helper-steps li { margin-bottom: .55rem; }
+.helper-status { font-size: 1.08rem; font-weight: 600; min-height: 1.5em; }
+.helper-warning { padding: .7rem .9rem; border-radius: .6rem; background: var(--raised); border: 1px solid var(--line); }
+.helper-example { font-size: 1.25rem; font-weight: 600; padding: .8rem 1rem; border-radius: .6rem; background: var(--raised); }
+.helper-actions { display: flex; gap: .75rem; flex-wrap: wrap; justify-content: flex-end; margin-top: 1rem; }
+#helper-dialog h2:focus { outline: none; }

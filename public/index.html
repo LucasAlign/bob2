@@ -291,6 +291,34 @@
       </section>
       <p id="memory-status" role="status"></p>
     </section>
+    <dialog id="helper-dialog" aria-labelledby="helper-title">
+      <div id="helper-setup">
+        <h2 id="helper-title" tabindex="-1">One more step: let Bob find things on your computer</h2>
+        <p class="helper-lead">Install the small Bob helper so you can ask things like “find the article I wrote last week.” It only looks in your Documents, Desktop, Downloads, and Pictures, and it never changes or deletes anything.</p>
+        <p id="helper-not-windows" class="helper-warning" hidden>The helper works on Windows computers. Open Bob on your Windows computer to set it up there.</p>
+        <a id="helper-download" class="primary big-button helper-download" href="/helper/BobHelper.cmd" download>Download the helper</a>
+        <ol class="helper-steps">
+          <li>Click <strong>Download the helper</strong> above.</li>
+          <li>Open the file called <strong>Bob helper setup</strong>. You can find it at the bottom or top corner of this window, or in your Downloads folder.</li>
+          <li>If Windows says <strong>“Windows protected your PC”</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+          <li>A black window opens. <strong>Leave it open.</strong> Bob will tell you here when it’s connected.</li>
+        </ol>
+        <p id="helper-status" class="helper-status" role="status" aria-live="polite"></p>
+        <div class="helper-actions">
+          <button id="helper-later" class="quiet big-button" type="button">Not now</button>
+        </div>
+      </div>
+      <div id="helper-done" hidden>
+        <h2 id="helper-done-title" tabindex="-1">🎉 Your computer is connected!</h2>
+        <p class="helper-lead">Bob can now look through your files. Try asking:</p>
+        <p class="helper-example">“Find the article I wrote last week”</p>
+        <p class="muted">Keep the black helper window open while you use Bob. If you close it, just open <strong>Bob helper setup</strong> again.</p>
+        <div class="helper-actions">
+          <button id="helper-try" class="primary big-button" type="button">Try it now</button>
+          <button id="helper-close" class="quiet big-button" type="button">Done</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="packet-editor" aria-labelledby="packet-editor-title">
       <form id="packet-form">
         <h2 id="packet-editor-title">Prepare application packet</h2>
@@ -454,7 +482,8 @@
       <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect search accounts</button>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
-      <button id="pair" class="quiet" type="button">Pair Windows</button>
+      <button id="helper-open" class="primary" type="button">Set up my computer</button>
+      <button id="pair" class="quiet" type="button">Pair with a code instead</button>
       <button id="unpair" class="quiet" type="button" hidden>Disconnect Windows</button>
       <div id="pairing" hidden>
         <p><a class="action-link" href="/BobCompanion.ps1" download>Download companion</a></p>

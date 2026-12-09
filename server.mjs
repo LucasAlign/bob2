@@ -30,6 +30,9 @@ mkdirSync(process.env.BOB_DATA ?? 'data', { recursive: true });
 const db = new DatabaseSync((process.env.BOB_DATA ?? 'data') + '/bob.sqlite');
 db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS paired_devices (
+    token_hash TEXT PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, version INTEGER, paired INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
     mode TEXT NOT NULL, status TEXT NOT NULL, draftId TEXT, created TEXT NOT NULL
@@ -81,6 +84,7 @@ const files = new Map([
   ['/find-query.js', ['public/find-query.js', 'text/javascript; charset=utf-8']],
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
+  ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -360,16 +364,25 @@ async function json(req, limit = 24000) {
   catch { throw problem(400, 'Invalid JSON.'); }
 }
 
+// Brings a saved browser session back after a restart, with its Google sign-ins and paired computer.
+function restoreSession(id) {
+  if (browsers.has(id)) return browsers.get(id);
+  const session = { id, jobs: new Map() };
+  vault.load(session);
+  const saved = db.prepare('SELECT token_hash, name, version FROM paired_devices WHERE session = ?').get(id);
+  if (saved) {
+    session.device = { session, hash: saved.token_hash, name: saved.name, version: saved.version, seen: 0 };
+    devices.set(saved.token_hash, session.device);
+  }
+  browsers.set(id, session);
+  return session;
+}
+
+const tokenHash = token => createHash('sha256').update(token).digest('hex');
+
 function browser(req, res, create) {
   const id = req.headers.cookie?.match(/(?:^|;\s*)bob=([a-f0-9]{64})(?:;|$)/)?.[1];
-  if (id && db.prepare('SELECT id FROM sessions WHERE id = ?').get(id)) {
-    if (!browsers.has(id)) {
-      const session = { id, jobs: new Map() };
-      vault.load(session);
-      browsers.set(id, session);
-    }
-    return browsers.get(id);
-  }
+  if (id && db.prepare('SELECT id FROM sessions WHERE id = ?').get(id)) return restoreSession(id);
   if (!create) throw problem(401, 'Reload Bob to start a session.');
   const session = { id: random(), jobs: new Map() };
   db.prepare('INSERT INTO sessions VALUES (?)').run(session.id);
@@ -401,11 +414,51 @@ function redirect(res, location) {
 }
 
 function removeDevice(session) {
-  if (session.device) devices.delete(session.device.token);
+  if (session.device) devices.delete(session.device.hash);
+  db.prepare('DELETE FROM paired_devices WHERE session = ?').run(session.id);
   session.device = null;
   for (const job of session.jobs.values()) {
     if (!job.result) job.result = { error: 'Windows disconnected. Pair again and retry.' };
   }
+}
+
+// One-click Windows setup: a small .cmd file with this browser's pairing code built in,
+// so a low-tech user only has to open the file. The code lasts 15 minutes and works once.
+function helperSetup(req, res) {
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') throw problem(403, 'Open this download from Bob.');
+  const session = browser(req, res, false);
+  if (!/^https?:\/\/[\w.\-:\[\]]+$/.test(origin)) throw problem(500, 'Bob address cannot be used in a setup file.');
+  codes.delete(session.code);
+  const code = random(12);
+  codes.set(code, { session, expires: Date.now() + 15 * minutes });
+  session.code = code;
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$f = Join-Path $env:LOCALAPPDATA 'Bob\\BobCompanion.ps1'",
+    'New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null',
+    `Invoke-WebRequest -UseBasicParsing -Uri '${origin}/BobCompanion.ps1' -OutFile $f`,
+    `& $f -Server '${origin}' -Code '${code}' -Defaults`,
+  ].join('; ');
+  const body = [
+    '@echo off',
+    'title Bob helper',
+    'echo.',
+    'echo   Setting up the Bob helper. This takes a few seconds...',
+    'echo   Keep this window open while you use Bob.',
+    'echo.',
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${script}"`,
+    'echo.',
+    'echo   The Bob helper has stopped. You can close this window.',
+    'pause',
+    '',
+  ].join('\r\n');
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': 'attachment; filename="Bob helper setup.cmd"',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
 }
 
 async function deviceRoute(req, res, path) {
@@ -419,13 +472,21 @@ async function deviceRoute(req, res, path) {
     const { session } = entry;
     removeDevice(session);
     session.code = null;
-    const device = { session, token: random(), name: text(input.name, 64) || 'Windows PC', seen: Date.now(), version: input.version };
-    devices.set(device.token, device);
+    const token = random();
+    const version = Number.isInteger(input.version) ? input.version : null;
+    const device = { session, hash: tokenHash(token), name: text(input.name, 64) || 'Windows PC', seen: Date.now(), version };
+    // Only a hash of the token is saved, so the pairing survives a restart without storing the secret itself.
+    db.prepare('INSERT OR REPLACE INTO paired_devices VALUES (?, ?, ?, ?, ?)').run(device.hash, session.id, device.name, version, Date.now());
+    devices.set(device.hash, device);
     session.device = device;
-    return send(res, 200, { token: device.token });
+    return send(res, 200, { token });
   }
   const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-  const device = devices.get(token);
+  let device = token && devices.get(tokenHash(token));
+  if (!device && token) {
+    const saved = db.prepare('SELECT session FROM paired_devices WHERE token_hash = ?').get(tokenHash(token));
+    if (saved) device = restoreSession(saved.session).device;
+  }
   if (!device) throw problem(401, 'Pair this computer again.');
   device.seen = Date.now();
   if (path === '/device/poll') {
@@ -946,6 +1007,7 @@ const server = createServer(async (req, res) => {
       catch { return redirect(res, '/?google=error'); }
       return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
     }
+    if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
     const file = files.get(path);
     if (!file) throw problem(404, 'That page does not exist.');
     if (path === '/') browser(req, res, true);

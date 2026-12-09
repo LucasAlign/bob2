@@ -1,6 +1,9 @@
 param(
     [string]$Server = 'http://localhost:3210',
-    [string]$Folder
+    [string]$Folder,
+    # Set by the one-click setup file Bob downloads, so there is nothing to type.
+    [string]$Code,
+    [switch]$Defaults
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +23,7 @@ function Get-SafeFolder([string]$Path) {
 }
 
 # By default Bob looks in the places people usually keep things: Documents, Desktop, Downloads, and Pictures.
-if (!$Folder) {
+if (!$Folder -and !$Defaults) {
     $Folder = (Read-Host 'Press Enter to let Bob search your Documents, Desktop, Downloads, and Pictures, or type one folder path').Trim('"')
 }
 $roots = [Collections.Generic.List[object]]::new()
@@ -200,9 +203,43 @@ function Open-SelectedFile([string]$Id) {
     throw 'File is outside the folders Bob can search.'
 }
 
-$code = Read-Host 'Paste the pairing code from Bob'
-$pair = Invoke-Bob '/device/pair' @{ code = $code; name = $env:COMPUTERNAME; version = 4 }
-$headers = @{ Authorization = 'Bearer ' + $pair.token }
+# Remember the connection (encrypted for this Windows user) so reopening the helper reconnects without a new code.
+$saveDir = Join-Path $env:LOCALAPPDATA 'Bob'
+$savePath = Join-Path $saveDir ('connection-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
+$token = $null
+if (Test-Path -LiteralPath $savePath) {
+    try {
+        $secure = ConvertTo-SecureString (Get-Content -LiteralPath $savePath -Raw).Trim()
+        $saved = [Net.NetworkCredential]::new('', $secure).Password
+        Invoke-Bob '/device/poll' @{} @{ Authorization = 'Bearer ' + $saved } | Out-Null
+        $token = $saved
+        Write-Host 'Reconnected to Bob.'
+    } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
+            Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
+        }
+    }
+}
+if (!$token) {
+    if (!$Code) { $Code = Read-Host 'Paste the pairing code from Bob' }
+    try {
+        $pair = Invoke-Bob '/device/pair' @{ code = $Code; name = $env:COMPUTERNAME; version = 4 }
+    } catch {
+        Write-Host ''
+        Write-Host 'This setup file is too old to use.' -ForegroundColor Yellow
+        Write-Host 'Go back to Bob, click "Download the helper" again, and open the new file.' -ForegroundColor Yellow
+        Write-Host ''
+        throw
+    }
+    $token = $pair.token
+    try {
+        New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
+        ConvertTo-SecureString $token -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $savePath
+    } catch { Write-Warning 'Bob could not remember this connection, so you may need a new setup file next time.' }
+}
+$headers = @{ Authorization = 'Bearer ' + $token }
+Write-Host ''
+Write-Host 'All set! Bob is connected to this computer.' -ForegroundColor Green
 Write-Host ('Connected. Bob can search: ' + (($roots | ForEach-Object { $_.FullName }) -join ', '))
 Write-Host 'Leave this window open. Press Ctrl+C to stop.'
 $lastResult = $null
@@ -267,6 +304,7 @@ while ($true) {
         }
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
+            Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
             Write-Warning 'Bob disconnected this companion. Run the script again to pair it.'
             break
         }
