@@ -57,7 +57,7 @@ test('loopback aliases redirect to the configured address, and browser backups r
       response.on('end', () => resolve({ status: response.statusCode, type: response.headers['content-type'], body }));
     }).on('error', reject).end();
   });
-  assert.equal(elsewhere.status, 400);
+  assert.equal(elsewhere.status, 200, 'health checks at another address get a plain pointer');
   assert.match(elsewhere.type, /text\/html/);
   assert.match(elsewhere.body, new RegExp(origin));
 
