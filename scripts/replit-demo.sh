@@ -1,6 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${REPLIT_DEV_DOMAIN:?Replit preview address is missing}"
-export BOB_HOST=0.0.0.0 BOB_PORT=3000 BOB_ORIGIN="https://$REPLIT_DEV_DOMAIN"
+# Works both in the Replit workspace (Run button) and when published.
+# Published apps get REPLIT_DEPLOYMENT and REPLIT_DOMAINS; the workspace gets REPLIT_DEV_DOMAIN.
+port="${PORT:-3000}"
+published="${REPLIT_DOMAINS:-}"
+published="${published%%,*}"
+if [ -n "${REPLIT_DEPLOYMENT:-}" ] && [ -n "$published" ]; then
+  domain="$published"
+else
+  domain="${REPLIT_DEV_DOMAIN:-$published}"
+fi
+: "${domain:?Replit address is missing}"
+export BOB_HOST=0.0.0.0 BOB_PORT="$port" BOB_ORIGIN="https://$domain"
 unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENAI_API_KEY
+echo "Starting Bob at $BOB_ORIGIN on port $port"
+
+NODE=".local/node24/node_modules/node/bin/node"
+if [ -x "$NODE" ] && [ -d node_modules ]; then
+  # Published app: everything was installed during the build step.
+  exec "$NODE" server.mjs
+fi
 exec npm exec --yes --package=node@24 --package=pnpm@11.25.0 -- sh -c 'CI=true pnpm install --frozen-lockfile --store-dir .local/share/pnpm/store && exec node server.mjs'

@@ -22,3 +22,7 @@ mode = "sequential"
 task = "shell.exec"
 args = "bash scripts/replit-demo.sh"
 waitForPort = 3000
+
+[deployment]
+build = ["bash", "scripts/replit-build.sh"]
+run = ["bash", "scripts/replit-demo.sh"]
