@@ -670,8 +670,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         lockedRecipient = recipient;
       }
       const result = await api('commit', { id, subject: subject.value, body: body.value, send: sending });
-      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + '.') :
-        demo ? 'Demo draft saved in Bob.' : 'Saved in your Gmail Drafts. It has not been sent.';
+      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + (result.from ? ' from ' + result.from : '') + '.') :
+        demo ? 'Demo draft saved in Bob.' : result.from ? 'Saved in the Drafts folder of ' + result.from + '. It has not been sent.' : 'Saved in your Gmail Drafts. It has not been sent.';
       if (result.sent || !sending) onSaved?.();
       for (const input of [to, subject, body]) input.readOnly = true;
       buttons.hidden = true;

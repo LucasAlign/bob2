@@ -172,8 +172,8 @@ button, .action-link { border: 0; padding: .55rem .9rem; border-radius: .55rem; 
 .week-track { position: relative; cursor: crosshair; background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 48px); }
 .week-event { position: absolute; overflow: hidden; min-height: 15px; }
 .week-event strong { display: block; font-size: .79rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#event-dialog, #work-editor, #packet-editor, #helper-dialog { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
-#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop, #helper-dialog::backdrop { background: #090a0ab8; }
+#event-dialog, #work-editor, #packet-editor, #helper-dialog, #mail-dialog { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
+#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop, #helper-dialog::backdrop, #mail-dialog::backdrop { background: #090a0ab8; }
 #queue-schedule-form { margin-top: .75rem; }
 #queue-result { border-top: 1px solid var(--line); padding-top: .75rem; }
 #queue-result-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -307,3 +307,14 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 
 .account-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--raised); margin-bottom: 1rem; }
 .account-row p { margin: 0; font-weight: 600; }
+
+/* Other email accounts */
+#mail-dialog { width: min(40rem, calc(100% - 2rem)); padding: 1.6rem; }
+#mail-dialog h2 { font-size: 1.5rem; margin-top: 0; }
+#mail-dialog h2:focus { outline: none; }
+.mail-providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; margin: 1rem 0; }
+.mail-provider { font-size: 1.2rem; min-height: 3.6rem; }
+.mail-field { display: grid; gap: .35rem; font-size: 1.08rem; font-weight: 600; margin: .8rem 0; }
+.mail-field input { font-size: 1.15rem; padding: .7rem .8rem; }
+.other-mail-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
+.other-mail-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
