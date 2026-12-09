@@ -164,7 +164,7 @@ Bob checks the primary calendar and attempts to check the recipient's free/busy 
 
 ## Windows and phone
 
-The companion searches only the selected folder and its subfolders and skips links and junctions. It returns filenames, relative subfolder names, and modification times. File contents stay on the PC. **Open on Windows** uses the file's default app on the paired PC. Bob pairs one Windows companion per browser session. Restart and pair the updated companion after upgrading from the proposal pilot or restarting the server.
+The companion searches only the selected folder and its subfolders and skips links and junctions. It returns filenames, relative subfolder names, and modification times. File contents stay on the PC. **Open on Windows** uses the file's default app on the paired PC. Bob pairs one Windows companion per browser session. Pairing survives a Bob restart: the server keeps only a hash of the helper's token, and the helper saves its token for the Windows user (encrypted with DPAPI) under `%LOCALAPPDATA%\Bob`, so reopening the helper reconnects without a new code. **Disconnect Windows** removes the pairing for good. Pair again after upgrading from the proposal pilot.
 
 With no API key, Bob uses browser speech, built-in request patterns, and your dictated wording. File search uses names, common file types, and a yesterday filter. The proposal workflow uses a template.
 

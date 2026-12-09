@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 test('the one-click helper file pairs this browser without typing a code', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-helper-'));
@@ -61,4 +62,46 @@ test('the companion accepts the built-in code and skips the folder question', ()
   assert.match(script, /\[switch\]\$Defaults/);
   assert.match(script, /if \(!\$Folder -and !\$Defaults\)/);
   assert.match(script, /if \(!\$Code\) \{ \$Code = Read-Host/);
+});
+
+test('a paired computer stays paired when Bob restarts, and Disconnect really disconnects it', async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-restart-'));
+  const port = 4200 + Math.floor(Math.random() * 400);
+  const origin = 'http://localhost:' + port;
+  let server;
+  const start = async () => {
+    server = spawn(process.execPath, ['server.mjs'], {
+      env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+    });
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+      server.on('exit', code => reject(new Error('Server exited ' + code)));
+    });
+  };
+  const stop = () => new Promise(resolve => { server.removeAllListeners('exit'); server.on('exit', resolve); server.kill(); });
+  context.after(async () => { await stop(); rmSync(dir, { recursive: true, force: true }); });
+  await start();
+
+  const cookie = (await fetch(origin + '/')).headers.get('set-cookie').split(';')[0];
+  const { code } = await (await fetch(origin + '/api/pair', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{}' })).json();
+  const { token } = await (await fetch(origin + '/device/pair', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'KITCHEN-PC', version: 4 }),
+  })).json();
+  const db = new DatabaseSync(join(dir, 'bob.sqlite'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM paired_devices WHERE token_hash = ?').get(token).n, 0, 'the raw token is never stored');
+  db.close();
+
+  await stop();
+  await start();
+  const offline = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
+  assert.deepEqual(offline.device, { name: 'KITCHEN-PC', online: false }, 'remembered after restart');
+  const poll = d => fetch(origin + '/device/poll', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal((await poll()).status, 200, 'the helper reconnects with its saved token');
+  const back = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
+  assert.deepEqual(back.device, { name: 'KITCHEN-PC', online: true });
+
+  await fetch(origin + '/api/unpair', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{}' });
+  await stop();
+  await start();
+  assert.equal((await poll()).status, 401, 'a disconnected helper stays disconnected after restart');
 });
