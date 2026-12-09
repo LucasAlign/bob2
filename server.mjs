@@ -59,6 +59,7 @@ const files = new Map([
   ['/grant-job-data.js', ['public/grant-job-data.js', 'text/javascript; charset=utf-8']],
   ['/grant-jobs-ui.js', ['public/grant-jobs-ui.js', 'text/javascript; charset=utf-8']],
   ['/memory.js', ['public/memory.js', 'text/javascript; charset=utf-8']],
+  ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -381,7 +382,7 @@ async function api(req, res, path) {
     return send(res, 200, { result: job.result });
   }
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
-  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : undefined);
+  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/interpret' ? 64000 : undefined);
   if (path === '/api/browser/stop') {
     const run = session.browserRun;
     if (!run || run.id !== input.id) throw problem(404, 'This browser run expired.');
@@ -437,7 +438,13 @@ async function api(req, res, path) {
     session.modelPending = true;
     recentModelRequests.push(now);
     let intent = null;
-    try { intent = await interpretWithModel(request, { drafting: input.drafting === true }); }
+    const history = (Array.isArray(input.history) ? input.history : []).slice(-12)
+      .filter(turn => ['user', 'assistant'].includes(turn?.role))
+      .map(turn => ({ role: turn.role, text: text(turn.text, 1000) })).filter(turn => turn.text);
+    const facts = (Array.isArray(input.facts) ? input.facts : []).slice(-60).map(fact => text(fact, 300)).filter(Boolean);
+    let timeZone;
+    try { timeZone = calendarZone(input.timeZone); } catch { timeZone = undefined; }
+    try { intent = await interpretWithModel(request, { drafting: input.drafting === true, history, facts, now, timeZone }); }
     catch { /* The built-in request parser remains available when OpenAI is unreachable. */ }
     finally { session.modelPending = false; }
     return send(res, 200, { intent });

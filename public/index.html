@@ -46,6 +46,7 @@
           </div>
         </form>
         <p id="voice-note" class="muted" aria-live="polite"></p>
+        <button id="new-conversation" class="quiet new-conversation" type="button" hidden>New conversation</button>
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
@@ -58,6 +59,7 @@
       </div>
     </section>
 
+    <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
     <p id="request-turn" class="request-turn" hidden></p>
     <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
       <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
@@ -253,6 +255,15 @@
             <button class="primary" type="submit">Save phrase</button>
           </form>
           <ul id="memory-phrases" class="work-list"></ul>
+        </section>
+        <section>
+          <h3>About you</h3>
+          <p class="muted">Facts Bob uses to personalize answers and drafts. You can also say “Remember that…”.</p>
+          <form id="memory-fact-form">
+            <label>Something Bob should know<input id="memory-fact" maxlength="300" required placeholder="My sister Jo lives in Denver"></label>
+            <button class="primary" type="submit">Remember</button>
+          </form>
+          <ul id="memory-known" class="work-list"></ul>
         </section>
         <section>
           <h3>Remembered grant answers</h3>

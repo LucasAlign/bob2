@@ -115,6 +115,10 @@ button, .action-link { border: 0; padding: .55rem .9rem; border-radius: .55rem; 
 .panel-heading { margin-bottom: .75rem; }
 .panel-heading h2 { margin-bottom: 0; }
 .home-panel { margin-top: 1rem; }
+.transcript { display: flex; flex-direction: column; margin-top: 1rem; opacity: .72; }
+.transcript .request-turn { margin: .35rem 0 .35rem auto; }
+.reply-turn { width: fit-content; max-width: 90%; margin: .35rem auto .35rem 0; padding: .65rem .85rem; border-radius: .75rem .75rem .75rem .2rem; border: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.new-conversation { display: block; margin: .5rem auto 0; }
 .prompt-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin: .85rem auto 0; }
 .prompt-suggestions .quiet { border: 1px solid #594536; border-radius: 999px; background: #2d241d; color: #e9d8c6; }
 .calendar-panel { padding: clamp(.75rem, 2vw, 1.25rem); }

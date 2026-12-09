@@ -1,4 +1,5 @@
 import { organizations, editOrganization } from './grants.js';
+import { facts, forgetFact, rememberFact } from './conversation.js';
 
 const phraseKey = 'bob-learned-phrases-v1';
 const contextKey = 'bob-active-memory-organization';
@@ -90,6 +91,18 @@ export function memoryView($, intentFor, openFacts) {
     }));
     if (!phrases.length) $('memory-phrases').append(element('li', 'Teach Bob a phrase to get started.'));
 
+    const known = facts();
+    $('memory-known').replaceChildren(...known.map(entry => {
+      const item = element('li');
+      item.append(element('span', entry.text), action('Forget', () => {
+        forgetFact(entry.id);
+        render();
+        notify('Forgotten.');
+      }));
+      return item;
+    }));
+    if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Tell Bob something about you to get started.'));
+
     const profile = rows.find(row => row.id === active.value);
     $('memory-facts').hidden = !profile;
     $('memory-answers').replaceChildren(...(profile?.answers ?? []).map(entry => {
@@ -123,6 +136,15 @@ export function memoryView($, intentFor, openFacts) {
     render();
   });
   $('memory-facts').addEventListener('click', () => openFacts(active.value));
+  $('memory-fact-form').addEventListener('submit', event => {
+    event.preventDefault();
+    try {
+      if (!rememberFact($('memory-fact').value)) return;
+      $('memory-fact-form').reset();
+      render();
+      notify('Bob will remember that.');
+    } catch (error) { notify(error.message); }
+  });
   $('memory-phrase-form').addEventListener('submit', event => {
     event.preventDefault();
     const phrase = $('memory-phrase').value.trim();

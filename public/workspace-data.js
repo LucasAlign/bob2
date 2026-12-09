@@ -1,4 +1,4 @@
-const keys = new Set(['bob-work-v1', 'bob-organizations-v1', 'bob-notes-v1', 'bob-workflows-v1', 'bob-learned-phrases-v1']);
+const keys = new Set(['bob-work-v1', 'bob-organizations-v1', 'bob-notes-v1', 'bob-workflows-v1', 'bob-learned-phrases-v1', 'bob-facts-v1']);
 const records = (rows, check) => Array.isArray(rows) &&
   rows.every(row => row && typeof row.id === 'string' && check(row));
 const title = row => typeof row.title === 'string';
@@ -19,6 +19,7 @@ export function validSnapshot(data) {
       case 'bob-learned-phrases-v1': return Array.isArray(value) && value.every(row =>
         typeof row?.phrase === 'string' && typeof row.meaning === 'string' &&
         (row.organization == null || typeof row.organization === 'string'));
+      case 'bob-facts-v1': return records(value, row => typeof row.text === 'string');
       case 'bob-notes-v1':
       case 'bob-workflows-v1': return records(value, row => title(row) && typeof row.text === 'string');
     }
