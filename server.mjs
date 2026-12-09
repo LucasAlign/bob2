@@ -1,14 +1,21 @@
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  console.error('Bob needs Node.js 22.13 or later. This is Node.js ' + process.versions.node + '.');
+  process.exit(1);
+}
+// Loaded after the version check so older Node versions get a clear message.
+const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
-import { authorizationUrl, exchangeCode, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
+import { authorizationUrl, exchangeCode, refreshAccess, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
 import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
+import { tokenServices, tokenVault } from './token-vault.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
@@ -33,6 +40,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs (owner, category, created);
 `);
+const vault = tokenVault(db, process.env.BOB_DATA ?? 'data');
 const workspace = workspaces(db);
 const jobs = grantJobs(db);
 setInterval(() => {
@@ -42,6 +50,8 @@ setInterval(() => {
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
+  ['/favicon.svg', ['public/favicon.svg', 'image/svg+xml']],
+  ['/favicon.ico', ['public/favicon.svg', 'image/svg+xml']],
   ['/black-walnut.jpg', ['public/black-walnut.jpg', 'image/jpeg']],
   ['/black-leather.jpg', ['public/black-leather.jpg', 'image/jpeg']],
   ['/polished-chrome.jpg', ['public/polished-chrome.jpg', 'image/jpeg']],
@@ -240,7 +250,11 @@ async function json(req, limit = 24000) {
 function browser(req, res, create) {
   const id = req.headers.cookie?.match(/(?:^|;\s*)bob=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (id && db.prepare('SELECT id FROM sessions WHERE id = ?').get(id)) {
-    if (!browsers.has(id)) browsers.set(id, { id, jobs: new Map() });
+    if (!browsers.has(id)) {
+      const session = { id, jobs: new Map() };
+      vault.load(session);
+      browsers.set(id, session);
+    }
     return browsers.get(id);
   }
   if (!create) throw problem(401, 'Reload Bob to start a session.');
@@ -427,14 +441,36 @@ function beginBrowserRun(session, execute, readyMessage) {
   return run.id;
 }
 
+// Renews saved Google sign-ins shortly before they expire.
+async function refreshTokens(session) {
+  await Promise.all(tokenServices.map(async service => {
+    const token = session[service];
+    if (!token?.refresh || token.expires > Date.now() + 60000 || !googleConfigured) return;
+    session.refreshing ??= {};
+    session.refreshing[service] ??= refreshAccess(token).then(fresh => { session[service] = fresh; })
+      .catch(error => { if ([400, 401].includes(error.status)) session[service] = null; })
+      .finally(() => { delete session.refreshing[service]; });
+    await session.refreshing[service];
+  }));
+}
+
 async function api(req, res, path) {
   const session = browser(req, res, req.method === 'GET' && path === '/api/status');
+  await refreshTokens(session);
+  try { return await apiRoutes(req, res, path, session); }
+  finally { vault.sync(session); }
+}
+
+async function apiRoutes(req, res, path, session) {
   if (path === '/api/grant-jobs' && req.method === 'GET') return send(res, 200, jobs.dispatch(session.id, 'status'));
   const jobAction = path.match(/^\/api\/grant-jobs\/(publish|schedule|pause|enqueue|seen|approve|cancel)$/)?.[1];
   if (jobAction && req.method === 'POST') {
     return send(res, 200, jobs.dispatch(session.id, jobAction, await json(req, 500_000)));
   }
   if (path === '/api/workspace' && req.method === 'GET') return send(res, 200, workspace(session.id, 'status'));
+  if (path === '/api/backup' && req.method === 'GET') return send(res, 200, workspace(session.id, 'backup-status', { includeData: false }));
+  if (path === '/api/backup/restore' && req.method === 'GET') return send(res, 200, workspace(session.id, 'backup-status', { includeData: true }));
+  if (path === '/api/backup' && req.method === 'POST') return send(res, 200, workspace(session.id, 'backup', await json(req, 5_250_000)));
   const workspaceAction = path.match(/^\/api\/workspace\/(create|join|save|invite|revoke|leave)$/)?.[1];
   if (workspaceAction && req.method === 'POST') {
     return send(res, 200, workspace(session.id, workspaceAction, await json(req, 5_250_000)));
@@ -690,13 +726,40 @@ async function api(req, res, path) {
   throw problem(404, 'Unknown request.');
 }
 
+const loopbackNames = ['localhost', '127.0.0.1', '[::1]'];
+
+// Sends people who typed another name for this computer to the configured address,
+// and explains the problem in a page instead of raw JSON otherwise.
+function wrongAddress(req, res) {
+  const configured = new URL(origin);
+  let requested;
+  try { requested = new URL('http://' + req.headers.host); } catch { requested = null; }
+  const samePort = requested && (requested.port || '80') === (configured.port || (configured.protocol === 'https:' ? '443' : '80'));
+  const loopback = requested && loopbackNames.includes(requested.hostname) && loopbackNames.includes(configured.hostname);
+  if (req.method === 'GET' && loopback && samePort) {
+    res.writeHead(307, { Location: origin + (req.url.startsWith('/') ? req.url : '/') });
+    return res.end();
+  }
+  if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/device/')) {
+    const safe = origin.replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]);
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<title>Open Bob at its address</title><body style="font-family:system-ui,sans-serif;background:#101111;color:#f2eee8;' +
+      'display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:32rem;padding:2rem">' +
+      '<h1 style="font-size:1.4rem">Bob runs at a different address</h1><p>For sign-in and security checks to work, open Bob at ' +
+      '<a style="color:#e6c79c" href="' + safe + '/">' + safe + '</a>.</p><p style="color:#bdb5aa">To use this address instead, ' +
+      'set <code>BOB_ORIGIN</code> to it and restart Bob.</p></main></body>');
+  }
+  return send(res, 400, { error: 'Open Bob at ' + origin + '.' });
+}
+
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
-    if (req.headers.host !== new URL(origin).host) throw problem(400, 'Open Bob at its configured address.');
+    if (req.headers.host !== new URL(origin).host) return wrongAddress(req, res);
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
@@ -723,7 +786,9 @@ const server = createServer(async (req, res) => {
       }
       try {
         const token = await exchangeCode(origin, code, pending.verifier, pending.service);
-        session[pending.service === 'combined' ? 'google' : pending.service] = token;
+        const service = pending.service === 'combined' ? 'google' : pending.service;
+        session[service] = { ...token, refresh: token.refresh ?? session[service]?.refresh };
+        vault.sync(session);
       }
       catch { return redirect(res, '/?google=error'); }
       return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
