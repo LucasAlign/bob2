@@ -696,7 +696,17 @@ const server = createServer(async (req, res) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
-    if (req.headers.host !== new URL(origin).host) throw problem(400, 'Open Bob at its configured address.');
+    if (req.headers.host !== new URL(origin).host) {
+      // Hosting health checks (Replit, load balancers) ask for / at an internal address. Answer them with a
+      // plain pointer to Bob's real address. No session is created and no data is shown.
+      if (req.method === 'GET' && (req.url === '/' || req.url === '/healthz')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        const safe = origin.replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]);
+        return res.end('<!doctype html><meta charset="utf-8"><title>Bob</title><p>Bob is running. Open it at <a href="' + safe + '/">' + safe + '</a>.</p>');
+      }
+      throw problem(400, 'Open Bob at its configured address.');
+    }
+    if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
