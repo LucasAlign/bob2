@@ -53,7 +53,7 @@
         </form>
         <p id="voice-note" class="muted" aria-live="polite"></p>
         <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
-        <button id="new-conversation" class="quiet new-conversation" type="button" hidden>New conversation</button>
+        <button id="new-conversation" class="quiet new-conversation" type="button" hidden>Clear conversation</button>
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
@@ -269,13 +269,14 @@
           <ul id="memory-phrases" class="work-list"></ul>
         </section>
         <section>
-          <h3>About you</h3>
-          <p class="muted">Facts Bob uses to personalize answers and drafts. You can also say “Remember that…”.</p>
+          <h3>What Bob knows about you</h3>
+          <p class="muted">Bob learns about you as you talk, and you can see, change, or forget anything here. You can also say “Remember that…” or “What do you know about me?”.</p>
           <form id="memory-fact-form">
             <label>Something Bob should know<input id="memory-fact" maxlength="300" required placeholder="My sister Jo lives in Denver"></label>
             <button class="primary" type="submit">Remember</button>
           </form>
-          <ul id="memory-known" class="work-list"></ul>
+          <ul id="memory-known" class="memory-topics"></ul>
+          <button type="button" id="memory-forget-all" class="quiet" hidden>Forget everything about me</button>
         </section>
         <section>
           <h3>Remembered grant answers</h3>

@@ -3,7 +3,8 @@ const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
 import { createFinder } from './find.js';
-import { conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
+import { byTopic } from './topics.js';
+import { cacheFact, conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
 
 export function emailFrom(request) {
   const normalized = request.replace(/\bat sign\b/gi, '@')
@@ -762,15 +763,20 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       if (voice) say('I don’t know anything about you yet.');
       return;
     }
-    const list = make('ul');
-    list.className = 'work-list';
-    for (const row of rows) {
-      const item = make('li');
-      item.append(make('span', row.text), button('Forget', () => {
-        forgetFact(row.id);
-        knownFacts();
-      }));
-      list.append(item);
+    const list = make('div');
+    for (const [topic, group] of byTopic(rows)) {
+      list.append(make('h4', topic));
+      const items = make('ul');
+      items.className = 'work-list';
+      for (const row of group) {
+        const item = make('li');
+        item.append(make('span', row.text), button('Forget', () => {
+          forgetFact(row.id);
+          knownFacts();
+        }));
+        items.append(item);
+      }
+      list.append(items);
     }
     answer('Here’s what I know about you.', list, button('Open Memory', () => openView('memory')));
     if (voice) say('Here’s what I know about you.');
@@ -853,7 +859,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       form.append(input, save);
       form.addEventListener('submit', event => {
         event.preventDefault();
-        if (input.value.trim()) rememberFact('Preference: ' + input.value.trim());
+        if (input.value.trim()) rememberFact('Preference: ' + input.value.trim(), localStorage, { topic: 'Likes & preferences', source: 'feedback' });
         row.replaceChildren(make('span', input.value.trim() ? 'Got it. Bob will use that from now on.' : 'Thanks for the feedback.'));
       });
       row.replaceChildren(form);
@@ -882,10 +888,12 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       const entry = rememberFact(action.text);
       if (entry) saved.push(entry);
     }
+    // Things Bob picked up on its own while talking, already saved on the server.
+    for (const memory of result.learned ?? []) saved.push(cacheFact(memory));
     if (saved.length) {
-      const note = make('p', 'Remembered: ' + saved.map(entry => entry.text).join('; ') + ' ');
-      note.className = 'muted';
-      note.append(button('Undo', () => { saved.forEach(entry => forgetFact(entry.id)); note.textContent = 'Okay, forgotten.'; }));
+      const note = make('p', '🧠 I’ll remember: ' + saved.map(entry => entry.text).join('; ') + ' ');
+      note.className = 'learned-note';
+      note.append(button('Undo', () => { saved.forEach(entry => forgetFact(entry.id)); note.textContent = 'Okay, I won’t remember that.'; }));
       nodes.push(note);
     }
     const reviewable = result.actions.filter(action => action.type !== 'remember');
@@ -1017,6 +1025,59 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       $('ask').disabled = false;
     }
   }
+  // Getting to know you: a few friendly questions the first time someone uses Bob.
+  const introQuestions = [
+    { ask: 'What should I call you?', topic: 'About me', fact: answer => 'My name is ' + answer.replace(/^(?:my name is|i'?m|call me)\s+/i, ''), placeholder: 'For example: Margaret' },
+    { ask: 'Who are the important people in your life?', topic: 'Family & friends', fact: answer => 'Important people in my life: ' + answer, placeholder: 'For example: my daughter Sarah and my grandson Leo' },
+    { ask: 'What do you enjoy doing?', topic: 'Hobbies & interests', fact: answer => 'I enjoy ' + answer.replace(/^i (?:like|love|enjoy)\s+/i, ''), placeholder: 'For example: gardening, church, and crossword puzzles' },
+    { ask: 'Is there anything about your health or daily routine I should keep in mind?', topic: 'Health', fact: answer => answer, placeholder: 'You can skip this one' },
+    { ask: 'What would you most like my help with?', topic: 'About me', fact: answer => 'I would like help with ' + answer.replace(/^(?:i(?:'d| would) like help with|help with)\s+/i, ''), placeholder: 'For example: finding my files and keeping up with email' },
+  ];
+  function introduce(step = -1) {
+    const done = () => localStorage.setItem('bob-intro-done', '1');
+    if (step < 0) {
+      const yes = button('Sure, let’s go', () => introduce(0));
+      yes.className = 'primary big-button';
+      const later = button('Maybe later', () => { done(); $('answer').hidden = true; });
+      later.classList.add('big-button');
+      answer('Hi, I’m Bob 👋 I’d love to get to know you a little, so I can be more helpful. Can I ask you a few quick questions?', yes, later);
+      return;
+    }
+    if (step >= introQuestions.length) {
+      done();
+      const name = userName(facts());
+      const message = 'Thank you' + (name ? ', ' + name : '') + '! I’ll remember all of that. You can ask me anything, any time, or see what I know about you in Memory.';
+      answer(message, button('See what I know', () => knownFacts()));
+      recordTurn('assistant', message);
+      onTurn?.();
+      return;
+    }
+    const question = introQuestions[step];
+    const form = make('form');
+    form.className = 'intro-form';
+    const input = make('input');
+    input.placeholder = question.placeholder;
+    input.maxLength = 280;
+    input.setAttribute('aria-label', question.ask);
+    const next = make('button', step === introQuestions.length - 1 ? 'Done' : 'Next');
+    next.type = 'submit';
+    next.className = 'primary big-button';
+    const skip = button('Skip', () => introduce(step + 1));
+    skip.classList.add('big-button');
+    const progress = make('p', 'Question ' + (step + 1) + ' of ' + introQuestions.length);
+    progress.className = 'muted';
+    form.append(input, next, skip, progress);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const value = input.value.trim().replace(/[.!]+$/, '');
+      if (value) rememberFact(question.fact(value), localStorage, { topic: question.topic, source: 'intro' });
+      introduce(step + 1);
+    });
+    answer(question.ask, form);
+    input.focus();
+  }
+
   handle.headsUp = headsUp;
+  handle.introduce = introduce;
   return handle;
 }

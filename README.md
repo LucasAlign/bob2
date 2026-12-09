@@ -75,6 +75,14 @@ Bob keeps the current conversation in the browser tab, so follow-ups such as “
 
 Tell Bob things about you, such as “My name is Bryant” or “Remember that my sister Jo lives in Denver.” Ask “What do you know about me?” to review them, or “Forget that Jo lives in Denver” to remove one. Facts appear under **Memory → About you**, are stored in this browser, and travel with linked workspaces. Without a model key, Bob uses them to sign and tidy email drafts. With a model key, Bob also sends the recent conversation and your saved facts with each request so it can resolve references, personalize drafts, and answer general questions in its own words.
 
+## Bob gets to know you
+
+- **One ongoing conversation.** Bob keeps your conversation in your own database, so it's still there tomorrow, on another device, and after a restart. **Clear conversation** clears the screen, and Bob still remembers what it learned.
+- **Getting to know you.** The first time someone uses Bob, it asks five friendly questions: name, important people, what they enjoy, health or routine, and what they want help with. Every question can be skipped.
+- **Learns as you talk.** When the model is on, Bob notices lasting things you mention, like "My granddaughter Lily started college", saves them under a topic, and shows "🧠 I'll remember: … [Undo]". It never keeps anything that looks like a password, PIN, card, or Social Security number.
+- **What Bob knows about you** (Memory) shows that knowledge as topic pages (About me, Family & friends, Health, Home, Work & money, Hobbies & interests, Likes & preferences, Plans & dates), with when and how Bob learned each item. You can move, change, or forget anything, or **Forget everything about me**.
+- **A kind tone.** Bob talks like a patient friend in plain words. If someone sounds hopeless or in danger, it responds warmly and points to 988 or 911.
+
 ## Let Bob look around and plan
 
 With a model key, Bob runs as an agent. For each request it can check your calendar, search Gmail and Drive (when those searches are connected), look for open meeting times, and read a summary of your open tasks, projects, notes, and grant deadlines. Then it answers and proposes a plan. Choose **What I checked** to see what it looked at.

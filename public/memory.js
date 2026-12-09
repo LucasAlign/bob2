@@ -1,5 +1,6 @@
 import { organizations, editOrganization } from './grants.js';
-import { facts, forgetFact, rememberFact } from './conversation.js';
+import { facts, forgetEverything, forgetFact, rememberFact, updateFact } from './conversation.js';
+import { byTopic, topics } from './topics.js';
 
 const phraseKey = 'bob-learned-phrases-v1';
 const contextKey = 'bob-active-memory-organization';
@@ -91,17 +92,47 @@ export function memoryView($, intentFor, openFacts) {
     }));
     if (!phrases.length) $('memory-phrases').append(element('li', 'Teach Bob a phrase to get started.'));
 
+    // What Bob knows, as topic pages with a timeline: newest first, when it learned it, and how.
     const known = facts();
-    $('memory-known').replaceChildren(...known.map(entry => {
-      const item = element('li');
-      item.append(element('span', entry.text), action('Forget', () => {
-        forgetFact(entry.id);
-        render();
-        notify('Forgotten.');
-      }));
-      return item;
+    $('memory-known').replaceChildren(...byTopic(known).map(([topic, group]) => {
+      const page = element('li');
+      page.className = 'memory-topic';
+      page.append(element('h4', topic + ' (' + group.length + ')'));
+      const timeline = element('ul');
+      for (const entry of [...group].sort((a, b) => String(b.saved).localeCompare(String(a.saved)))) {
+        const item = element('li');
+        const when = entry.saved ? new Date(entry.saved).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+        const how = entry.source === 'learned' ? 'Bob picked this up' : entry.source === 'intro' ? 'From getting to know you' : 'You told Bob';
+        const text = element('span', entry.text);
+        const meta = element('small', [how, when].filter(Boolean).join(' · '));
+        meta.className = 'memory-when';
+        const move = element('select');
+        move.setAttribute('aria-label', 'Topic for: ' + entry.text);
+        for (const option of topics) {
+          const choice = element('option', option);
+          choice.value = option;
+          choice.selected = option === topic;
+          move.append(choice);
+        }
+        move.addEventListener('change', () => { updateFact(entry.id, { topic: move.value }); render(); notify('Moved to ' + move.value + '.'); });
+        item.append(text, meta, move, action('Change', () => {
+          const next = prompt('Change what Bob remembers:', entry.text);
+          if (!next?.trim()) return;
+          updateFact(entry.id, { text: next.trim() });
+          render();
+          notify('Updated.');
+        }), action('Forget', () => {
+          forgetFact(entry.id);
+          render();
+          notify('Forgotten.');
+        }));
+        timeline.append(item);
+      }
+      page.append(timeline);
+      return page;
     }));
-    if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Tell Bob something about you to get started.'));
+    if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Just talk to Bob, and it will learn about you as you go.'));
+    $('memory-forget-all').hidden = !known.length;
 
     fetch('/api/agent/stats').then(response => response.ok ? response.json() : { rows: [] }).then(({ rows: stats = [] }) => {
       $('agent-stats').tBodies[0].replaceChildren(...stats.map(row => {
@@ -147,6 +178,11 @@ export function memoryView($, intentFor, openFacts) {
     render();
   });
   $('memory-facts').addEventListener('click', () => openFacts(active.value));
+  $('memory-forget-all').addEventListener('click', async () => {
+    if (!confirm('Forget everything Bob knows about you, and your whole conversation? This can’t be undone.')) return;
+    try { await forgetEverything(); render(); notify('Done. Bob has forgotten everything about you.'); }
+    catch (error) { notify(error.message); }
+  });
   $('memory-fact-form').addEventListener('submit', event => {
     event.preventDefault();
     try {

@@ -307,3 +307,17 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 
 .account-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--raised); margin-bottom: 1rem; }
 .account-row p { margin: 0; font-weight: 600; }
+
+.transcript { max-height: 50vh; overflow-y: auto; }
+.transcript-day { text-align: center; font-size: .85rem; color: var(--muted); margin: .9rem 0 .3rem; }
+
+.memory-topics { list-style: none; padding: 0; display: grid; gap: .9rem; }
+.memory-topic h4 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.memory-topic ul { list-style: none; padding: 0 0 0 .9rem; border-left: 2px solid var(--line); display: grid; gap: .5rem; }
+.memory-topic li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.memory-topic li > span { flex: 1 1 16rem; }
+.memory-when { color: var(--muted); font-size: .82rem; flex-basis: 100%; order: 3; }
+.learned-note { font-size: .95rem; padding: .5rem .75rem; border-radius: .6rem; background: var(--raised); }
+.intro-form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .6rem; }
+.intro-form input { flex: 1 1 100%; font-size: 1.2rem; padding: .8rem .9rem; }
+.memory-topic select { width: auto; max-width: 12rem; padding: .3rem .4rem; font-size: .85rem; }
