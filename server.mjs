@@ -15,6 +15,7 @@ import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
 import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
+import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
@@ -120,6 +121,7 @@ const files = new Map([
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
   ['/topics.js', ['public/topics.js', 'text/javascript; charset=utf-8']],
   ['/checkins.js', ['public/checkins.js', 'text/javascript; charset=utf-8']],
+  ['/photo.js', ['public/photo.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -336,10 +338,22 @@ function agentTools(session, { demo, timeZone }) {
   };
 }
 
+// A photo from the browser, already shrunk there. Only common image types, about 3 MB at most.
+// Photos are only passed to the model for this one answer; Bob does not store them.
+function photo(value) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string' || !/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value)) {
+    throw problem(400, 'That photo couldn’t be read. Try another one.');
+  }
+  if (value.length > 4_000_000) throw problem(413, 'That photo is too big. Try a smaller one.');
+  return value;
+}
+
 async function agentRoute(session, input) {
   if (!modelConfigured()) return { unavailable: true };
   const mode = input.mode === 'brief' ? 'brief' : 'ask';
-  const request = text(input.request, 4000);
+  const image = mode === 'ask' ? photo(input.image) : '';
+  const request = text(input.request, 4000) || (image ? 'What can you tell me about this photo?' : '');
   if (mode === 'ask' && !request) throw problem(400, 'Tell Bob what you would like to do.');
   if (mode === 'brief' && session.brief && Date.now() - session.brief.at < 30 * minutes && session.brief.demo === (input.demo === true)) {
     return session.brief.result;
@@ -360,8 +374,10 @@ async function agentRoute(session, input) {
     const demo = input.demo === true;
     const runs = db.prepare('SELECT tier, score FROM agent_runs WHERE owner = ? AND category = ? ORDER BY created DESC LIMIT 60')
       .all(session.id, categoryFor(request || 'heads up'));
+    // Links the person pasted are read first, so Bob can talk about the page.
+    const pages = mode === 'ask' ? await readLinks(request) : [];
     const result = await runAgent({
-      request, history, facts, work: input.work, now, timeZone, demo, mode, runs,
+      request, history, facts, work: input.work, now, timeZone, demo, mode, runs, image, pages,
       connections: { calendar: activeToken(session.calendar) || activeToken(session.google), mail: activeToken(session.mail), drive: activeToken(session.drive) },
       run: agentTools(session, { demo, timeZone }),
     });
@@ -785,7 +801,7 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { result: job.result });
   }
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
-  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : ['/api/interpret', '/api/agent'].includes(path) ? 64000 : undefined);
+  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/agent' ? 4_200_000 : path === '/api/interpret' ? 64000 : undefined);
   if (path === '/api/browser/stop') {
     const run = session.browserRun;
     if (!run || run.id !== input.id) throw problem(404, 'This browser run expired.');
@@ -1071,7 +1087,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     if (req.headers.host !== new URL(origin).host) return wrongAddress(req, res);
     if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });

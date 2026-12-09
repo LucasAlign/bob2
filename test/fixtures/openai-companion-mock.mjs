@@ -4,8 +4,13 @@ globalThis.fetch = async (url, options) => {
   if (String(url) !== 'https://api.openai.com/v1/responses') return realFetch(url, options);
   const body = JSON.parse(options.body);
   const said = JSON.stringify(body.input);
+  const user = body.input.at(-1);
+  const photo = Array.isArray(user?.content) && user.content.find(part => part.type === 'input_image');
+  const page = body.input.find(item => item.role === 'developer' && item.content.startsWith('The user shared these web pages'));
   const args = {
-    reply: 'That sounds exciting! How is Lily feeling about it?',
+    reply: photo ? 'I can see your photo (' + photo.image_url.slice(0, 14) + ').' :
+      page ? 'About that page: ' + page.content.split('\n').slice(2, 4).join(' ') :
+      'That sounds exciting! How is Lily feeling about it?',
     actions: [], suggestions: [], confidence: 'high',
     checkIns: said.includes('dentist') ? [
       { kind: 'follow-up', text: 'How did your dentist visit go?', when: '2026-12-11T09:00' },

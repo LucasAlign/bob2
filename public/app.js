@@ -1,3 +1,4 @@
+import { photoPicker } from './photo.js';
 import { createEveryday, intentFor, waitForWindows } from './everyday.js';
 import { createGrants } from './grants.js';
 import { liveGrants } from './live-grants.js';
@@ -358,10 +359,12 @@ productivity = productivityTools({
 });
 $('demo').addEventListener('change', () => { if (currentView === 'today') productivity.show('today'); });
 
-function submitRequest(options) {
+function submitRequest(options = {}) {
   const input = $('request');
-  const request = input.value.trim();
+  const image = photos.get();
+  const request = input.value.trim() || (image ? 'What can you tell me about this photo?' : '');
   if (!request || $('ask').disabled) return;
+  if (image) { options = { ...options, image }; photos.clear(); }
   renderTranscript();
   const turn = $('request-turn');
   turn.textContent = request;
@@ -370,6 +373,8 @@ function submitRequest(options) {
   input.value = '';
   handle(request, options);
 }
+
+const photos = photoPicker({ $ });
 
 $('request-form').addEventListener('submit', event => {
   event.preventDefault();

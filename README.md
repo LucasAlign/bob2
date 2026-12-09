@@ -81,6 +81,12 @@ Say "remind me to call Mom at 5" or "remind me to take my pills tomorrow morning
 
 Reminders and check-ins are listed under Memory, where you can remove them. Pop-up notifications work only while Bob is open in a browser tab; turn them on from Memory.
 
+## Show Bob a photo or a link
+
+Tap the 📷 button next to the microphone to show Bob a photo, such as a letter, a bill, a medicine label, or something on your screen. Bob explains what it says in plain words and warns you if it looks like a scam. Photos are shrunk in the browser, used only for that one answer, and never saved.
+
+Paste a web link into your message ("what does this say? https://…") and Bob reads the page and sums it up. Bob only opens public HTTPS pages (plain http links are tried over HTTPS), never private network addresses. Saying "open https://…" or asking to fill in a grant form there still uses the browser helper.
+
 ## Bob gets to know you
 
 - **One ongoing conversation.** Bob keeps your conversation in your own database, so it's still there tomorrow, on another device, and after a restart. **Clear conversation** clears the screen, and Bob still remembers what it learned.
