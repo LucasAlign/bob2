@@ -17,7 +17,12 @@ export function vaultKey(dataDir) {
 export function tokenVault(db, dataDir) {
   db.exec(`CREATE TABLE IF NOT EXISTS google_tokens (
     owner TEXT NOT NULL, service TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (owner, service))`);
-  const key = vaultKey(dataDir);
+  const { seal, open } = sealer(vaultKey(dataDir));
+  return tokenStore(db, seal, open);
+}
+
+// AES-256-GCM sealing for any small secret kept in a person's database (sign-ins, email app passwords).
+export function sealer(key) {
   const seal = value => {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -30,6 +35,10 @@ export function tokenVault(db, dataDir) {
     decipher.setAuthTag(tag);
     return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8'));
   };
+  return { seal, open };
+}
+
+function tokenStore(db, seal, open) {
   const signature = token => token ? token.value + ':' + token.expires + ':' + (token.refresh ? 1 : 0) : '';
 
   return {

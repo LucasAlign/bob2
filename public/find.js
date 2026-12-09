@@ -193,12 +193,16 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     async function change(add, remove, done, undoLabel) {
       try {
         const result = await api('mail/modify', { id, add, remove, demo: demoMode() });
+        // Moving an email in Outlook or an IMAP mailbox gives it a new id.
+        if (result.id) id = result.id;
         Object.assign(state, result);
         draw();
         status.textContent = done;
         undo.replaceChildren(button('Undo', async () => {
           try {
-            Object.assign(state, await api('mail/modify', { id, add: remove, remove: add, demo: demoMode() }));
+            const back = await api('mail/modify', { id, add: remove, remove: add, demo: demoMode() });
+            if (back.id) id = back.id;
+            Object.assign(state, back);
             draw();
             status.textContent = undoLabel;
             undo.replaceChildren();
@@ -208,10 +212,11 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     }
 
     const reply = () => email({ recipient: message.address, subject: /^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject, body: '',
-      thread: { threadId: message.demo ? undefined : message.threadId, inReplyTo: message.messageId || undefined, references: message.references || undefined } });
+      thread: { threadId: message.demo ? undefined : message.threadId, inReplyTo: message.messageId || undefined, references: message.references || undefined,
+        mailbox: message.account, replyTo: message.account ? id : undefined } });
     const forward = () => email({ recipient: '', subject: 'Fwd: ' + message.subject,
       body: '\n\n---------- Forwarded message ----------\nFrom: ' + message.from + '\nSubject: ' + message.subject + '\n\n' + message.body, forward: true });
-    const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
+    const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], message.mailbox ? 'Starred.' : 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
     const read = () => state.unread ? change([], ['UNREAD'], 'Marked as read.', 'Marked as unread again.') : change(['UNREAD'], [], 'Marked as unread.', 'Marked as read again.');
     const archive = () => change([], ['INBOX'], 'Moved out of your inbox. It’s still in All Mail.', 'Moved back to your inbox.');
 

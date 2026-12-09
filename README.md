@@ -162,6 +162,14 @@ When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people si
 - **Google Cloud setup:** sign-in uses the `openid`, `email`, and `profile` scopes on the same OAuth client and the same `/auth/callback` redirect URI. Add those scopes on the consent screen.
 - Data from the old single `data/bob.sqlite` isn't moved over. Browser work comes back through each person's automatic backup.
 
+## Other email: Outlook, Yahoo, iCloud, AOL, and more
+
+In **Connections → Other email**, **Add an email account** asks "Which email do you use?" and shows big buttons.
+
+- **Outlook or Hotmail** uses a Microsoft sign-in. To turn it on, register an app in the [Microsoft Entra admin center](https://entra.microsoft.com) under **App registrations**. Choose *Accounts in any organizational directory and personal Microsoft accounts*, add the web redirect URI `https://your-bob-address/auth/microsoft/callback`, add the delegated permissions `Mail.ReadWrite`, `Mail.Send`, `User.Read`, and `offline_access`, then create a client secret. Set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`.
+- **Yahoo, iCloud, AOL** use IMAP and SMTP with an *app password*. Bob shows the steps in plain words, plus a button that opens the provider's app-password page. **Something else** asks for the incoming and outgoing server names too. Bob checks the login before saving it.
+- Each linked account is stored in that person's own database, with the password or token sealed by the server secret. Find searches Gmail and every linked mailbox together. Opening, starring, marking read, archiving (with Undo), replying, and forwarding work the same way, and **sending still needs the reviewed Send and the "Send this email to … now?" confirmation**.
+
 ## Enable Gmail and Google Calendar
 
 The pilot operator does this once. Testers then use **Connect Google** and approve the account permissions.

@@ -291,6 +291,37 @@
       </section>
       <p id="memory-status" role="status"></p>
     </section>
+    <dialog id="mail-dialog" aria-labelledby="mail-dialog-title">
+      <div id="mail-pick">
+        <h2 id="mail-dialog-title" tabindex="-1">Which email do you use?</h2>
+        <div class="mail-providers">
+          <button type="button" class="big-button mail-provider" data-provider="microsoft">Outlook or Hotmail</button>
+          <button type="button" class="big-button mail-provider" data-provider="yahoo">Yahoo</button>
+          <button type="button" class="big-button mail-provider" data-provider="icloud">iCloud</button>
+          <button type="button" class="big-button mail-provider" data-provider="aol">AOL</button>
+          <button type="button" class="big-button mail-provider" data-provider="other">Something else</button>
+        </div>
+        <p id="mail-pick-status" class="helper-status" role="status"></p>
+        <div class="helper-actions"><button id="mail-cancel" class="quiet big-button" type="button">Cancel</button></div>
+      </div>
+      <form id="mail-form" hidden>
+        <h2 id="mail-form-title" tabindex="-1">Connect your email</h2>
+        <p class="helper-lead" id="mail-why"></p>
+        <ol class="helper-steps" id="mail-steps"></ol>
+        <a id="mail-help" class="primary big-button helper-download" target="_blank" rel="noopener noreferrer" href="#">Make an app password</a>
+        <label class="mail-field">Your email address<input id="mail-email" type="email" autocomplete="email" required></label>
+        <label class="mail-field">App password<input id="mail-password" type="password" autocomplete="off" required></label>
+        <div id="mail-servers" hidden>
+          <label class="mail-field">Incoming mail server (IMAP)<input id="mail-imap" placeholder="imap.example.com"></label>
+          <label class="mail-field">Outgoing mail server (SMTP)<input id="mail-smtp" placeholder="smtp.example.com"></label>
+        </div>
+        <p id="mail-status" class="helper-status" role="status" aria-live="polite"></p>
+        <div class="helper-actions">
+          <button id="mail-back" class="quiet big-button" type="button">Back</button>
+          <button id="mail-connect" class="primary big-button" type="submit">Connect</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="helper-dialog" aria-labelledby="helper-title">
       <div id="helper-setup">
         <h2 id="helper-title" tabindex="-1">One more step: let Bob find things on your computer</h2>
@@ -484,6 +515,11 @@
       <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect Gmail search</a>
       <a id="connect-drive-search" class="action-link" href="/auth/drive" hidden>Connect Google Drive search</a>
       <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect search accounts</button>
+      <h3>Other email</h3>
+      <p class="muted">Outlook, Hotmail, Yahoo, iCloud, AOL, or another email account. Bob finds and organizes these emails too, and still asks before sending anything.</p>
+      <ul class="other-mail-list" id="other-mail-list"></ul>
+      <button id="other-mail-add" class="primary" type="button">Add an email account</button>
+      <p id="other-mail-status" role="status"></p>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
       <button id="helper-open" class="primary" type="button">Set up my computer</button>

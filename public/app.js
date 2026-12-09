@@ -10,6 +10,7 @@ import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
 import { clearConversation, conversation } from './conversation.js';
 import { helperSetup } from './helper.js';
+import { otherEmail } from './other-email.js';
 
 const $ = id => document.getElementById(id);
 
@@ -37,6 +38,7 @@ let modelEnabled = false;
 let currentView = 'home';
 let productivity;
 let savedWork = [];
+let otherMail;
 const work = workStore();
 
 function notice(message, error = false) {
@@ -148,6 +150,7 @@ async function refresh() {
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';
   $('unpair').hidden = !state.device;
+  otherMail?.render(state);
   $('account-row').hidden = !state.account?.email;
   $('account-name').textContent = state.account?.email
     ? 'Signed in as ' + (state.account.name ? state.account.name + ' (' + state.account.email + ')' : state.account.email) : '';
@@ -481,13 +484,14 @@ $('review').addEventListener('submit', async event => {
 });
 
 const google = new URLSearchParams(location.search).get('google');
-if (google) history.replaceState(null, '', '/');
+const mailLink = new URLSearchParams(location.search).get('mail');
+if (google || mailLink) history.replaceState(null, '', '/');
 const [initialView, viewQuery] = location.hash.slice(1).split('?');
 if (initialView === 'devices' && viewQuery) {
   linkedDevices.invitation(new URLSearchParams(viewQuery).get('invite') ?? '');
   history.replaceState(null, '', '/#devices');
 }
-openView(google ? 'connections' : initialView, { navigate: Boolean(google), focus: false });
+openView(google || mailLink ? 'connections' : initialView, { navigate: Boolean(google || mailLink), focus: false });
 const helper = helperSetup({
   api, $,
   onConnected: () => refresh().catch(() => {}),
@@ -497,7 +501,13 @@ const helper = helperSetup({
     $('request-form').requestSubmit();
   },
 });
+otherMail = otherEmail({ api, $, refresh, onConnected: () => helper.offer().catch(() => {}) });
 refresh().then(() => {
+  if (mailLink === 'error') $('other-mail-status').textContent = 'Outlook didn’t finish connecting. Please try again.';
+  if (mailLink === 'connected') {
+    $('other-mail-status').textContent = '🎉 Outlook is connected.';
+    return helper.offer();
+  }
   if (google === 'error') $('google-status').textContent = 'Google could not connect. Check that the requested permissions were approved.';
   // Right after someone connects Gmail, the next thing they need is the computer helper.
   else if (['connected', 'mail'].includes(google)) return helper.offer();

@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { guessProvider, imapCriteria, imapSettings, linkedId, parseLinkedId } from '../mail-accounts.mjs';
+
+test('mail ids route back to the right account, and providers are recognized from the address', () => {
+  const id = linkedId('0123456789abcdef', 'SU5CT1g_42');
+  assert.deepEqual(parseLinkedId(id), { account: '0123456789abcdef', ref: 'SU5CT1g_42' });
+  assert.equal(parseLinkedId('18c2f0aa9'), null, 'Gmail ids are left alone');
+  assert.equal(guessProvider('ann@hotmail.com'), 'microsoft');
+  assert.equal(guessProvider('ann@yahoo.co.uk'), 'yahoo');
+  assert.equal(guessProvider('ann@me.com'), 'icloud');
+  assert.equal(guessProvider('ann@aol.com'), 'aol');
+  assert.equal(guessProvider('ann@family.org'), 'other');
+});
+
+test('IMAP searches use the words and dates from the request', () => {
+  const criteria = imapCriteria({ terms: ['roof'], person: 'joe', since: '2026-11-01T00:00:00Z', until: '2026-11-15T00:00:00Z' });
+  assert.equal(criteria.since.toISOString(), '2026-11-01T00:00:00.000Z');
+  assert.equal(criteria.before.toISOString(), '2026-11-15T00:00:00.000Z');
+  assert.deepEqual(criteria.or.slice(0, 3), [{ subject: 'roof' }, { from: 'roof' }, { body: 'roof' }]);
+  assert.equal(criteria.or.length, 6);
+  assert.deepEqual(imapCriteria({ terms: [] }), { all: true });
+});
+
+test('IMAP settings fill in known providers and refuse private network addresses', () => {
+  const yahoo = imapSettings('yahoo', { email: ' Ann@Yahoo.com ', password: 'abcd efgh ijkl mnop' });
+  assert.equal(yahoo.email, 'ann@yahoo.com');
+  assert.equal(yahoo.secret.password, 'abcdefghijklmnop', 'spaces in pasted app passwords are removed');
+  assert.equal(yahoo.secret.imapHost, 'imap.mail.yahoo.com');
+  assert.throws(() => imapSettings('other', { email: 'a@b.org', password: 'secret', imapHost: '192.168.1.5', smtpHost: 'smtp.b.org' }), /isn’t allowed/);
+  assert.throws(() => imapSettings('other', { email: 'a@b.org', password: 'secret', imapHost: 'mail.localhost', smtpHost: 'smtp.b.org' }), /isn’t allowed/);
+  assert.throws(() => imapSettings('yahoo', { email: 'not-an-email', password: 'x1234' }), /full email address/);
+});
+
+test('Outlook links per person, shows up in Find, opens, stars, and only sends after the reviewed Send', async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-mail-'));
+  const port = 5000 + Math.floor(Math.random() * 400);
+  const origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['--import', './test/fixtures/microsoft-mock.mjs', 'server.mjs'], {
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '',
+      GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', MICROSOFT_CLIENT_ID: 'ms-client', MICROSOFT_CLIENT_SECRET: 'ms-secret' },
+  });
+  context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+  const cookie = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
+  const other = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
+  const post = (path, body, who = cookie) => fetch(origin + '/api/' + path, { method: 'POST', headers: { cookie: who, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .then(async response => ({ status: response.status, body: await response.json() }));
+
+  const start = await fetch(origin + '/auth/microsoft', { headers: { cookie }, redirect: 'manual' });
+  const signIn = new URL(start.headers.get('location'));
+  assert.equal(signIn.hostname, 'login.microsoftonline.com');
+  assert.match(signIn.searchParams.get('scope'), /Mail\.ReadWrite/);
+  const back = await fetch(origin + '/auth/microsoft/callback?code=abc&state=' + signIn.searchParams.get('state'), { headers: { cookie }, redirect: 'manual' });
+  assert.equal(back.headers.get('location'), '/?mail=connected');
+
+  const status = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
+  assert.deepEqual(status.otherMail.map(account => account.email), ['ann@outlook.example']);
+  const otherStatus = await (await fetch(origin + '/api/status', { headers: { cookie: other } })).json();
+  assert.deepEqual(otherStatus.otherMail, [], 'another person never sees it');
+
+  // The token is sealed in this person's own database.
+  const key = cookie.match(/bob=([a-f0-9]{32})/)[1];
+  const db = new DatabaseSync(join(dir, 'users', key, 'bob.sqlite'));
+  const stored = db.prepare('SELECT data FROM mail_accounts').get().data;
+  db.close();
+  assert.doesNotMatch(stored, /ms-refresh|ms-access/);
+
+  const found = await post('find/online', { request: 'find the email about the roof' });
+  assert.equal(found.status, 200);
+  const item = found.body.sources.mail.items[0];
+  assert.equal(item.title, 'Roof repair estimate');
+  assert.equal(item.mailbox, 'ann@outlook.example');
+  assert.ok(parseLinkedId(item.id));
+
+  const opened = await post('mail/message', { id: item.id });
+  assert.equal(opened.body.body, 'Here is the estimate for the roof.');
+  assert.equal(opened.body.address, 'joe@roofs.example');
+  assert.equal((await post('mail/message', { id: item.id }, other)).status, 404, 'another person cannot open it');
+
+  const starred = await post('mail/modify', { id: item.id, add: ['STARRED'], remove: ['UNREAD'] });
+  assert.equal(starred.body.starred, true);
+  assert.equal(starred.body.unread, false);
+  const archived = await post('mail/modify', { id: item.id, remove: ['INBOX'] });
+  assert.equal(archived.body.inInbox, false);
+  assert.notEqual(archived.body.id, item.id, 'moved emails get a new id for Undo');
+  const restored = await post('mail/modify', { id: archived.body.id, add: ['INBOX'] });
+  assert.equal(restored.body.inInbox, true);
+
+  // Reply: a draft first, then Send only with the explicit send flag.
+  const prepared = await post('prepare-email', { recipient: 'joe@roofs.example', mailbox: opened.body.account, replyTo: restored.body.id });
+  assert.equal(prepared.status, 200);
+  const draft = await post('commit', { id: prepared.body.id, subject: 'Re: Roof repair estimate', body: 'Thanks, Joe. That works.' });
+  assert.equal(draft.body.sent, false);
+  assert.equal(draft.body.from, 'ann@outlook.example');
+  const prepared2 = await post('prepare-email', { recipient: 'joe@roofs.example', mailbox: opened.body.account, replyTo: restored.body.id });
+  const sent = await post('commit', { id: prepared2.body.id, subject: 'Re: Roof repair estimate', body: 'Thanks, Joe. That works.', send: true });
+  assert.equal(sent.body.sent, true);
+
+  assert.equal((await post('mail-accounts/remove', { id: opened.body.account })).status, 200);
+  assert.deepEqual((await (await fetch(origin + '/api/status', { headers: { cookie } })).json()).otherMail, []);
+});
+
+test('a wrong app password or unreachable server is explained and nothing is saved', async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-mail-'));
+  const port = 5400 + Math.floor(Math.random() * 400);
+  const origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['server.mjs'], {
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
+  });
+  context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+  const cookie = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
+  const response = await fetch(origin + '/api/mail-accounts/connect', {
+    method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'other', email: 'ann@nowhere.invalid', password: 'app-pass', imapHost: 'imap.nowhere.invalid', smtpHost: 'smtp.nowhere.invalid' }),
+  });
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /couldn’t reach/);
+  assert.deepEqual((await (await fetch(origin + '/api/status', { headers: { cookie } })).json()).otherMail, []);
+});

@@ -17,7 +17,8 @@ import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
-import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
+import { sealer, tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
+import { guessProvider, imapProviders, imapSettings, mailAccounts, mailbox, microsoftAuthorizationUrl, microsoftConfigured, microsoftExchange, parseLinkedId, verifyImap } from './mail-accounts.mjs';
 import { accountStore } from './accounts.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
@@ -48,6 +49,7 @@ const schema = `
   CREATE TABLE IF NOT EXISTS logins (id TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS profile (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
+const secrets = sealer(vaultKey(dataDir));
 // One database per person. See accounts.mjs.
 const accounts = accountStore({
   dataDir,
@@ -55,7 +57,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), mail: mailAccounts(database, secrets) };
   },
 });
 accounts.openAll();
@@ -63,6 +65,19 @@ const db = accounts.scoped('db');
 const vault = accounts.scoped('vault');
 const workspace = (...args) => accounts.current().workspace(...args);
 const jobs = accounts.scoped('jobs');
+const linkedMail = accounts.scoped('mail');
+
+// Non-Gmail mailboxes (Outlook, Yahoo, iCloud, AOL, other) for the current person. See mail-accounts.mjs.
+const saveLinked = account => linkedMail.save(account.provider, account.email, account.secret, account.id);
+const linkedBoxes = () => linkedMail.list().map(account => ({ account, box: mailbox(account, saveLinked) }));
+function linkedBox(id) {
+  const parsed = parseLinkedId(id);
+  const account = parsed && linkedMail.get(parsed.account);
+  if (!account) throw problem(404, 'That email account is no longer connected.');
+  return { ...parsed, account, box: mailbox(account, saveLinked) };
+}
+const mailError = (error, fallback) => problem(error.status === 401 ? 401 : error.status === 409 ? 409 : 502,
+  error.status === 401 ? 'Your email account needs to be connected again in Connections.' : error.status === 409 ? error.message : fallback);
 setInterval(() => {
   for (const account of accounts.all()) {
     accounts.run(account, () => {
@@ -114,6 +129,7 @@ const files = new Map([
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
+  ['/other-email.js', ['public/other-email.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -221,6 +237,8 @@ async function findOnline(session, input) {
   const demo = input.demo === true;
   const sources = {};
   const tasks = [];
+  const linked = plan.source !== 'drive' ? linkedBoxes() : [];
+  const linkedResults = linked.map(({ account, box }) => box.search(plan).then(items => ({ items }), () => ({ error: account.email })));
   if (plan.source !== 'drive') {
     tasks.push((async () => {
       if (activeToken(session.mail)) {
@@ -248,10 +266,24 @@ async function findOnline(session, input) {
     })());
   }
   await Promise.all(tasks);
+  if (linked.length) {
+    const results = await Promise.all(linkedResults);
+    const gmail = sources.mail?.connected && !sources.mail.demo ? sources.mail.items ?? [] : [];
+    const items = [...gmail, ...results.flatMap(result => result.items ?? [])].sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, 10);
+    const failed = results.filter(result => result.error).map(result => result.error);
+    sources.mail = { connected: true, items, ...(failed.length ? { error: 'Bob could not read ' + failed.join(' and ') + ' just now.' } : {}) };
+  }
   return { sources, query };
 }
 
 async function mailMessage(session, input) {
+  if (parseLinkedId(input.id)) {
+    const { ref, box } = linkedBox(input.id);
+    try {
+      const message = await box.read(ref);
+      return { ...message, address: emailAddress(message.from) };
+    } catch (error) { throw mailError(error, 'Bob could not open that email. Try again.'); }
+  }
   const id = text(input.id, 64);
   if (!/^[\w-]+$/.test(id)) throw problem(400, 'Choose an email.');
   if (!activeToken(session.mail)) {
@@ -269,11 +301,16 @@ async function mailMessage(session, input) {
 }
 
 async function mailModify(session, input) {
-  const id = text(input.id, 64);
-  if (!/^[\w-]+$/.test(id)) throw problem(400, 'Choose an email.');
   const list = value => (Array.isArray(value) ? value : []).filter(label => ['STARRED', 'UNREAD', 'INBOX'].includes(label));
   const add = list(input.add);
   const remove = list(input.remove);
+  if (parseLinkedId(input.id)) {
+    const { ref, box } = linkedBox(input.id);
+    try { return await box.modify(ref, add, remove); }
+    catch (error) { throw mailError(error, 'Your email account did not make that change. Try again.'); }
+  }
+  const id = text(input.id, 64);
+  if (!/^[\w-]+$/.test(id)) throw problem(400, 'Choose an email.');
   if (!activeToken(session.mail)) {
     const message = input.demo === true ? demoMailbox(session).get(id) : null;
     if (!message) throw problem(401, 'Connect Gmail search in Connections to organize email.');
@@ -314,8 +351,17 @@ function agentTools(session, { demo, timeZone }) {
           return { error: 'Could not read the calendar.' };
         }
       }
-      case 'search_email': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, text(args.query, 160)) }));
-      case 'check_inbox': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, '', true) }));
+      case 'search_email':
+      case 'check_inbox': {
+        const inbox = name === 'check_inbox';
+        const query = inbox ? '' : text(args.query, 160);
+        const gmail = activeToken(session.mail) ? guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, query, inbox) })) : null;
+        const words = query.replace(/\b\w+:\S+/g, ' ').split(/\s+/).filter(word => word.length > 2).slice(0, 4);
+        const others = linkedBoxes().map(({ account, box }) => box.search({ terms: words }).then(items => items, () => [{ error: 'Could not read ' + account.email + '.' }]));
+        if (!gmail && !others.length) return { error: 'Email is not connected.' };
+        const [main, ...rest] = await Promise.all([gmail ?? { items: [] }, ...others]);
+        return { items: [...(main.items ?? []), ...rest.flat()].slice(0, 12), ...(main.error ? { error: main.error } : {}) };
+      }
       case 'search_drive': return guard(session.drive, 'Google Drive', async token => ({ items: await searchDrive(token, text(args.query, 160)) }));
       case 'find_meeting_times': {
         const recipient = text(args.recipient, 254).toLowerCase();
@@ -623,6 +669,7 @@ async function commit(res, session, input) {
   const subject = text(input.subject, 160);
   const body = text(input.body, 8000);
   if (!subject || !body || /[\r\n]/.test(subject)) throw problem(400, 'Enter a subject and message.');
+  if (job.mailboxId && !job.demo) return commitLinked(res, session, job, subject, body, input.send === true);
   const token = job.demo ? null : googleToken(session);
   const sending = input.send === true;
   const title = sending ? 'Sent email to ' + job.recipient : job.preview.file ? 'Follow up with ' + job.recipient + ' about ' + job.preview.file.name :
@@ -662,6 +709,25 @@ async function commit(res, session, input) {
     throw error;
   }
   send(res, 200, { id: job.id, title, mode, draftId, status: 'saved', sent });
+}
+
+// Same review-then-send flow as Gmail, for Outlook, Yahoo, iCloud, and other linked mailboxes.
+async function commitLinked(res, session, job, subject, body, sending) {
+  const { account, box } = linkedBox('x_' + job.mailboxId + '_0');
+  const message = { recipient: job.recipient, subject, body, inReplyTo: job.inReplyTo, references: job.references, replyTo: job.replyTo };
+  const title = sending ? 'Sent email to ' + job.recipient + ' from ' + account.email : 'Email draft for ' + job.recipient + ' in ' + account.email;
+  db.prepare('INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, ?)').run(job.id, session.id, title, 'live', 'saving', new Date().toISOString());
+  let draftId = null;
+  try {
+    // The person pressed Send on the reviewed email and confirmed it, which is the approval.
+    if (sending) await box.send(message);
+    else draftId = await box.draft(message);
+  } catch (error) {
+    db.prepare('DELETE FROM tasks WHERE id = ?').run(job.id);
+    throw mailError(error, sending ? 'Your email account did not send the message. Nothing was sent.' : 'Your email account did not save the draft.');
+  }
+  db.prepare("UPDATE tasks SET status = 'saved', draftId = ? WHERE id = ?").run(draftId, job.id);
+  send(res, 200, { id: job.id, title, mode: 'live', draftId, status: 'saved', sent: sending, from: account.email });
 }
 
 function beginBrowserRun(session, execute, readyMessage) {
@@ -748,6 +814,8 @@ async function apiRoutes(req, res, path, session) {
       calendarConnected: activeToken(session.calendar) || activeToken(session.google),
       modelConfigured: modelConfigured(),
       mailSearchConnected: activeToken(session.mail) ?? false,
+      otherMail: linkedMail.list().map(({ id, provider, email }) => ({ id, provider, email })),
+      microsoftConfigured,
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
@@ -939,12 +1007,35 @@ async function apiRoutes(req, res, path, session) {
     const recipient = text(input.recipient, 254).toLowerCase();
     if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');
     const demo = input.demo === true;
-    if (!demo) googleToken(session);
-    const preview = { recipient, demo };
+    // Which mailbox sends: the one the email being answered came from, else Gmail, else the first linked account.
+    const linked = demo ? [] : linkedMail.list();
+    let mailboxId = linked.find(account => account.id === input.mailbox)?.id;
+    if (!demo && !mailboxId && !activeToken(session.google)) mailboxId = linked[0]?.id;
+    if (!demo && !mailboxId) googleToken(session);
+    const replyTo = mailboxId && parseLinkedId(input.replyTo)?.account === mailboxId ? parseLinkedId(input.replyTo).ref : undefined;
+    const from = mailboxId ? linked.find(account => account.id === mailboxId).email : undefined;
+    const preview = { recipient, demo, from };
     const threadId = /^[\w-]{1,64}$/.test(input.threadId ?? '') ? input.threadId : undefined;
     const inReplyTo = /^<[^<>\s]{3,400}>$/.test(input.inReplyTo ?? '') ? input.inReplyTo : undefined;
     const references = typeof input.references === 'string' && /^(?:<[^<>\s]{3,400}>\s*){0,20}$/.test(input.references.trim()) ? input.references.trim() : undefined;
-    return send(res, 200, { id: queue({ recipient, demo, preview, result: {}, threadId, inReplyTo, references }) });
+    return send(res, 200, { id: queue({ recipient, demo, preview, result: {}, threadId, inReplyTo, references, mailboxId, replyTo }) });
+  }
+  if (path === '/api/mail-accounts/connect') {
+    const provider = Object.hasOwn(imapProviders, input.provider) ? input.provider : guessProvider(input.email ?? '');
+    if (provider === 'microsoft') throw problem(400, 'Use the Outlook button to connect Outlook or Hotmail.');
+    const { email, secret } = imapSettings(provider, input);
+    try { await verifyImap(secret); }
+    catch (error) {
+      throw problem(error.status === 401 ? 401 : 502, error.status === 401
+        ? 'That didn’t work. Check the email address, and make sure you pasted an app password, not your normal password.'
+        : 'Bob couldn’t reach that email server. Check the server names, or try again in a minute.');
+    }
+    linkedMail.save(provider, email, secret, linkedMail.findByEmail(email) ?? undefined);
+    return send(res, 200, { connected: email });
+  }
+  if (path === '/api/mail-accounts/remove') {
+    if (!linkedMail.remove(text(input.id, 16))) throw problem(404, 'That email account is already disconnected.');
+    return send(res, 200, { removed: true });
   }
   if (path === '/api/signout') {
     if (req.bobLogin?.id) session.account.db.prepare('DELETE FROM logins WHERE id = ?').run(tokenHash(req.bobLogin.id));
@@ -1059,6 +1150,26 @@ async function route(req, res, url, path) {
     if (req.method === 'POST' && req.headers.origin !== origin) throw problem(403, 'Request origin was rejected.');
     if (path.startsWith('/api/')) return await api(req, res, path);
     if (req.method !== 'GET') throw problem(405, 'Use GET.');
+    if (path === '/auth/microsoft') {
+      if (!microsoftConfigured) throw problem(503, 'Outlook sign-in is not set up on this Bob yet.');
+      const session = browser();
+      const verifier = randomBytes(48).toString('base64url');
+      session.microsoftOauth = { state: random(), verifier, expires: Date.now() + 10 * minutes };
+      return redirect(res, microsoftAuthorizationUrl(origin, session.microsoftOauth.state, createHash('sha256').update(verifier).digest('base64url')));
+    }
+    if (path === '/auth/microsoft/callback') {
+      const session = browser();
+      const pending = session.microsoftOauth;
+      session.microsoftOauth = null;
+      const code = url.searchParams.get('code');
+      if (!code || !pending || pending.expires < Date.now() || pending.state !== url.searchParams.get('state')) return redirect(res, '/?mail=error');
+      try {
+        const { email, secret } = await microsoftExchange(origin, code, pending.verifier);
+        if (!email) return redirect(res, '/?mail=error');
+        linkedMail.save('microsoft', email, secret, linkedMail.findByEmail(email) ?? undefined);
+      } catch { return redirect(res, '/?mail=error'); }
+      return redirect(res, '/?mail=connected');
+    }
     if (['/auth/google', '/auth/calendar', '/auth/mail', '/auth/drive'].includes(path)) {
       if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
       const session = browser();
