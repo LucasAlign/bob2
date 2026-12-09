@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('the one-click helper file pairs this browser without typing a code', async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-helper-'));
+  const port = 3800 + Math.floor(Math.random() * 400);
+  const origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['server.mjs'], {
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+  });
+  context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+
+  const noSession = await fetch(origin + '/helper/BobHelper.cmd');
+  assert.equal(noSession.status, 401, 'needs a Bob browser session');
+
+  const home = await fetch(origin + '/');
+  const cookie = home.headers.get('set-cookie').split(';')[0];
+  const crossSite = await fetch(origin + '/helper/BobHelper.cmd', { headers: { cookie, 'sec-fetch-site': 'cross-site' } });
+  assert.equal(crossSite.status, 403, 'another website cannot trigger it');
+
+  const download = await fetch(origin + '/helper/BobHelper.cmd', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-disposition'), /attachment; filename="Bob helper setup.cmd"/);
+  const body = await download.text();
+  assert.match(body, /\r\n/, 'Windows line endings');
+  assert.ok(body.includes(`-Uri '${origin}/BobCompanion.ps1'`));
+  const code = body.match(/-Code '([a-f0-9]{24})' -Defaults/)?.[1];
+  assert.ok(code, 'pairing code is built in');
+
+  const before = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
+  assert.equal(before.pairingPending, true);
+  assert.equal(before.device, null);
+
+  const pair = await fetch(origin + '/device/pair', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code, name: 'KITCHEN-PC', version: 4 }),
+  });
+  assert.equal(pair.status, 200);
+  const { token } = await pair.json();
+  await fetch(origin + '/device/poll', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: '{}' });
+  const after = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
+  assert.deepEqual(after.device, { name: 'KITCHEN-PC', online: true });
+
+  const reuse = await fetch(origin + '/device/pair', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, version: 4 }),
+  });
+  assert.equal(reuse.status, 403, 'the code works only once');
+});
+
+test('the companion accepts the built-in code and skips the folder question', () => {
+  const script = readFileSync(new URL('../companion/BobCompanion.ps1', import.meta.url), 'utf8');
+  assert.match(script, /\[string\]\$Code,/);
+  assert.match(script, /\[switch\]\$Defaults/);
+  assert.match(script, /if \(!\$Folder -and !\$Defaults\)/);
+  assert.match(script, /if \(!\$Code\) \{ \$Code = Read-Host/);
+});

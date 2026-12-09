@@ -106,7 +106,8 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     return list.map(([text, label]) => {
       const note = make('p', text + ' ');
       note.className = 'find-note';
-      note.append(button(label, () => openView('connections')));
+      const helper = label !== 'Connect Gmail';
+      note.append(button(label, () => helper ? window.dispatchEvent(new Event('bob:helper')) : openView('connections')));
       return note;
     });
   }

@@ -9,6 +9,7 @@ import { workspaceControls } from './workspace-ui.js';
 import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
 import { clearConversation, conversation } from './conversation.js';
+import { helperSetup } from './helper.js';
 
 const $ = id => document.getElementById(id);
 let currentId;
@@ -126,7 +127,7 @@ async function refresh() {
     'Gmail and Drive search require Google setup on this Bob instance.';
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
-    : 'Pair your PC to find and open files in a folder you choose.';
+    : 'Set up your computer so Bob can find your files.';
   $('unpair').hidden = !state.device;
   if (!state.pairingPending && pairingTimer) {
     clearInterval(pairingTimer);
@@ -458,8 +459,19 @@ if (initialView === 'devices' && viewQuery) {
   history.replaceState(null, '', '/#devices');
 }
 openView(google ? 'connections' : initialView, { navigate: Boolean(google), focus: false });
+const helper = helperSetup({
+  api, $,
+  onConnected: () => refresh().catch(() => {}),
+  ask: request => {
+    openView('home');
+    $('request').value = request;
+    $('request-form').requestSubmit();
+  },
+});
 refresh().then(() => {
   if (google === 'error') $('google-status').textContent = 'Google could not connect. Check that the requested permissions were approved.';
+  // Right after someone connects Gmail, the next thing they need is the computer helper.
+  else if (['connected', 'mail'].includes(google)) return helper.offer();
 }).catch(report);
 setInterval(() => {
   if (!pairingTimer && !document.hidden) refresh().catch(() => {});

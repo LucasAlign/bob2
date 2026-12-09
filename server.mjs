@@ -81,6 +81,7 @@ const files = new Map([
   ['/find-query.js', ['public/find-query.js', 'text/javascript; charset=utf-8']],
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
+  ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -406,6 +407,45 @@ function removeDevice(session) {
   for (const job of session.jobs.values()) {
     if (!job.result) job.result = { error: 'Windows disconnected. Pair again and retry.' };
   }
+}
+
+// One-click Windows setup: a small .cmd file with this browser's pairing code built in,
+// so a low-tech user only has to open the file. The code lasts 15 minutes and works once.
+function helperSetup(req, res) {
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') throw problem(403, 'Open this download from Bob.');
+  const session = browser(req, res, false);
+  if (!/^https?:\/\/[\w.\-:\[\]]+$/.test(origin)) throw problem(500, 'Bob address cannot be used in a setup file.');
+  codes.delete(session.code);
+  const code = random(12);
+  codes.set(code, { session, expires: Date.now() + 15 * minutes });
+  session.code = code;
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$f = Join-Path $env:LOCALAPPDATA 'Bob\\BobCompanion.ps1'",
+    'New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null',
+    `Invoke-WebRequest -UseBasicParsing -Uri '${origin}/BobCompanion.ps1' -OutFile $f`,
+    `& $f -Server '${origin}' -Code '${code}' -Defaults`,
+  ].join('; ');
+  const body = [
+    '@echo off',
+    'title Bob helper',
+    'echo.',
+    'echo   Setting up the Bob helper. This takes a few seconds...',
+    'echo   Keep this window open while you use Bob.',
+    'echo.',
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${script}"`,
+    'echo.',
+    'echo   The Bob helper has stopped. You can close this window.',
+    'pause',
+    '',
+  ].join('\r\n');
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': 'attachment; filename="Bob helper setup.cmd"',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
 }
 
 async function deviceRoute(req, res, path) {
@@ -943,6 +983,7 @@ const server = createServer(async (req, res) => {
       catch { return redirect(res, '/?google=error'); }
       return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
     }
+    if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
     const file = files.get(path);
     if (!file) throw problem(404, 'That page does not exist.');
     if (path === '/') browser(req, res, true);

@@ -135,7 +135,11 @@ The home page starts with one prompt box for typing or talking, a short heads-up
 
 **File Manager** opens the companion’s paired folder in Windows Explorer on the PC. Keep the companion running and pair it again after updating its script.
 
-1. In **Connections**, click **Pair Windows**. Copy the one-time pairing code.
+**Easiest way:** right after someone connects Gmail, Bob shows a big **One more step** card with a **Download the helper** button (it's also under **Connections → Set up my computer**, and on any search that couldn't look at the computer). The download is a small `Bob helper setup.cmd` file with a one-time pairing code built in, good for 15 minutes. Opening it saves the companion to `%LOCALAPPDATA%\Bob`, connects to Bob, and searches Documents, Desktop, Downloads, and Pictures with nothing to type. Windows SmartScreen may say it protected the PC; the card tells the user to click **More info**, then **Run anyway**. The card watches for the helper and says when the computer is connected. **Not now** hides the automatic prompt for a week.
+
+To pair by hand instead:
+
+1. In **Connections**, click **Pair with a code instead**. Copy the one-time pairing code.
 2. In a second PowerShell window in this checkout, run:
 
    ```powershell
