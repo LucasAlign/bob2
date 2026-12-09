@@ -57,6 +57,18 @@ For a tracked grant, select **Resume browser autofill** in Grants. When you fill
 
 The extension reads supported blank fields in the top-level page after you open it on the application tab. It can work on signed-in forms with standard HTML fields, including forms rendered by scripts. Existing answers, sensitive fields, embedded forms, and PDFs require manual entry. A site may save changes as fields are edited. The extension leaves the submission controls to you. No model key is needed.
 
+## Find my stuff
+
+Ask the way you'd ask a person: “I wrote an article last week but now I can't find it,” “Where's my budget spreadsheet?”, “Find the email from Mark about the roof,” or “Find this email from Mark a month ago.” Bob looks on your computer, in Gmail, and in Google Drive at the same time, then shows up to three large results with where each one is, when it changed, and a short preview. Press **Open it** to open a file on your PC or **Open this email** to read an email in Bob. If it's not right, choose **Look further back**, **Only emails**, **Only files**, or **Try different words**. When nothing turns up, Bob says so and offers those choices instead of guessing.
+
+Bob understands fuzzy dates such as last week, a month ago, two weeks ago, in October, last year, and around Christmas, and kinds such as article, letter, resume, spreadsheet, photo, and slides. It looks a little wider than you said, because people rarely remember the exact day.
+
+**On the computer.** Run the updated companion (version 4). Press Enter at the first question to let Bob search Documents, Desktop, Downloads, and Pictures, or type one folder path. Bob matches words in file names and inside .txt, .md, and .docx files, and shows a preview of documents. File contents are read on the PC; only the name, folder, date, and a short preview are sent to Bob.
+
+**In email.** An open email has big buttons: **Reply**, **Forward**, **Star**, **Mark as read**, and **Move out of inbox**. You can also say “reply”, “star it”, or “mark it as read”. Star, read, and inbox changes show **Undo**. Replies stay in the same Gmail conversation. To send, press **Send…**, then **Yes, send it** on the question that names who it's going to; **Save as a draft** keeps it in Gmail Drafts instead. Gmail search now asks for permission to organize mail (star, mark read, archive). It can't send or permanently delete. Reconnect **Gmail search** in Connections once to grant it. Sending uses the Gmail connection from **Connect Gmail and Calendar**.
+
+Demo mode includes sample files and emails, so you can try all of this without Google or the companion.
+
 ## Talk to Bob and let it remember you
 
 Bob keeps the current conversation in the browser tab, so follow-ups such as “Move it to Friday at 3” or “Make that shorter” build on what you just asked. Choose **New conversation** to start over.

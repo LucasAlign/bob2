@@ -8,13 +8,15 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, refreshAccess, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
+import { authorizationUrl, exchangeCode, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
 import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
+import { demoFiles, demoMail } from './demo-data.mjs';
+import { gmailQuery, rankResults } from './public/find-query.js';
 import { tokenServices, tokenVault } from './token-vault.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
@@ -76,6 +78,8 @@ const files = new Map([
   ['/grant-job-data.js', ['public/grant-job-data.js', 'text/javascript; charset=utf-8']],
   ['/grant-jobs-ui.js', ['public/grant-jobs-ui.js', 'text/javascript; charset=utf-8']],
   ['/memory.js', ['public/memory.js', 'text/javascript; charset=utf-8']],
+  ['/find-query.js', ['public/find-query.js', 'text/javascript; charset=utf-8']],
+  ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
@@ -141,6 +145,115 @@ function saveDemoEvent(owner, event) {
   db.prepare('INSERT INTO demo_events VALUES (?, ?, ?) ON CONFLICT(owner, id) DO UPDATE SET event = excluded.event')
     .run(owner, id, JSON.stringify(saved));
   return saved;
+}
+
+function findPlan(input) {
+  const plan = input?.plan ?? {};
+  const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+  return {
+    terms: (Array.isArray(plan.terms) ? plan.terms : []).slice(0, 6).map(term => text(term, 60)).filter(Boolean),
+    kinds: (Array.isArray(plan.kinds) ? plan.kinds : []).filter(kind => ['document', 'spreadsheet', 'photo', 'presentation'].includes(kind)),
+    person: text(plan.person, 80), sentByMe: plan.sentByMe === true,
+    source: ['any', 'email', 'drive'].includes(plan.source) ? plan.source : 'any',
+    since: iso(plan.since), until: iso(plan.until),
+  };
+}
+
+// Starts a PC search. Returns a job to wait on, demo results, or that no PC is paired.
+function findFiles(session, input, queue) {
+  const plan = findPlan(input);
+  if (online(session)) {
+    const version = session.device.version;
+    if (version >= 4) {
+      return { id: queue({ action: 'search', terms: plan.terms, kinds: plan.kinds, since: plan.since, until: plan.until, device: session.device }) };
+    }
+    const keyword = plan.terms[0] || plan.kinds[0] || '';
+    if (!keyword) return { connected: true, outdated: true };
+    return { id: queue({ keyword, action: 'find', recent: null, device: session.device }), outdated: true };
+  }
+  if (input.demo !== true) return { connected: false };
+  const files = rankResults(demoFiles().map(file => ({ ...file, source: 'file', title: file.name, detail: file.folder, date: Date.parse(file.modified) })), plan)
+    .slice(0, 8).map(({ id, name, folder, modified, preview }) => ({ id, name, folder, modified, preview }));
+  return { demo: true, files };
+}
+
+function demoMailbox(session) {
+  session.demoMail ??= new Map(demoMail().map(message => [message.id, message]));
+  return session.demoMail;
+}
+
+async function findOnline(session, input) {
+  const plan = findPlan(input);
+  const query = gmailQuery(plan);
+  const demo = input.demo === true;
+  const sources = {};
+  const tasks = [];
+  if (plan.source !== 'drive') {
+    tasks.push((async () => {
+      if (activeToken(session.mail)) {
+        try { sources.mail = { connected: true, items: await searchMail(session.mail.value, query || 'in:inbox') }; }
+        catch (error) {
+          if (error.status === 401) clearToken(session, session.mail.value);
+          sources.mail = { connected: error.status !== 401, error: 'Bob could not read Gmail just now.' };
+        }
+      } else if (demo) {
+        const items = [...demoMailbox(session).values()].map(message => ({ ...message, title: message.subject, detail: message.from + ' ' + message.to,
+          source: 'email' }));
+        sources.mail = { connected: true, demo: true, items: rankResults(items, { ...plan, source: 'email' }).slice(0, 8)
+          .map(({ id, threadId, subject, from, date, snippet, unread, starred, url }) => ({ id, threadId, title: subject, detail: from, date, snippet, unread, starred, url })) };
+      } else sources.mail = { connected: false };
+    })());
+  }
+  if (plan.source !== 'email') {
+    tasks.push((async () => {
+      if (!activeToken(session.drive)) { sources.drive = { connected: false }; return; }
+      try { sources.drive = { connected: true, items: await searchDrive(session.drive.value, plan.terms.join(' '), plan) }; }
+      catch (error) {
+        if (error.status === 401) clearToken(session, session.drive.value);
+        sources.drive = { connected: error.status !== 401, error: 'Bob could not read Google Drive just now.' };
+      }
+    })());
+  }
+  await Promise.all(tasks);
+  return { sources, query };
+}
+
+async function mailMessage(session, input) {
+  const id = text(input.id, 64);
+  if (!/^[\w-]+$/.test(id)) throw problem(400, 'Choose an email.');
+  if (!activeToken(session.mail)) {
+    const message = input.demo === true ? demoMailbox(session).get(id) : null;
+    if (!message) throw problem(401, 'Connect Gmail search in Connections to open emails in Bob.');
+    return { ...message, demo: true, address: emailAddress(message.from), messageId: '', references: '' };
+  }
+  try {
+    const message = await readMessage(session.mail.value, id);
+    return { ...message, address: emailAddress(message.from) };
+  } catch (error) {
+    if (error.status === 401) clearToken(session, session.mail.value);
+    throw problem(502, 'Bob could not open that email. Try again.');
+  }
+}
+
+async function mailModify(session, input) {
+  const id = text(input.id, 64);
+  if (!/^[\w-]+$/.test(id)) throw problem(400, 'Choose an email.');
+  const list = value => (Array.isArray(value) ? value : []).filter(label => ['STARRED', 'UNREAD', 'INBOX'].includes(label));
+  const add = list(input.add);
+  const remove = list(input.remove);
+  if (!activeToken(session.mail)) {
+    const message = input.demo === true ? demoMailbox(session).get(id) : null;
+    if (!message) throw problem(401, 'Connect Gmail search in Connections to organize email.');
+    const flag = (label, key) => { if (add.includes(label)) message[key] = true; if (remove.includes(label)) message[key] = false; };
+    flag('STARRED', 'starred'); flag('UNREAD', 'unread'); flag('INBOX', 'inInbox');
+    return { unread: message.unread, starred: message.starred, inInbox: message.inInbox, demo: true };
+  }
+  try { return await modifyMessage(session.mail.value, id, add, remove); }
+  catch (error) {
+    if (error.status === 401) clearToken(session, session.mail.value);
+    if (error.status === 403) throw problem(403, 'Reconnect Gmail in Connections so Bob can star and organize email.');
+    throw problem(502, 'Gmail did not make that change. Try again.');
+  }
 }
 
 function agentTools(session, { demo, timeZone }) {
@@ -319,6 +432,7 @@ async function deviceRoute(req, res, path) {
     const next = [...device.session.jobs.values()].find(job => !job.result && job.deadline > Date.now());
     return send(res, 200, { job: next ? {
       id: next.id, keyword: next.keyword, action: next.action, recent: next.recent, fileId: next.fileId,
+      terms: next.terms, kinds: next.kinds, since: next.since, until: next.until,
     } : null });
   }
   if (path === '/device/result') {
@@ -329,6 +443,19 @@ async function deviceRoute(req, res, path) {
         const error = job.action === 'open-folder' ? 'Windows could not open Bob’s folder. Check that it still exists.' :
           'Windows could not open that file. Search again if it moved.';
         job.result = input.opened === true ? { opened: true } : { error };
+        return send(res, 200, { received: true });
+      }
+      if (job.action === 'search') {
+        const files = Array.isArray(input.files) ? input.files.slice(0, 20).flatMap(item => {
+          const name = text(item?.name, 256);
+          const id = text(item?.id, 36);
+          const modified = Date.parse(item?.modified);
+          return name && /^[a-f0-9-]{36}$/.test(id) && Number.isFinite(modified) ? [{
+            id, name, folder: text(item?.folder, 300), modified: new Date(modified).toISOString(),
+            preview: text(item?.preview, 400).replace(/\s+/g, ' '), size: Number.isSafeInteger(item?.size) ? item.size : undefined,
+          }] : [];
+        }) : [];
+        job.result = input.error ? { error: 'Windows could not finish the search.' } : { files };
         return send(res, 200, { received: true });
       }
       if (job.action === 'find') {
@@ -387,13 +514,15 @@ async function commit(res, session, input) {
   const body = text(input.body, 8000);
   if (!subject || !body || /[\r\n]/.test(subject)) throw problem(400, 'Enter a subject and message.');
   const token = job.demo ? null : googleToken(session);
-  const title = job.preview.file ? 'Follow up with ' + job.recipient + ' about ' + job.preview.file.name :
+  const sending = input.send === true;
+  const title = sending ? 'Sent email to ' + job.recipient : job.preview.file ? 'Follow up with ' + job.recipient + ' about ' + job.preview.file.name :
     'Email draft for ' + job.recipient;
   const mode = job.demo ? 'demo' : 'live';
   db.prepare('INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, ?)').run(job.id, session.id, title, mode, 'saving', new Date().toISOString());
   let draftId;
   try {
-    draftId = job.demo ? 'demo-' + job.id : await saveDraft(token, { recipient: job.recipient, subject, body });
+    draftId = job.demo ? 'demo-' + job.id : await saveDraft(token, { recipient: job.recipient, subject, body,
+      threadId: job.threadId, inReplyTo: job.inReplyTo, references: job.references });
   } catch (error) {
     if ([400, 401, 403, 404, 429].includes(error.status)) {
       db.prepare('DELETE FROM tasks WHERE id = ?').run(job.id);
@@ -401,6 +530,17 @@ async function commit(res, session, input) {
       throw problem(502, 'Gmail declined the draft. Check the Google connection and try again.');
     }
     throw problem(502, 'Gmail did not confirm the draft. Check Gmail Drafts before starting another follow-up.');
+  }
+  let sent = false;
+  if (sending) {
+    // The person pressed Send on the reviewed email, which is the approval.
+    try {
+      if (!job.demo) await sendDraft(token, draftId);
+      sent = true;
+    } catch {
+      db.prepare("UPDATE tasks SET status = 'saved', draftId = ?, title = ? WHERE id = ?").run(draftId, 'Email draft for ' + job.recipient, job.id);
+      throw problem(502, 'Gmail saved your email as a draft but did not send it. Open Gmail Drafts to send it.');
+    }
   }
   db.exec('BEGIN');
   try {
@@ -411,7 +551,7 @@ async function commit(res, session, input) {
     db.exec('ROLLBACK');
     throw error;
   }
-  send(res, 200, { id: job.id, title, mode, draftId, status: 'saved' });
+  send(res, 200, { id: job.id, title, mode, draftId, status: 'saved', sent });
 }
 
 function beginBrowserRun(session, execute, readyMessage) {
@@ -627,12 +767,19 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/files') {
     if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
-    if (![2, 3].includes(session.device.version)) throw problem(409, 'Restart and pair the updated Windows companion.');
+    if (![2, 3, 4].includes(session.device.version)) throw problem(409, 'Restart and pair the updated Windows companion.');
     const keyword = text(input.keyword, 120);
     if (!keyword && !input.recent) throw problem(400, 'What file should I look for?');
     return send(res, 202, { id: queue({ keyword, action: 'find', recent: input.recent === 'yesterday' ? 'yesterday' : null, device: session.device }) });
   }
+  if (path === '/api/find/files') return send(res, 200, findFiles(session, input, queue));
+  if (path === '/api/find/online') return send(res, 200, await findOnline(session, input));
+  if (path === '/api/mail/message') return send(res, 200, await mailMessage(session, input));
+  if (path === '/api/mail/modify') return send(res, 200, await mailModify(session, input));
   if (path === '/api/open-file') {
+    if (input.demo === true && /^00000000-0000-4000-8000-0000000000\d\d$/.test(text(input.fileId, 36))) {
+      return send(res, 200, { demo: true });
+    }
     if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
     const search = session.jobs.get(input.id);
     const file = search?.result?.files?.find(item => item.id === input.fileId);
@@ -641,7 +788,7 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/open-folder') {
     if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
-    if (session.device.version !== 3) throw problem(409, 'Restart and pair the updated Windows companion.');
+    if (!(session.device.version >= 3)) throw problem(409, 'Restart and pair the updated Windows companion.');
     return send(res, 202, { id: queue({ action: 'open-folder' }) });
   }
   if (path === '/api/brief') {
@@ -682,7 +829,10 @@ async function apiRoutes(req, res, path, session) {
     const demo = input.demo === true;
     if (!demo) googleToken(session);
     const preview = { recipient, demo };
-    return send(res, 200, { id: queue({ recipient, demo, preview, result: {} }) });
+    const threadId = /^[\w-]{1,64}$/.test(input.threadId ?? '') ? input.threadId : undefined;
+    const inReplyTo = /^<[^<>\s]{3,400}>$/.test(input.inReplyTo ?? '') ? input.inReplyTo : undefined;
+    const references = typeof input.references === 'string' && /^(?:<[^<>\s]{3,400}>\s*){0,20}$/.test(input.references.trim()) ? input.references.trim() : undefined;
+    return send(res, 200, { id: queue({ recipient, demo, preview, result: {}, threadId, inReplyTo, references }) });
   }
   if (path === '/api/pair') {
     codes.delete(session.code);
