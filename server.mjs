@@ -953,7 +953,9 @@ function wrongAddress(req, res) {
   }
   if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/device/')) {
     const safe = origin.replace(/[&<>"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]);
-    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+    // Hosting health checks (Replit, load balancers) ask for / at an internal address, so that answer is a 200.
+    const health = req.url === '/' || req.url === '/healthz';
+    res.writeHead(health ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>Open Bob at its address</title><body style="font-family:system-ui,sans-serif;background:#101111;color:#f2eee8;' +
       'display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:32rem;padding:2rem">' +
@@ -971,6 +973,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     if (req.headers.host !== new URL(origin).host) return wrongAddress(req, res);
+    if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
