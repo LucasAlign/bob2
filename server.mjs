@@ -8,6 +8,8 @@ import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
 import { grantJobs } from './grant-jobs.mjs';
+import { runAgent } from './agent.mjs';
+import { categoryFor, outcomeScores } from './router.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
 const host = process.env.BOB_HOST ?? '127.0.0.1';
@@ -25,6 +27,11 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS demo_drafts (id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS demo_events (owner TEXT NOT NULL, id TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY (owner, id));
+  CREATE TABLE IF NOT EXISTS agent_runs (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, category TEXT NOT NULL, tier TEXT NOT NULL, model TEXT NOT NULL,
+    steps INTEGER NOT NULL, ms INTEGER NOT NULL, score REAL, outcome TEXT, created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs (owner, category, created);
 `);
 const workspace = workspaces(db);
 const jobs = grantJobs(db);
@@ -124,6 +131,91 @@ function saveDemoEvent(owner, event) {
   db.prepare('INSERT INTO demo_events VALUES (?, ?, ?) ON CONFLICT(owner, id) DO UPDATE SET event = excluded.event')
     .run(owner, id, JSON.stringify(saved));
   return saved;
+}
+
+function agentTools(session, { demo, timeZone }) {
+  const calendarToken = () => demo ? null : googleToken(session, 'calendar');
+  const guard = async (token, label, work) => {
+    if (!activeToken(token)) return { error: label + ' is not connected.' };
+    try { return await work(token.value); }
+    catch (error) {
+      if (error.status === 401) clearToken(session, token.value);
+      return { error: 'Could not read ' + label + '.' };
+    }
+  };
+  return async (name, args) => {
+    switch (name) {
+      case 'get_calendar': {
+        const period = ['today', 'tomorrow', 'week', 'next'].includes(args.period) ? args.period : 'next';
+        let token;
+        try { token = calendarToken(); } catch { return { error: 'Calendar is not connected.' }; }
+        try {
+          const events = await calendarBrief({ period, timeZone, token, demo, localEvents: demo ? demoEvents(session.id) : [] });
+          return { events: events.map(event => ({ title: event.title ?? event.summary, start: event.dateTime ?? event.date ?? event.start,
+            end: event.endDateTime ?? event.endDate ?? event.end, location: event.location || undefined })) };
+        } catch (error) {
+          if (error.status === 401) clearToken(session, token);
+          return { error: 'Could not read the calendar.' };
+        }
+      }
+      case 'search_email': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, text(args.query, 160)) }));
+      case 'check_inbox': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, '', true) }));
+      case 'search_drive': return guard(session.drive, 'Google Drive', async token => ({ items: await searchDrive(token, text(args.query, 160)) }));
+      case 'find_meeting_times': {
+        const recipient = text(args.recipient, 254).toLowerCase();
+        if (!emailPattern.test(recipient)) return { error: 'A valid email address is needed.' };
+        let token;
+        try { token = calendarToken(); } catch { return { error: 'Calendar is not connected.' }; }
+        try { return await availability({ token, recipient, timeZone, demo }); }
+        catch { return { error: 'Could not check availability.' }; }
+      }
+      default: return { error: 'Unknown tool.' };
+    }
+  };
+}
+
+async function agentRoute(session, input) {
+  if (!modelConfigured()) return { unavailable: true };
+  const mode = input.mode === 'brief' ? 'brief' : 'ask';
+  const request = text(input.request, 4000);
+  if (mode === 'ask' && !request) throw problem(400, 'Tell Bob what you would like to do.');
+  if (mode === 'brief' && session.brief && Date.now() - session.brief.at < 30 * minutes && session.brief.demo === (input.demo === true)) {
+    return session.brief.result;
+  }
+  const now = Date.now();
+  while (recentModelRequests.length && recentModelRequests[0] <= now - minutes) recentModelRequests.shift();
+  if (session.modelPending) throw problem(429, 'Bob is still working on your last request.');
+  if (recentModelRequests.length >= 30) throw problem(429, 'Bob is busy. Try again in a minute.');
+  recentModelRequests.push(now);
+  session.modelPending = true;
+  try {
+    const history = (Array.isArray(input.history) ? input.history : []).slice(-12)
+      .filter(turn => ['user', 'assistant'].includes(turn?.role))
+      .map(turn => ({ role: turn.role, text: text(turn.text, 1000) })).filter(turn => turn.text);
+    const facts = (Array.isArray(input.facts) ? input.facts : []).slice(-60).map(fact => text(fact, 300)).filter(Boolean);
+    let timeZone;
+    try { timeZone = calendarZone(input.timeZone); } catch { timeZone = 'UTC'; }
+    const demo = input.demo === true;
+    const runs = db.prepare('SELECT tier, score FROM agent_runs WHERE owner = ? AND category = ? ORDER BY created DESC LIMIT 60')
+      .all(session.id, categoryFor(request || 'heads up'));
+    const result = await runAgent({
+      request, history, facts, work: input.work, now, timeZone, demo, mode, runs,
+      connections: { calendar: activeToken(session.calendar) || activeToken(session.google), mail: activeToken(session.mail), drive: activeToken(session.drive) },
+      run: agentTools(session, { demo, timeZone }),
+    });
+    if (!result) return { unavailable: true };
+    const runId = randomUUID();
+    const insert = db.prepare('INSERT INTO agent_runs (id, owner, category, tier, model, steps, ms, score, outcome, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const created = new Date().toISOString();
+    if (result.escalated) {
+      insert.run(randomUUID(), session.id, result.route.category, 'fast', result.escalated.from, 0, 0, 0, 'escalated', created);
+    }
+    insert.run(runId, session.id, result.route.category, result.route.tier, result.route.model, result.steps.length, result.ms,
+      result.failed ? 0 : null, result.failed ? 'failed' : null, created);
+    const answer = { runId, ...result };
+    if (mode === 'brief' && !result.failed) session.brief = { at: Date.now(), demo, result: answer };
+    return answer;
+  } finally { session.modelPending = false; }
 }
 
 function send(res, status, value) {
@@ -359,6 +451,11 @@ async function api(req, res, path) {
     }
     return send(res, 200, { state: run.state, message: run.message, values: run.values, result: run.result });
   }
+  if (req.method === 'GET' && path === '/api/agent/stats') {
+    const rows = db.prepare(`SELECT category, tier, COUNT(*) AS runs, COUNT(score) AS rated, AVG(score) AS rate, AVG(ms) AS ms
+      FROM agent_runs WHERE owner = ? GROUP BY category, tier ORDER BY category, tier`).all(session.id);
+    return send(res, 200, { rows });
+  }
   if (req.method === 'GET' && path === '/api/status') {
     return send(res, 200, {
       googleConfigured, googleConnected: activeToken(session.google),
@@ -382,7 +479,7 @@ async function api(req, res, path) {
     return send(res, 200, { result: job.result });
   }
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
-  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/interpret' ? 64000 : undefined);
+  const input = await json(req, path === '/api/browser/public/fill' ? 365000 : ['/api/interpret', '/api/agent'].includes(path) ? 64000 : undefined);
   if (path === '/api/browser/stop') {
     const run = session.browserRun;
     if (!run || run.id !== input.id) throw problem(404, 'This browser run expired.');
@@ -448,6 +545,19 @@ async function api(req, res, path) {
     catch { /* The built-in request parser remains available when OpenAI is unreachable. */ }
     finally { session.modelPending = false; }
     return send(res, 200, { intent });
+  }
+  if (path === '/api/agent') return send(res, 200, await agentRoute(session, input));
+  if (path === '/api/agent/feedback') {
+    const outcome = Object.hasOwn(outcomeScores, input.outcome) ? input.outcome : null;
+    if (!outcome) throw problem(400, 'Unknown outcome.');
+    const row = db.prepare('SELECT outcome FROM agent_runs WHERE id = ? AND owner = ?').get(text(input.runId, 64), session.id);
+    if (!row) throw problem(404, 'That answer is no longer available.');
+    // Explicit ratings and saves override a weaker signal such as opening an action.
+    if (outcome !== 'opened' || !row.outcome) {
+      db.prepare('UPDATE agent_runs SET score = ?, outcome = ? WHERE id = ? AND owner = ?')
+        .run(outcomeScores[outcome], outcome, text(input.runId, 64), session.id);
+    }
+    return send(res, 200, { saved: true });
   }
   if (path === '/api/connected-search') {
     const query = text(input.query, 160);

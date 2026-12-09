@@ -2,7 +2,7 @@ const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
-import { conversation, draftEmail, factFrom, facts, forgetFact, matchFact, recordTurn, rememberFact, userName } from './conversation.js';
+import { conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
 
 export function emailFrom(request) {
   const normalized = request.replace(/\bat sign\b/gi, '@')
@@ -625,7 +625,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     showAddress();
   }
 
-  function email(intent, voice, polish = false) {
+  function email(intent, voice, polish = false, onSaved) {
     const demo = demoMode();
     const form = make('form');
     const tidy = notes => draftEmail({ recipient: to.value, subject: '', body: notes, name: userName(facts()) }).body;
@@ -649,6 +649,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         }
         await api('commit', { id, subject: subject.value, body: body.value });
         status.textContent = demo ? 'Demo draft saved in Bob.' : 'Draft saved to Gmail. Open Gmail when you’re ready to send it.';
+        onSaved?.();
         for (const input of [to, subject, body]) input.readOnly = true;
         refresh().catch(() => {});
       } catch (error) {
@@ -722,12 +723,177 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (voice) say(intent.reply);
   }
 
+  const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const agentPanel = $('agent-reply');
+  const feedback = (runId, outcome) => api('agent/feedback', { runId, outcome }).catch(() => {});
+
+  function ask(request) {
+    $('request').value = request;
+    $('request-form').requestSubmit();
+  }
+
+  function chips(suggestions) {
+    const row = make('div');
+    row.className = 'agent-suggestions';
+    for (const suggestion of suggestions) {
+      const chip = button(suggestion, () => ask(suggestion));
+      chip.classList.add('suggestion');
+      row.append(chip);
+    }
+    return row;
+  }
+
+  function describe(action) {
+    switch (action.type) {
+      case 'email': return 'Review email' + (action.recipient ? ' to ' + action.recipient : '') + (action.subject ? ': ' + action.subject : '');
+      case 'event': return 'Review new event: ' + action.title + (action.when ? ', ' + action.when : '');
+      case 'event-edit': return 'Review change to ' + action.title + (action.when ? ' → ' + action.when : '');
+      case 'task': return 'Review task: ' + action.title + (action.due ? ' (due ' + action.due + ')' : '');
+      case 'note': return 'Review note: ' + action.text.slice(0, 60);
+      case 'files': return 'Find files: ' + action.keyword;
+      case 'view': return 'Open ' + action.view;
+      default: return action.type;
+    }
+  }
+
+  async function perform(action, runId, voice) {
+    feedback(runId, 'opened');
+    switch (action.type) {
+      case 'email': return email({ recipient: action.recipient, subject: action.subject, body: action.body }, voice, false, () => feedback(runId, 'saved'));
+      case 'event': return calendarEditor({ kind: 'event', title: action.title, ...eventTiming(action.when) });
+      case 'event-edit': return editCalendarEvent({ kind: 'event-edit', title: action.title, ...eventTiming(action.when) });
+      case 'task': return openProductivity({ kind: 'productivity', action: 'task', title: action.title, due: action.due || undefined }, voice ? say : null);
+      case 'note': return openProductivity({ kind: 'productivity', action: 'note', text: action.text }, voice ? say : null);
+      case 'files': return files({ kind: 'files', keyword: action.keyword, recent: null, open: false }, voice);
+      case 'view': return openView(action.view);
+    }
+  }
+
+  function feedbackRow(runId) {
+    const row = make('div');
+    row.className = 'agent-feedback';
+    const up = button('👍', () => { feedback(runId, 'up'); row.replaceChildren(make('span', 'Thanks. Bob will lean on what worked.')); });
+    const down = button('👎', () => {
+      feedback(runId, 'down');
+      const form = make('form');
+      const input = make('input');
+      input.placeholder = 'What should Bob do differently next time?';
+      input.maxLength = 240;
+      input.setAttribute('aria-label', 'What should Bob do differently next time?');
+      const save = make('button', 'Teach Bob');
+      save.type = 'submit';
+      save.className = 'quiet';
+      form.append(input, save);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (input.value.trim()) rememberFact('Preference: ' + input.value.trim());
+        row.replaceChildren(make('span', input.value.trim() ? 'Got it. Bob will use that from now on.' : 'Thanks for the feedback.'));
+      });
+      row.replaceChildren(form);
+      input.focus();
+    });
+    up.setAttribute('aria-label', 'This helped');
+    down.setAttribute('aria-label', 'This missed');
+    row.append(up, down);
+    return row;
+  }
+
+  function renderAgent(result, voice) {
+    const nodes = [make('p', result.reply)];
+    nodes[0].className = 'agent-text';
+    if (result.steps.length) {
+      const details = make('details');
+      details.className = 'agent-steps';
+      details.append(make('summary', 'What I checked (' + result.steps.length + ')'));
+      const list = make('ul');
+      for (const step of result.steps) list.append(make('li', step.summary));
+      details.append(list);
+      nodes.push(details);
+    }
+    const saved = [];
+    for (const action of result.actions.filter(action => action.type === 'remember')) {
+      const entry = rememberFact(action.text);
+      if (entry) saved.push(entry);
+    }
+    if (saved.length) {
+      const note = make('p', 'Remembered: ' + saved.map(entry => entry.text).join('; ') + ' ');
+      note.className = 'muted';
+      note.append(button('Undo', () => { saved.forEach(entry => forgetFact(entry.id)); note.textContent = 'Okay, forgotten.'; }));
+      nodes.push(note);
+    }
+    const reviewable = result.actions.filter(action => action.type !== 'remember');
+    if (reviewable.length > 1) {
+      const plan = make('ol');
+      plan.className = 'agent-plan';
+      for (const action of reviewable) {
+        const item = make('li');
+        item.append(button(describe(action), () => perform(action, result.runId, voice).catch(showError)));
+        plan.append(item);
+      }
+      nodes.push(make('p', 'Here’s the plan. Nothing happens until you review and approve each step.'), plan);
+    }
+    if (result.suggestions.length) nodes.push(chips(result.suggestions));
+    const meta = make('div');
+    meta.className = 'agent-meta';
+    const badge = make('span', (result.route.tier === 'strong' ? 'Deep thinking' : 'Quick') + ' · ' + result.route.model +
+      (result.escalated ? ' · escalated' : ''));
+    badge.className = 'agent-badge';
+    badge.title = result.route.reason;
+    meta.append(badge, feedbackRow(result.runId));
+    nodes.push(meta);
+    agentPanel.replaceChildren(...nodes);
+    agentPanel.hidden = false;
+    $('answer').hidden = false;
+    status.textContent = '';
+    content.replaceChildren();
+    if (voice) say(result.reply);
+    summary = result.reply + (reviewable.length ? '\nProposed for review: ' + reviewable.map(describe).join('; ') : '');
+    if (reviewable.length === 1) return perform(reviewable[0], result.runId, voice);
+  }
+
+  async function agent(request, history, voice) {
+    answer('Thinking…');
+    let result;
+    try {
+      result = await api('agent', {
+        request, history, facts: facts().map(row => row.text), work: workSnapshot(), demo: demoMode(), timeZone: zone(),
+      });
+    } catch (error) {
+      if (/still working|busy/i.test(error.message)) { answer(error.message); return true; }
+      return false;
+    }
+    if (!result || result.unavailable || result.failed) return false;
+    await renderAgent(result, voice);
+    return true;
+  }
+
+  async function headsUp() {
+    const box = $('heads-up');
+    const show = (lines, suggestions, note) => {
+      if (!lines.length && !suggestions.length) { box.hidden = true; return; }
+      const text = make('p', lines.join(' '));
+      const label = make('strong', 'Heads up ');
+      text.prepend(label);
+      box.replaceChildren(text, ...(suggestions.length ? [chips(suggestions)] : []), ...(note ? [note] : []));
+      box.hidden = false;
+    };
+    const local = localHeadsUp();
+    show(local.lines, local.suggestions);
+    if (!modelEnabled()) return;
+    try {
+      const result = await api('agent', { mode: 'brief', facts: facts().map(row => row.text), work: workSnapshot(), demo: demoMode(), timeZone: zone() });
+      if (result?.reply && !result.failed) show([result.reply], result.suggestions);
+    } catch { /* The local heads-up stays. */ }
+  }
+
   let running = false;
-  return async function handle(request, { voice = false, organization } = {}) {
+  async function handle(request, { voice = false, organization } = {}) {
     if (running || !request.trim()) return;
     running = true;
     $('ask').disabled = true;
     summary = undefined;
+    agentPanel.hidden = true;
+    agentPanel.replaceChildren();
     const history = conversation();
     recordTurn('user', request);
     try {
@@ -740,6 +906,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         return;
       }
       followUp = null;
+      if (modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind) &&
+          await agent(effectiveRequest, history, voice)) return;
       const useModel = modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind);
       if (useModel) answer('Working on your request…');
       const assisted = useModel ? await interpret(effectiveRequest, false, history) : null;
@@ -779,5 +947,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       running = false;
       $('ask').disabled = false;
     }
-  };
+  }
+  handle.headsUp = headsUp;
+  return handle;
 }

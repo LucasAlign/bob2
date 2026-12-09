@@ -103,6 +103,17 @@ export function memoryView($, intentFor, openFacts) {
     }));
     if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Tell Bob something about you to get started.'));
 
+    fetch('/api/agent/stats').then(response => response.ok ? response.json() : { rows: [] }).then(({ rows: stats = [] }) => {
+      $('agent-stats').tBodies[0].replaceChildren(...stats.map(row => {
+        const line = element('tr');
+        for (const value of [row.category, row.tier === 'strong' ? 'Deeper' : 'Quick', String(row.runs), String(row.rated),
+          row.rated ? Math.round(row.rate * 100) + '%' : '–']) line.append(element('td', value));
+        return line;
+      }));
+      $('agent-stats').hidden = !stats.length;
+      $('agent-stats-empty').hidden = Boolean(stats.length);
+    }).catch(() => {});
+
     const profile = rows.find(row => row.id === active.value);
     $('memory-facts').hidden = !profile;
     $('memory-answers').replaceChildren(...(profile?.answers ?? []).map(entry => {

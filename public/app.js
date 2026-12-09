@@ -108,7 +108,7 @@ async function refresh() {
   savedWork = state.tasks;
   modelEnabled = state.modelConfigured;
   $('model-status').textContent = modelEnabled
-    ? 'GPT-5.4 mini is on. Bob sends request text to OpenAI to interpret requests and write drafts.'
+    ? 'Model assistance is on. Bob picks a quick or a deeper OpenAI model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, and a summary of open tasks to OpenAI. Every email, event, and task still waits for your approval.'
     : 'Bob is using built-in request matching and drafting.';
   $('google-status').textContent = state.googleConnected ? 'Gmail and Google Calendar connected.' :
     state.calendarConnected ? 'Google Calendar connected.' :
@@ -135,6 +135,7 @@ async function refresh() {
   if (firstStatus) {
     firstStatus = false;
     $('demo').checked = !state.calendarConnected;
+    handle.headsUp();
   }
   calendar.update({ googleConnected: state.calendarConnected });
   $('empty').hidden = state.tasks.length > 0;

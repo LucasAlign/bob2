@@ -99,3 +99,57 @@ export function draftEmail({ recipient = '', subject = '', body = '', name = '' 
   }
   return { subject: sentence(subject), body: text };
 }
+
+function parsed(storage, key, fallback) {
+  try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+
+function grantRows(storage) {
+  const rows = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (!key?.startsWith('bob-grant-applications-v1:')) continue;
+    const list = parsed(storage, key, []);
+    if (Array.isArray(list)) rows.push(...list.filter(row => typeof row?.title === 'string' && !['Submitted', 'Closed'].includes(row.stage)));
+  }
+  return rows;
+}
+
+// A compact view of saved work that Bob's agent can reason over.
+export function workSnapshot(storage = localStorage) {
+  const work = parsed(storage, 'bob-work-v1', {});
+  const tasks = (Array.isArray(work.tasks) ? work.tasks : []).filter(task => task?.state !== 'Done')
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')).slice(0, 40)
+    .map(task => ({ title: task.title, due: task.due || '', state: task.state || 'Open', owner: task.owner || '' }));
+  const projects = (Array.isArray(work.projects) ? work.projects : []).filter(row => row?.state !== 'Done').slice(-20).map(row => row.title);
+  const notes = parsed(storage, 'bob-notes-v1', []);
+  return {
+    tasks, projects,
+    notes: (Array.isArray(notes) ? notes : []).slice(-15).map(note => ({ title: note.title, text: note.text })),
+    grants: grantRows(storage).slice(0, 15).map(row => ({ title: row.title, deadline: row.deadline || '' })),
+  };
+}
+
+const localDay = date => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+
+// Looks ahead without a model: overdue and due tasks, waiting items, and close grant deadlines.
+export function localHeadsUp(storage = localStorage, now = new Date()) {
+  const today = localDay(now);
+  const week = localDay(new Date(now.getTime() + 7 * 86400000));
+  const { tasks, grants } = workSnapshot(storage);
+  const overdue = tasks.filter(task => task.due && task.due < today);
+  const due = tasks.filter(task => task.due === today);
+  const waiting = tasks.filter(task => task.state === 'Waiting');
+  const closing = grants.filter(grant => grant.deadline && grant.deadline >= today && grant.deadline <= week);
+  const lines = [];
+  const suggestions = [];
+  const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  if (overdue.length) lines.push(count(overdue.length, 'task') + ' overdue, starting with “' + overdue[0].title + '”.');
+  if (due.length) lines.push(count(due.length, 'task') + ' due today.');
+  if (closing.length) lines.push('“' + closing[0].title + '” is due ' + closing[0].deadline + '.');
+  if (waiting.length) lines.push('You’re waiting on ' + count(waiting.length, 'item') + '.');
+  if (overdue.length || due.length) suggestions.push('What needs my attention today?');
+  if (closing.length) suggestions.push('Check grant deadlines and attachments');
+  if (waiting.length) suggestions.push('Who am I waiting on?');
+  return { lines: lines.slice(0, 3), suggestions: suggestions.slice(0, 3) };
+}
