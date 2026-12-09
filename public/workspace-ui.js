@@ -156,7 +156,15 @@ export function workspaceControls($, api) {
     let found = null;
     try { found = (await api('backup')).backup; } catch { /* Backups stay off until the server answers. */ }
     if (found) $('backup-status').textContent = 'Backed up to this Bob server automatically · ' + timeLabel(found.saved);
-    if (found?.items && await fingerprint(takeSnapshot()) === '{}') {
+    const empty = await fingerprint(takeSnapshot()) === '{}';
+    if (found?.items && empty && sessionStorage.getItem('bob-restore-automatically')) {
+      sessionStorage.removeItem('bob-restore-automatically');
+      try {
+        const { backup: saved } = await api('backup/restore');
+        if (saved?.data) { restoreSnapshot(saved.data); location.reload(); return; }
+      } catch { /* fall back to the banner */ }
+    }
+    if (found?.items && empty) {
       $('restore-when').textContent = timeLabel(found.saved);
       $('restore-banner').hidden = false;
       return;

@@ -97,7 +97,7 @@ test('demo mode finds files and email, opens a message, and stars it with undo',
     server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
     server.on('exit', code => reject(new Error('Server exited ' + code)));
   });
-  const cookie = (await fetch(origin + '/')).headers.get('set-cookie').split(';')[0];
+  const cookie = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
   const post = async (path, body) => (await fetch(origin + '/api/' + path, { method: 'POST',
     headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
 

@@ -8,7 +8,7 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
+import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
@@ -17,7 +17,8 @@ import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
-import { tokenServices, tokenVault } from './token-vault.mjs';
+import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
+import { accountStore } from './accounts.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
@@ -26,9 +27,9 @@ const port = Number(process.env.BOB_PORT ?? 3210);
 const localOnly = ['127.0.0.1', '::1', 'localhost'].includes(host);
 if (!localOnly && !origin.startsWith('https:')) throw new Error('Non-loopback hosting requires an HTTPS origin.');
 
-mkdirSync(process.env.BOB_DATA ?? 'data', { recursive: true });
-const db = new DatabaseSync((process.env.BOB_DATA ?? 'data') + '/bob.sqlite');
-db.exec(`
+const dataDir = process.env.BOB_DATA ?? 'data';
+mkdirSync(dataDir, { recursive: true });
+const schema = `
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS paired_devices (
     token_hash TEXT PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, version INTEGER, paired INTEGER NOT NULL
@@ -44,18 +45,46 @@ db.exec(`
     steps INTEGER NOT NULL, ms INTEGER NOT NULL, score REAL, outcome TEXT, created TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS agent_runs_owner ON agent_runs (owner, category, created);
-`);
-const vault = tokenVault(db, process.env.BOB_DATA ?? 'data');
-const workspace = workspaces(db);
-const jobs = grantJobs(db);
+  CREATE TABLE IF NOT EXISTS logins (id TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS profile (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+// One database per person. See accounts.mjs.
+const accounts = accountStore({
+  dataDir,
+  secret: vaultKey(dataDir),
+  DatabaseSync,
+  setup: database => {
+    database.exec(schema);
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database) };
+  },
+});
+accounts.openAll();
+const db = accounts.scoped('db');
+const vault = accounts.scoped('vault');
+const workspace = (...args) => accounts.current().workspace(...args);
+const jobs = accounts.scoped('jobs');
 setInterval(() => {
-  try { jobs.tick(); } catch (error) { console.error('Grant queue:', error.message); }
+  for (const account of accounts.all()) {
+    accounts.run(account, () => {
+      try { account.jobs.tick(); } catch (error) { console.error('Grant queue:', error.message); }
+    });
+  }
 }, 2000).unref();
+
+// Sign in with Google is required whenever Google is set up. Without Google (local demo), each browser
+// gets its own private guest account instead. BOB_ALLOWED_EMAILS limits who can sign in.
+const signInRequired = googleConfigured;
+const allowedEmails = (process.env.BOB_ALLOWED_EMAILS ?? '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean);
+const emailAllowed = email => !allowedEmails.length ||
+  allowedEmails.some(entry => entry.startsWith('@') ? email.endsWith(entry) : email === entry);
+const loginDays = 30;
+const pendingSignins = new Map();
 
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['public/favicon.svg', 'image/svg+xml']],
+  ['/signin.css', ['public/signin.css', 'text/css; charset=utf-8']],
   ['/favicon.ico', ['public/favicon.svg', 'image/svg+xml']],
   ['/black-walnut.jpg', ['public/black-walnut.jpg', 'image/jpeg']],
   ['/black-leather.jpg', ['public/black-leather.jpg', 'image/jpeg']],
@@ -364,32 +393,50 @@ async function json(req, limit = 24000) {
   catch { throw problem(400, 'Invalid JSON.'); }
 }
 
-// Brings a saved browser session back after a restart, with its Google sign-ins and paired computer.
-function restoreSession(id) {
-  if (browsers.has(id)) return browsers.get(id);
-  const session = { id, jobs: new Map() };
-  vault.load(session);
-  const saved = db.prepare('SELECT token_hash, name, version FROM paired_devices WHERE session = ?').get(id);
-  if (saved) {
-    session.device = { session, hash: saved.token_hash, name: saved.name, version: saved.version, seen: 0 };
-    devices.set(saved.token_hash, session.device);
-  }
-  browsers.set(id, session);
-  return session;
+// The live state for one person (shared by all their signed-in browsers): Google sign-ins, the paired
+// computer, and running jobs. Its id is the account key, which is also the owner of every row in their database.
+function sessionFor(account) {
+  if (browsers.has(account.key)) return browsers.get(account.key);
+  return accounts.run(account, () => {
+    const session = { id: account.key, account, jobs: new Map() };
+    vault.load(session);
+    const saved = db.prepare('SELECT token_hash, name, version FROM paired_devices WHERE session = ?').get(account.key);
+    if (saved) {
+      session.device = { session, hash: saved.token_hash, name: saved.name, version: saved.version, seen: 0 };
+      devices.set(saved.token_hash, session.device);
+    }
+    browsers.set(account.key, session);
+    return session;
+  });
 }
 
 const tokenHash = token => createHash('sha256').update(token).digest('hex');
+const cookieFlags = '; Path=/; HttpOnly; SameSite=Lax' + (origin.startsWith('https:') ? '; Secure' : '');
 
-function browser(req, res, create) {
-  const id = req.headers.cookie?.match(/(?:^|;\s*)bob=([a-f0-9]{64})(?:;|$)/)?.[1];
-  if (id && db.prepare('SELECT id FROM sessions WHERE id = ?').get(id)) return restoreSession(id);
-  if (!create) throw problem(401, 'Reload Bob to start a session.');
-  const session = { id: random(), jobs: new Map() };
-  db.prepare('INSERT INTO sessions VALUES (?)').run(session.id);
-  browsers.set(session.id, session);
-  res.setHeader('Set-Cookie', 'bob=' + session.id + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' +
-    (origin.startsWith('https:') ? '; Secure' : ''));
-  return session;
+// Reads the login cookie: "<account key>.<login id>". The login must exist in that person's own database.
+function loginFrom(req) {
+  const match = req.headers.cookie?.match(/(?:^|;\s*)bob=([a-f0-9]{32})\.([a-f0-9]{64})(?:;|$)/);
+  const account = match && accounts.find(match[1]);
+  if (!account) return null;
+  const login = account.db.prepare('SELECT expires FROM logins WHERE id = ?').get(tokenHash(match[2]));
+  if (!login || login.expires < Date.now()) return null;
+  return { account, id: match[2] };
+}
+
+// Starts a 30-day login in this browser.
+function startLogin(res, account) {
+  const id = random();
+  const expires = Date.now() + loginDays * 86400000;
+  account.db.prepare('DELETE FROM logins WHERE expires < ?').run(Date.now());
+  account.db.prepare('INSERT INTO logins VALUES (?, ?, ?)').run(tokenHash(id), Date.now(), expires);
+  res.setHeader('Set-Cookie', 'bob=' + account.key + '.' + id + cookieFlags + '; Max-Age=' + loginDays * 86400);
+  return id;
+}
+
+function browser() {
+  const account = accounts.current();
+  if (!account) throw Object.assign(problem(401, signInRequired ? 'Please sign in again.' : 'Reload Bob to start a session.'), { signIn: true });
+  return sessionFor(account);
 }
 
 const activeToken = token => token?.expires > Date.now() + 15000;
@@ -415,7 +462,7 @@ function redirect(res, location) {
 
 function removeDevice(session) {
   if (session.device) devices.delete(session.device.hash);
-  db.prepare('DELETE FROM paired_devices WHERE session = ?').run(session.id);
+  session.account.db.prepare('DELETE FROM paired_devices WHERE session = ?').run(session.id);
   session.device = null;
   for (const job of session.jobs.values()) {
     if (!job.result) job.result = { error: 'Windows disconnected. Pair again and retry.' };
@@ -427,7 +474,7 @@ function removeDevice(session) {
 function helperSetup(req, res) {
   const site = req.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') throw problem(403, 'Open this download from Bob.');
-  const session = browser(req, res, false);
+  const session = browser();
   if (!/^https?:\/\/[\w.\-:\[\]]+$/.test(origin)) throw problem(500, 'Bob address cannot be used in a setup file.');
   codes.delete(session.code);
   const code = random(12);
@@ -472,20 +519,22 @@ async function deviceRoute(req, res, path) {
     const { session } = entry;
     removeDevice(session);
     session.code = null;
-    const token = random();
+    // The token starts with the account key so later requests know whose database to use.
+    const token = session.account.key + '.' + random();
     const version = Number.isInteger(input.version) ? input.version : null;
     const device = { session, hash: tokenHash(token), name: text(input.name, 64) || 'Windows PC', seen: Date.now(), version };
     // Only a hash of the token is saved, so the pairing survives a restart without storing the secret itself.
-    db.prepare('INSERT OR REPLACE INTO paired_devices VALUES (?, ?, ?, ?, ?)').run(device.hash, session.id, device.name, version, Date.now());
+    session.account.db.prepare('INSERT OR REPLACE INTO paired_devices VALUES (?, ?, ?, ?, ?)').run(device.hash, session.id, device.name, version, Date.now());
     devices.set(device.hash, device);
     session.device = device;
     return send(res, 200, { token });
   }
-  const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-  let device = token && devices.get(tokenHash(token));
+  const token = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);
+  let device = token && devices.get(tokenHash(token[1]));
   if (!device && token) {
-    const saved = db.prepare('SELECT session FROM paired_devices WHERE token_hash = ?').get(tokenHash(token));
-    if (saved) device = restoreSession(saved.session).device;
+    const account = accounts.find(token[2]);
+    const restored = account && sessionFor(account).device;
+    if (restored?.hash === tokenHash(token[1])) device = restored;
   }
   if (!device) throw problem(401, 'Pair this computer again.');
   device.seen = Date.now();
@@ -656,7 +705,7 @@ async function refreshTokens(session) {
 }
 
 async function api(req, res, path) {
-  const session = browser(req, res, req.method === 'GET' && path === '/api/status');
+  const session = browser();
   await refreshTokens(session);
   try { return await apiRoutes(req, res, path, session); }
   finally { vault.sync(session); }
@@ -702,6 +751,8 @@ async function apiRoutes(req, res, path, session) {
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
+      account: (({ email, name, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, guest: guest === '1' }))(profileOf(session.account)),
+      signInRequired,
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
         FROM tasks LEFT JOIN demo_drafts ON tasks.id = demo_drafts.id
         WHERE owner = ? ORDER BY created DESC LIMIT 30`).all(session.id)
@@ -895,6 +946,11 @@ async function apiRoutes(req, res, path, session) {
     const references = typeof input.references === 'string' && /^(?:<[^<>\s]{3,400}>\s*){0,20}$/.test(input.references.trim()) ? input.references.trim() : undefined;
     return send(res, 200, { id: queue({ recipient, demo, preview, result: {}, threadId, inReplyTo, references }) });
   }
+  if (path === '/api/signout') {
+    if (req.bobLogin?.id) session.account.db.prepare('DELETE FROM logins WHERE id = ?').run(tokenHash(req.bobLogin.id));
+    res.setHeader('Set-Cookie', 'bob=' + cookieFlags + '; Max-Age=0');
+    return send(res, 200, { signedOut: true });
+  }
   if (path === '/api/pair') {
     codes.delete(session.code);
     const code = random(12);
@@ -977,12 +1033,35 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
+    if (path === '/auth/signin' && req.method === 'GET') return signIn(res);
+    if (path === '/auth/callback' && pendingSignins.has(url.searchParams.get('state'))) return await signInCallback(res, url);
+    let login = loginFrom(req);
+    // Local demo without Google: each browser quietly gets its own private guest account.
+    if (!login && !signInRequired && req.method === 'GET' && path === '/api/status') {
+      const account = accounts.create(random(16));
+      account.db.prepare("INSERT OR REPLACE INTO profile VALUES ('guest', '1')").run();
+      login = { account, id: startLogin(res, account) };
+    }
+    req.bobLogin = login;
+    if (path === '/' && signInRequired && !login) return signInPage(res, url.searchParams.get('signin'));
+    return await accounts.run(login?.account ?? null, () => route(req, res, url, path));
+  } catch (error) {
+    if (res.headersSent) return res.end();
+    const status = error.status ?? 500;
+    if (status === 500) console.error(error);
+    send(res, status, { error: status === 500 ? 'Bob hit an unexpected error.' : error.message, ...(error.signIn && signInRequired ? { signIn: true } : {}) });
+  }
+});
+
+// Everything below runs with the signed-in person's own database.
+async function route(req, res, url, path) {
+  {
     if (req.method === 'POST' && req.headers.origin !== origin) throw problem(403, 'Request origin was rejected.');
     if (path.startsWith('/api/')) return await api(req, res, path);
     if (req.method !== 'GET') throw problem(405, 'Use GET.');
     if (['/auth/google', '/auth/calendar', '/auth/mail', '/auth/drive'].includes(path)) {
       if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
-      const session = browser(req, res, false);
+      const session = browser();
       const verifier = randomBytes(48).toString('base64url');
       const state = random();
       const service = path === '/auth/google' ? 'combined' : path.slice('/auth/'.length);
@@ -991,7 +1070,7 @@ const server = createServer(async (req, res) => {
       return redirect(res, authorizationUrl(origin, state, challenge, service));
     }
     if (path === '/auth/callback') {
-      const session = browser(req, res, false);
+      const session = browser();
       const pending = session.oauth;
       session.oauth = null;
       const code = url.searchParams.get('code');
@@ -1010,15 +1089,53 @@ const server = createServer(async (req, res) => {
     if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
     const file = files.get(path);
     if (!file) throw problem(404, 'That page does not exist.');
-    if (path === '/') browser(req, res, true);
     if (path === '/BobCompanion.ps1') res.setHeader('Content-Disposition', 'attachment; filename="BobCompanion.ps1"');
     res.writeHead(200, { 'Content-Type': file[1] });
     res.end(readFileSync(new URL(file[0], import.meta.url)));
-  } catch (error) {
-    if (res.headersSent) return res.end();
-    const status = error.status ?? 500;
-    if (status === 500) console.error(error);
-    send(res, status, { error: status === 500 ? 'Bob hit an unexpected error.' : error.message });
   }
-});
+}
+
+function signIn(res) {
+  if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
+  for (const [state, pending] of pendingSignins) if (pending.expires < Date.now()) pendingSignins.delete(state);
+  if (pendingSignins.size > 5000) throw problem(429, 'Too many sign-ins at once. Try again in a minute.');
+  const verifier = randomBytes(48).toString('base64url');
+  const state = random();
+  pendingSignins.set(state, { verifier, expires: Date.now() + 10 * minutes });
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return redirect(res, authorizationUrl(origin, state, challenge, 'signin'));
+}
+
+async function signInCallback(res, url) {
+  const state = url.searchParams.get('state');
+  const pending = pendingSignins.get(state);
+  pendingSignins.delete(state);
+  const code = url.searchParams.get('code');
+  if (!code || pending.expires < Date.now()) return redirect(res, '/?signin=error');
+  let person;
+  try { person = await exchangeCode(origin, code, pending.verifier, 'signin'); }
+  catch { return redirect(res, '/?signin=error'); }
+  if (!person.email || !emailAllowed(person.email)) return redirect(res, '/?signin=not-allowed');
+  const account = accounts.create(accounts.keyFor('google', person.sub));
+  const save = account.db.prepare('INSERT OR REPLACE INTO profile VALUES (?, ?)');
+  save.run('email', person.email);
+  save.run('name', person.name);
+  startLogin(res, account);
+  return redirect(res, '/');
+}
+
+function profileOf(account) {
+  return Object.fromEntries(account.db.prepare('SELECT key, value FROM profile').all().map(row => [row.key, row.value]));
+}
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+
+function signInPage(res, problemCode) {
+  const message = problemCode === 'not-allowed'
+    ? 'That Google account isn’t on the list for this Bob. Ask the person who set up Bob to add your email.'
+    : problemCode === 'error' ? 'Google sign-in didn’t finish. Please try again.' : '';
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(readFileSync(new URL('public/signin.html', import.meta.url), 'utf8')
+    .replace('<!--message-->', message ? '<p class="signin-problem" role="alert">' + escapeHtml(message) + '</p>' : ''));
+}
 server.listen(port, host, () => console.log('Bob 2.0 is ready at ' + origin));

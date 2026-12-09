@@ -6,6 +6,8 @@ const calendarScopes = [
 export const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
 const scopes = {
+  // Sign in with Google only asks who the person is. Gmail, Calendar, and Drive are connected separately.
+  signin: ['openid', 'email', 'profile'],
   calendar: calendarScopes,
   combined: ['https://www.googleapis.com/auth/gmail.compose', ...calendarScopes],
   // Modify lets Bob star, mark read, and archive. It cannot send or permanently delete.
@@ -20,7 +22,7 @@ export function authorizationUrl(origin, state, challenge, service) {
     client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: origin + '/auth/callback',
     response_type: 'code', scope: scopesFor(service).join(' '), state,
     code_challenge: challenge, code_challenge_method: 'S256',
-    access_type: 'offline', prompt: 'consent',
+    ...(service === 'signin' ? { prompt: 'select_account' } : { access_type: 'offline', prompt: 'consent' }),
   });
   return url.href;
 }
@@ -43,10 +45,24 @@ export async function exchangeCode(origin, code, verifier, service) {
       redirect_uri: origin + '/auth/callback', code, code_verifier: verifier, grant_type: 'authorization_code',
     }),
   });
+  if (service === 'signin') return signedInPerson(token.id_token);
   if (!scopesFor(service).every(scope => token.scope?.split(' ').includes(scope))) {
     throw new Error('Approve the requested Google permissions to connect.');
   }
   return { value: token.access_token, expires: Date.now() + Number(token.expires_in) * 1000, refresh: token.refresh_token || undefined };
+}
+
+// The ID token comes straight from Google's token endpoint over TLS, so its claims can be read directly.
+export function signedInPerson(idToken) {
+  let claims;
+  try { claims = JSON.parse(Buffer.from(String(idToken).split('.')[1], 'base64url').toString('utf8')); }
+  catch { throw new Error('Google sign-in did not return who you are.'); }
+  const issuer = ['https://accounts.google.com', 'accounts.google.com'].includes(claims.iss);
+  if (!issuer || claims.aud !== process.env.GOOGLE_CLIENT_ID || !claims.sub || claims.exp * 1000 < Date.now()) {
+    throw new Error('Google sign-in could not be confirmed.');
+  }
+  if (claims.email && claims.email_verified === false) throw new Error('Verify your Google email address first.');
+  return { sub: String(claims.sub), email: String(claims.email ?? '').toLowerCase(), name: String(claims.name ?? ''), picture: String(claims.picture ?? '') };
 }
 
 // Exchanges a saved refresh token for a new access token.
