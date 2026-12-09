@@ -151,6 +151,17 @@ To pair by hand instead:
 4. Tap **Talk to Bob**, or type a request and press Enter. Try “Open my Acme Proposal,” “What’s on my calendar tomorrow?”, “Draft an email to Alex at example dot com about Friday saying I can make it,” or “Find the latest proposal and follow up with Alex at example dot com.”
 5. For a file request, choose **Open on Windows** next to the result. For an email, edit and save the draft. Bob may ask for an email address or what the message should say. You can answer with **Talk to Bob** again. Saved drafts and follow-ups appear under **Saved work**. Expand a demo draft to reopen it.
 
+## Everyone gets their own Bob
+
+When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people sign in with a big **Sign in with Google** button and stay signed in on that device for 30 days. Each person gets their own SQLite file at `data/users/<key>/bob.sqlite`. Their Google connections, paired computer, tasks, memory backups, and the agent's self-tuning all live there, and nothing is shared. The key is derived from the Google account with the server secret, so the folder name doesn't reveal the email address.
+
+- **Who can sign in:** set `BOB_ALLOWED_EMAILS` to a comma-separated list, like `ann@example.com, @myfamily.org` (an entry starting with `@` allows a whole domain). If it's empty, anyone with a Google account can sign in and use your OpenAI key.
+- **Shared computers:** when someone else signs in on the same browser, Bob puts the previous person's local work away (it's already backed up to their own account) and brings the new person's work back automatically.
+- **Sign out** is at the top of **Connections**.
+- **Without Google** (local demo), each browser quietly gets its own private guest account. On Replit, set `BOB_DEMO=1` to force this even when the Google secrets are set.
+- **Google Cloud setup:** sign-in uses the `openid`, `email`, and `profile` scopes on the same OAuth client and the same `/auth/callback` redirect URI. Add those scopes on the consent screen.
+- Data from the old single `data/bob.sqlite` isn't moved over. Browser work comes back through each person's automatic backup.
+
 ## Enable Gmail and Google Calendar
 
 The pilot operator does this once. Testers then use **Connect Google** and approve the account permissions.

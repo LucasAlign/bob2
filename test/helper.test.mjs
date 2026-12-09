@@ -22,7 +22,7 @@ test('the one-click helper file pairs this browser without typing a code', async
   const noSession = await fetch(origin + '/helper/BobHelper.cmd');
   assert.equal(noSession.status, 401, 'needs a Bob browser session');
 
-  const home = await fetch(origin + '/');
+  const home = await fetch(origin + '/api/status');
   const cookie = home.headers.get('set-cookie').split(';')[0];
   const crossSite = await fetch(origin + '/helper/BobHelper.cmd', { headers: { cookie, 'sec-fetch-site': 'cross-site' } });
   assert.equal(crossSite.status, 403, 'another website cannot trigger it');
@@ -82,12 +82,12 @@ test('a paired computer stays paired when Bob restarts, and Disconnect really di
   context.after(async () => { await stop(); rmSync(dir, { recursive: true, force: true }); });
   await start();
 
-  const cookie = (await fetch(origin + '/')).headers.get('set-cookie').split(';')[0];
+  const cookie = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
   const { code } = await (await fetch(origin + '/api/pair', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{}' })).json();
   const { token } = await (await fetch(origin + '/device/pair', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'KITCHEN-PC', version: 4 }),
   })).json();
-  const db = new DatabaseSync(join(dir, 'bob.sqlite'));
+  const db = new DatabaseSync(join(dir, 'users', cookie.match(/bob=([a-f0-9]{32})\./)[1], 'bob.sqlite'));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM paired_devices WHERE token_hash = ?').get(token).n, 0, 'the raw token is never stored');
   db.close();
 

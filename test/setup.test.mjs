@@ -61,7 +61,7 @@ test('loopback aliases redirect to the configured address, and browser backups r
   assert.match(elsewhere.type, /text\/html/);
   assert.match(elsewhere.body, new RegExp(origin));
 
-  const home = await fetch(origin + '/');
+  const home = await fetch(origin + '/api/status');
   const cookie = home.headers.get('set-cookie').split(';')[0];
   const headers = { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' };
   assert.deepEqual(await (await fetch(origin + '/api/backup', { headers })).json(), { backup: null });

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 export const tokenServices = ['google', 'calendar', 'mail', 'drive'];
 
-function vaultKey(dataDir) {
+export function vaultKey(dataDir) {
   const secret = process.env.BOB_SECRET?.trim();
   if (secret) return createHash('sha256').update(secret).digest();
   const file = dataDir + '/secret.key';

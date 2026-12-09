@@ -12,6 +12,23 @@ import { clearConversation, conversation } from './conversation.js';
 import { helperSetup } from './helper.js';
 
 const $ = id => document.getElementById(id);
+
+// Each person's Bob work stays theirs, even on a shared computer. If someone else signed in on this
+// browser, put the previous person's local copy away (it is already backed up to their own account)
+// and bring this person's backup back automatically.
+const me = await fetch('/api/status').then(response => response.ok ? response.json() : null).catch(() => null);
+const owner = me?.account?.id;
+const previousOwner = localStorage.getItem('bob-account');
+if (owner && previousOwner !== owner) {
+  if (previousOwner) clearLocalWork();
+  sessionStorage.setItem('bob-restore-automatically', '1');
+}
+if (owner) localStorage.setItem('bob-account', owner);
+
+function clearLocalWork() {
+  for (const key of Object.keys(localStorage)) if (key.startsWith('bob-')) localStorage.removeItem(key);
+  sessionStorage.clear();
+}
 let currentId;
 let currentPreview;
 let pairingTimer;
@@ -34,6 +51,8 @@ async function api(path, data) {
     body: JSON.stringify(data),
   });
   const result = await response.json();
+  // Signed out or the 30 days are up: go back to the sign-in page.
+  if (response.status === 401 && result.signIn) location.assign('/');
   if (!response.ok) throw new Error(result.error ?? 'Bob could not complete the request.');
   return result;
 }
@@ -129,6 +148,9 @@ async function refresh() {
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';
   $('unpair').hidden = !state.device;
+  $('account-row').hidden = !state.account?.email;
+  $('account-name').textContent = state.account?.email
+    ? 'Signed in as ' + (state.account.name ? state.account.name + ' (' + state.account.email + ')' : state.account.email) : '';
   if (!state.pairingPending && pairingTimer) {
     clearInterval(pairingTimer);
     pairingTimer = null;
@@ -199,6 +221,13 @@ $('copy').addEventListener('click', async () => {
     await navigator.clipboard.writeText($('code').textContent);
     $('connection-message').textContent = 'Pairing code copied.';
   } catch { $('connection-message').textContent = 'Select and copy the pairing code above.'; }
+});
+$('sign-out').addEventListener('click', async () => {
+  try {
+    await linkedDevices.backupNow();
+    await api('signout', {});
+    clearLocalWork();
+  } finally { location.assign('/'); }
 });
 $('unpair').addEventListener('click', async () => {
   try { await api('unpair', {}); await refresh(); }

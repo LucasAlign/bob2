@@ -304,3 +304,6 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .helper-example { font-size: 1.25rem; font-weight: 600; padding: .8rem 1rem; border-radius: .6rem; background: var(--raised); }
 .helper-actions { display: flex; gap: .75rem; flex-wrap: wrap; justify-content: flex-end; margin-top: 1rem; }
 #helper-dialog h2:focus { outline: none; }
+
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--raised); margin-bottom: 1rem; }
+.account-row p { margin: 0; font-weight: 600; }
