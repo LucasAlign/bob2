@@ -20,6 +20,7 @@ import { gmailQuery, rankResults } from './public/find-query.js';
 import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
 import { accountStore } from './accounts.mjs';
 import { companionStore, topics } from './companion.mjs';
+import { checkinStore, zonedTime } from './checkins.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
@@ -56,7 +57,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database) };
   },
 });
 accounts.openAll();
@@ -65,6 +66,7 @@ const vault = accounts.scoped('vault');
 const workspace = (...args) => accounts.current().workspace(...args);
 const jobs = accounts.scoped('jobs');
 const companion = accounts.scoped('companion');
+const checkins = accounts.scoped('checkins');
 setInterval(() => {
   for (const account of accounts.all()) {
     accounts.run(account, () => {
@@ -117,6 +119,7 @@ const files = new Map([
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
   ['/topics.js', ['public/topics.js', 'text/javascript; charset=utf-8']],
+  ['/checkins.js', ['public/checkins.js', 'text/javascript; charset=utf-8']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -373,7 +376,10 @@ async function agentRoute(session, input) {
       result.failed ? 0 : null, result.failed ? 'failed' : null, created);
     // What Bob picked up about the person is saved right away; the reply shows it with an Undo.
     const learned = (result.learned ?? []).map(row => companion.remember(row.text, { topic: row.topic, source: 'learned' })).filter(Boolean);
-    const answer = { runId, ...result, learned };
+    // Reminders the person asked for and follow-ups Bob offers. They only remind; nothing goes out.
+    const zone = typeof input.timeZone === 'string' ? input.timeZone : undefined;
+    const planned = (result.checkIns ?? []).map(row => checkins.add(row.kind, row.text, zonedTime(row.when, zone))).filter(Boolean);
+    const answer = { runId, ...result, learned, checkIns: planned };
     if (mode === 'brief' && !result.failed) session.brief = { at: Date.now(), demo, result: answer };
     return answer;
   } finally { session.modelPending = false; }
@@ -717,6 +723,10 @@ async function api(req, res, path) {
 }
 
 async function apiRoutes(req, res, path, session) {
+  if (path === '/api/checkins' && req.method === 'GET') {
+    checkins.cleanup();
+    return send(res, 200, { due: checkins.due(), upcoming: checkins.upcoming() });
+  }
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
   }
@@ -957,6 +967,14 @@ async function apiRoutes(req, res, path, session) {
   // One ongoing conversation and what Bob has learned, kept in this person's database.
   if (path === '/api/companion/turn') { companion.addTurn(input.role, input.text); return send(res, 200, { saved: true }); }
   if (path === '/api/companion/clear') { companion.clearTurns(); return send(res, 200, { cleared: true }); }
+  if (path === '/api/checkins/add') {
+    const entry = checkins.add(input.kind, input.text, Number(input.due));
+    if (!entry) throw problem(400, 'Tell Bob what to remind you about, and when.');
+    return send(res, 200, { checkIn: entry });
+  }
+  if (path === '/api/checkins/done') return send(res, 200, { done: checkins.done(text(input.id, 64)) });
+  if (path === '/api/checkins/snooze') return send(res, 200, { snoozed: checkins.snooze(text(input.id, 64), input.minutes) });
+  if (path === '/api/checkins/remove') return send(res, 200, { removed: checkins.remove(text(input.id, 64)) });
   if (path === '/api/memory/save') {
     const entry = companion.remember(input.text, { topic: input.topic, source: input.source, id: input.id });
     if (!entry) throw problem(400, 'Tell Bob what to remember.');

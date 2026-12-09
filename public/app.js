@@ -10,6 +10,7 @@ import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
 import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
+import { checkIns } from './checkins.js';
 
 const $ = id => document.getElementById(id);
 
@@ -515,6 +516,16 @@ const helper = helperSetup({
     $('request-form').requestSubmit();
   },
 });
+// Reminders and check-ins: a card on the home screen when one is due.
+checkIns({
+  api, $,
+  onReply: question => {
+    openView('home');
+    renderTranscript();
+    $('request').placeholder = 'Tell Bob how it went…';
+    $('request').focus();
+  },
+}).start();
 refresh().then(() => {
   if (google === 'error') $('google-status').textContent = 'Google could not connect. Check that the requested permissions were approved.';
   // Right after someone connects Gmail, the next thing they need is the computer helper.

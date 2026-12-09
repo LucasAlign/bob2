@@ -52,6 +52,7 @@
           </div>
         </form>
         <p id="voice-note" class="muted" aria-live="polite"></p>
+        <div id="checkins" class="checkins" aria-live="polite" hidden></div>
         <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
         <button id="new-conversation" class="quiet new-conversation" type="button" hidden>Clear conversation</button>
       </div>
@@ -277,6 +278,10 @@
           </form>
           <ul id="memory-known" class="memory-topics"></ul>
           <button type="button" id="memory-forget-all" class="quiet" hidden>Forget everything about me</button>
+          <h3>Reminders and check-ins</h3>
+          <p class="muted">Reminders you asked for, and times Bob plans to ask how something went.</p>
+          <ul id="memory-checkins" class="work-list"></ul>
+          <button type="button" id="notifications-on" class="quiet" hidden>Show reminders even when Bob is in the background</button>
         </section>
         <section>
           <h3>Remembered grant answers</h3>

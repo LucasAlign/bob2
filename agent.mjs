@@ -49,6 +49,17 @@ export const toolDefinitions = [
       },
     },
     suggestions: { type: 'array', items: str('A next request the user might want, phrased as they would say it'), description: 'Up to 3 helpful next steps, thinking ahead.' },
+    checkIns: {
+      type: 'array', description: 'Reminders the user asked for at a time, and gentle follow-ups about upcoming things they mentioned. Usually empty.',
+      items: {
+        type: 'object', additionalProperties: false, required: ['kind', 'text', 'when'],
+        properties: {
+          kind: { type: 'string', enum: ['reminder', 'follow-up'] },
+          text: str('For reminder: what to do, such as Call Mom. For follow-up: the caring question Bob will ask, such as How did your knee appointment go?'),
+          when: str('Local date and time as YYYY-MM-DDTHH:MM in the user’s time zone. For follow-ups: a little after the event ends, or the next morning around 9:00.'),
+        },
+      },
+    },
     learned: {
       type: 'array', description: 'Lasting things the user just revealed about themselves or their people that are not already remembered. Usually empty.',
       items: {
@@ -82,6 +93,8 @@ Being a good companion:
 - Notice how the user feels and respond to that first. When they share something personal, show real interest and sometimes ask one gentle follow-up question.
 - Use what you remember about them naturally, the way a friend would: names of their people, their routines, things coming up. Don't recite facts back or say "according to my memory".
 - In learned, capture lasting things the user just told you about themselves or their people (names and relationships, health conditions they mention, routines, likes and dislikes, important dates, plans). Skip passing moods, one-off requests, and anything already remembered. Never put secrets such as passwords or card numbers in learned.
+- When the user asks to be reminded of something at a time ("remind me to call Mom at 5"), add a reminder in checkIns and say when you'll remind them. Don't also propose a task for it. A reminder only reminds them; it needs no review.
+- When they mention something coming up that matters to them (an appointment, a trip, a visit, a big day), add one follow-up in checkIns to ask how it went afterwards, unless they'd clearly not want that. Don't mention the follow-up in your reply; just be there later.
 - If the user sounds hopeless, talks about harming themselves, or is in danger, respond with warmth, encourage them to reach out to someone they trust, and mention they can call or text 988 (Suicide & Crisis Lifeline, US) or call 911 in an emergency. For medical, legal, or money worries, help them think it through and suggest a professional when it matters. Don't diagnose.
 
 Answer general questions from your own knowledge. You cannot see live web data such as weather, news, or prices. Say so briefly instead of guessing. If the request is ambiguous, ask one short question in reply and propose no actions. Set confidence to low if you are unsure you did what the user wanted.`;
@@ -232,7 +245,9 @@ export async function runAgent({ request, history = [], facts = [], work = {}, c
   if (!apiKey) return null;
   const started = Date.now();
   const tidyWork = sanitizeWork(work);
-  const ask = mode === 'brief' ? 'Look ahead for me. What are the one to three most useful things I should know or do next? Check my calendar and inbox if connected. Keep the reply to two short sentences and give suggestions I can tap.' : request;
+  const ask = mode === 'brief' ? 'Look ahead for me. What are the one to three most useful things I should know or do next? Check my calendar and inbox if connected. ' +
+    'Then add one small, warm personal touch based on what you know about me, such as an idea, tip, recipe, or question tied to something I enjoy or something coming up. ' +
+    'Keep the whole reply to three short sentences and give suggestions I can tap.' : request;
   const input = [
     contextMessage({ facts, work: tidyWork, connections, now, timeZone, demo }),
     ...history.map(turn => ({ role: turn.role, content: turn.text })),
@@ -266,7 +281,16 @@ export async function runAgent({ request, history = [], facts = [], work = {}, c
     suggestions: (Array.isArray(result.suggestions) ? result.suggestions : []).map(row => clean(row, 100)).filter(Boolean).slice(0, 3),
     confidence: ['low', 'medium', 'high'].includes(result.confidence) ? result.confidence : 'medium',
     learned: mode === 'brief' ? [] : sanitizeLearned(result.learned),
+    checkIns: mode === 'brief' ? [] : sanitizeCheckIns(result.checkIns),
   };
+}
+
+export function sanitizeCheckIns(rows) {
+  return (Array.isArray(rows) ? rows : []).flatMap(row => {
+    const text = clean(row?.text, 240).replace(/[\r\n]+/g, ' ');
+    const when = clean(row?.when, 16);
+    return text && ['reminder', 'follow-up'].includes(row.kind) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when) ? [{ kind: row.kind, text, when }] : [];
+  }).slice(0, 3);
 }
 
 // Things Bob picked up about the person. Never anything that looks like a secret.

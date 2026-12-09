@@ -75,6 +75,12 @@ Bob keeps the current conversation in the browser tab, so follow-ups such as “
 
 Tell Bob things about you, such as “My name is Bryant” or “Remember that my sister Jo lives in Denver.” Ask “What do you know about me?” to review them, or “Forget that Jo lives in Denver” to remove one. Facts appear under **Memory → About you**, are stored in this browser, and travel with linked workspaces. Without a model key, Bob uses them to sign and tidy email drafts. With a model key, Bob also sends the recent conversation and your saved facts with each request so it can resolve references, personalize drafts, and answer general questions in its own words.
 
+## Reminders and check-ins
+
+Say "remind me to call Mom at 5" or "remind me to take my pills tomorrow morning" and Bob sets a reminder right away. When it is due, a card shows on the home page with Done, In 1 hour and Tomorrow. When you mention something coming up ("I have the dentist Thursday"), Bob quietly plans a friendly follow-up and later asks how it went. Bob greets you by name with a small personal touch each day.
+
+Reminders and check-ins are listed under Memory, where you can remove them. Pop-up notifications work only while Bob is open in a browser tab; turn them on from Memory.
+
 ## Bob gets to know you
 
 - **One ongoing conversation.** Bob keeps your conversation in your own database, so it's still there tomorrow, on another device, and after a restart. **Clear conversation** clears the screen, and Bob still remembers what it learned.

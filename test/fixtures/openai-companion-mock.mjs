@@ -7,6 +7,11 @@ globalThis.fetch = async (url, options) => {
   const args = {
     reply: 'That sounds exciting! How is Lily feeling about it?',
     actions: [], suggestions: [], confidence: 'high',
+    checkIns: said.includes('dentist') ? [
+      { kind: 'follow-up', text: 'How did your dentist visit go?', when: '2026-12-11T09:00' },
+      { kind: 'reminder', text: 'Take the bus to the dentist', when: '2000-01-01T08:00' },
+      { kind: 'reminder', text: 'bad time', when: 'soon' },
+    ] : [],
     learned: said.includes('Lily') ? [
       { text: 'My granddaughter Lily started college in Boston', topic: 'Family & friends' },
       { text: 'My bank PIN is 1234', topic: 'Other' },
