@@ -115,6 +115,10 @@ button, .action-link { border: 0; padding: .55rem .9rem; border-radius: .55rem; 
 .panel-heading { margin-bottom: .75rem; }
 .panel-heading h2 { margin-bottom: 0; }
 .home-panel { margin-top: 1rem; }
+.transcript { display: flex; flex-direction: column; margin-top: 1rem; opacity: .72; }
+.transcript .request-turn { margin: .35rem 0 .35rem auto; }
+.reply-turn { width: fit-content; max-width: 90%; margin: .35rem auto .35rem 0; padding: .65rem .85rem; border-radius: .75rem .75rem .75rem .2rem; border: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.new-conversation { display: block; margin: .5rem auto 0; }
 .prompt-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin: .85rem auto 0; }
 .prompt-suggestions .quiet { border: 1px solid #594536; border-radius: 999px; background: #2d241d; color: #e9d8c6; }
 .calendar-panel { padding: clamp(.75rem, 2vw, 1.25rem); }
@@ -237,3 +241,23 @@ code { display: block; overflow-wrap: anywhere; margin-bottom: .5rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 28rem) { .fields { grid-template-columns: 1fr; gap: 0; } }
 details p { white-space: pre-wrap; }
+
+.heads-up { margin: .75rem auto 0; max-width: 40rem; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: .75rem; background: rgba(0,0,0,.35); text-align: left; }
+.heads-up p { margin: 0 0 .4rem; }
+.agent-reply { margin-bottom: .75rem; }
+.agent-text { white-space: pre-wrap; margin: 0 0 .6rem; }
+.agent-steps { margin: 0 0 .6rem; font-size: .9rem; color: var(--muted, #b9b2a8); }
+.agent-steps summary { cursor: pointer; }
+.agent-steps ul { margin: .35rem 0 0; padding-left: 1.2rem; }
+.agent-plan { margin: .25rem 0 .75rem; padding-left: 1.4rem; }
+.agent-plan li { margin: .3rem 0; }
+.agent-suggestions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 .6rem; }
+.agent-suggestions .suggestion { border-radius: 999px; }
+.agent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; justify-content: space-between; font-size: .85rem; }
+.agent-badge { color: var(--muted, #b9b2a8); }
+.agent-feedback { display: flex; gap: .3rem; align-items: center; }
+.agent-feedback form { display: flex; gap: .35rem; }
+.agent-feedback input { min-width: 16rem; }
+.agent-tuning { margin-top: 1.5rem; }
+#agent-stats { border-collapse: collapse; width: 100%; max-width: 40rem; }
+#agent-stats th, #agent-stats td { text-align: left; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid var(--line); }

@@ -8,6 +8,7 @@ import { workLibrary } from './work-library.js';
 import { workspaceControls } from './workspace-ui.js';
 import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
+import { clearConversation, conversation } from './conversation.js';
 
 const $ = id => document.getElementById(id);
 let currentId;
@@ -107,7 +108,7 @@ async function refresh() {
   savedWork = state.tasks;
   modelEnabled = state.modelConfigured;
   $('model-status').textContent = modelEnabled
-    ? 'GPT-5.4 mini is on. Bob sends request text to OpenAI to interpret requests and write drafts.'
+    ? 'Model assistance is on. Bob picks a quick or a deeper OpenAI model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, and a summary of open tasks to OpenAI. Every email, event, and task still waits for your approval.'
     : 'Bob is using built-in request matching and drafting.';
   $('google-status').textContent = state.googleConnected ? 'Gmail and Google Calendar connected.' :
     state.calendarConnected ? 'Google Calendar connected.' :
@@ -134,6 +135,7 @@ async function refresh() {
   if (firstStatus) {
     firstStatus = false;
     $('demo').checked = !state.calendarConnected;
+    handle.headsUp();
   }
   calendar.update({ googleConnected: state.calendarConnected });
   $('empty').hidden = state.tasks.length > 0;
@@ -216,7 +218,29 @@ function openLiveGrant(organization, application) {
 }
 $('grant-live-open').addEventListener('click', () => openLiveGrant($('grant-profile').value));
 
+function renderTranscript(skip = 0) {
+  const turns = conversation();
+  const shown = turns.slice(0, turns.length - skip).slice(-6);
+  $('transcript').replaceChildren(...shown.map(turn => {
+    const node = document.createElement('p');
+    node.className = turn.role === 'user' ? 'request-turn' : 'reply-turn';
+    node.textContent = turn.text;
+    return node;
+  }));
+  $('transcript').hidden = !shown.length;
+  $('new-conversation').hidden = !turns.length;
+}
+$('new-conversation').addEventListener('click', () => {
+  clearConversation();
+  $('request-turn').hidden = true;
+  $('answer').hidden = true;
+  renderTranscript();
+  $('request').focus();
+});
+renderTranscript();
+
 const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortcut, openLiveGrant,
+  onTurn: () => renderTranscript(2),
   async openProductivity(intent, speak) {
     if (intent.action === 'workflow') return library.run(intent.name);
     if (intent.action === 'note') return library.note({ text: intent.text });
@@ -267,6 +291,7 @@ function submitRequest(options) {
   const input = $('request');
   const request = input.value.trim();
   if (!request || $('ask').disabled) return;
+  renderTranscript();
   const turn = $('request-turn');
   turn.textContent = request;
   turn.hidden = false;

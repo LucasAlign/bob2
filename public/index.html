@@ -46,6 +46,8 @@
           </div>
         </form>
         <p id="voice-note" class="muted" aria-live="polite"></p>
+        <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
+        <button id="new-conversation" class="quiet new-conversation" type="button" hidden>New conversation</button>
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
@@ -58,9 +60,11 @@
       </div>
     </section>
 
+    <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
     <p id="request-turn" class="request-turn" hidden></p>
     <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
       <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
+      <div id="agent-reply" class="agent-reply" hidden></div>
       <p id="answer-status" role="status"></p>
       <div id="answer-content"></div>
     </section>
@@ -255,11 +259,26 @@
           <ul id="memory-phrases" class="work-list"></ul>
         </section>
         <section>
+          <h3>About you</h3>
+          <p class="muted">Facts Bob uses to personalize answers and drafts. You can also say “Remember that…”.</p>
+          <form id="memory-fact-form">
+            <label>Something Bob should know<input id="memory-fact" maxlength="300" required placeholder="My sister Jo lives in Denver"></label>
+            <button class="primary" type="submit">Remember</button>
+          </form>
+          <ul id="memory-known" class="work-list"></ul>
+        </section>
+        <section>
           <h3>Remembered grant answers</h3>
           <button type="button" id="memory-facts" class="quiet" hidden>Edit organization facts</button>
           <ul id="memory-answers" class="work-list"></ul>
         </section>
       </div>
+      <section class="agent-tuning">
+        <h3>How Bob is tuning itself</h3>
+        <p class="muted">Bob picks a quick or a deeper model for each request. Saved drafts, opened suggestions, and your 👍/👎 teach it which one works for each kind of request. Feedback with a note becomes a preference under About you.</p>
+        <table id="agent-stats" hidden><thead><tr><th>Kind of request</th><th>Model</th><th>Answers</th><th>Rated</th><th>Success</th></tr></thead><tbody></tbody></table>
+        <p id="agent-stats-empty" class="muted">No model answers yet.</p>
+      </section>
       <p id="memory-status" role="status"></p>
     </section>
     <dialog id="packet-editor" aria-labelledby="packet-editor-title">

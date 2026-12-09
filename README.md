@@ -57,6 +57,24 @@ For a tracked grant, select **Resume browser autofill** in Grants. When you fill
 
 The extension reads supported blank fields in the top-level page after you open it on the application tab. It can work on signed-in forms with standard HTML fields, including forms rendered by scripts. Existing answers, sensitive fields, embedded forms, and PDFs require manual entry. A site may save changes as fields are edited. The extension leaves the submission controls to you. No model key is needed.
 
+## Talk to Bob and let it remember you
+
+Bob keeps the current conversation in the browser tab, so follow-ups such as “Move it to Friday at 3” or “Make that shorter” build on what you just asked. Choose **New conversation** to start over.
+
+Tell Bob things about you, such as “My name is Bryant” or “Remember that my sister Jo lives in Denver.” Ask “What do you know about me?” to review them, or “Forget that Jo lives in Denver” to remove one. Facts appear under **Memory → About you**, are stored in this browser, and travel with linked workspaces. Without a model key, Bob uses them to sign and tidy email drafts. With a model key, Bob also sends the recent conversation and your saved facts with each request so it can resolve references, personalize drafts, and answer general questions in its own words.
+
+## Let Bob look around and plan
+
+With a model key, Bob runs as an agent. For each request it can check your calendar, search Gmail and Drive (when those searches are connected), look for open meeting times, and read a summary of your open tasks, projects, notes, and grant deadlines. Then it answers and proposes a plan. Choose **What I checked** to see what it looked at.
+
+Bob never sends, saves, books, moves, or deletes anything on its own. Every proposed email, event, task, or note opens for your review first, and emails are always drafts you approve. The only thing Bob saves directly is a fact it remembers about you, and the answer offers **Undo** for that.
+
+**Choosing a model.** Bob uses a quick model (`BOB_FAST_MODEL`, default `gpt-5.4-mini`) for simple requests and a deeper one (`BOB_STRONG_MODEL`, default `gpt-5.4`) for multi-step or judgment-heavy requests. If the quick model can't finish or is unsure, Bob retries once with the deeper one.
+
+**Tuning itself.** Saving a proposed draft, opening a proposed step, and the 👍/👎 buttons are recorded for each kind of request. When the quick model keeps missing for a kind of request, Bob switches to the deeper one, and it occasionally rechecks the quick model. When the quick model keeps working, Bob stops paying for the deeper one. A 👎 with a note is saved as a preference, and Bob follows it from then on. **Memory → How Bob is tuning itself** shows the numbers.
+
+**Heads up.** The home page opens with a short look ahead: overdue and due tasks, waiting items, and close grant deadlines. With a model key, Bob also checks your calendar and inbox and suggests next steps. It refreshes at most every 30 minutes.
+
 ## Teach Bob your wording
 
 Say or type “When I say check my day, I mean open my calendar.” Review the mapping and click **Remember phrase**. Bob will recognize the phrase in this browser, including when you say it aloud. Use “Show my learned phrases” to review or forget what you taught it. You can also teach a phrase when Bob gets stuck or after a browser run.
@@ -134,7 +152,7 @@ With no API key, Bob uses browser speech, built-in request patterns, and your di
 
 Add your OpenAI API key as `OPENAI_API_KEY` in the server’s `.env` and restart Bob. Leave the setting blank to use the built-in parser and drafting flow. Bob also falls back to those when the model is unavailable. In **Connections**, Bob shows whether model assistance is configured.
 
-When enabled, Bob sends the current request text or dictated email notes to the OpenAI API, including in demo mode. The server keeps the key out of the browser. The model interprets requests and suggests draft text. Bob asks for missing addresses, shows file matches for selection, and saves an email only after you review it. Keep the keyed instance private to your test group.
+When enabled, Bob sends the current request text or dictated email notes, the last few turns of the conversation, your saved facts, a summary of your open tasks, projects, notes, and grants, and the results of any calendar, Gmail, or Drive lookups it makes to the OpenAI API, including in demo mode. The server keeps the key out of the browser. The model interprets requests and suggests draft text. Bob asks for missing addresses, shows file matches for selection, and saves an email only after you review it. Keep the keyed instance private to your test group.
 
 The default server binds to loopback. For a phone pilot, run Bob behind a trusted HTTPS reverse proxy, preserve the public Host header, register the HTTPS OAuth callback, and set `BOB_ORIGIN` to that public origin. Keep the Node port behind the proxy. Open the HTTPS link on the phone, generate the pairing code on the phone, then start the Windows script with `-Server https://your-bob-host` and paste that code. The paired PC must be online for local searches. Use a private test deployment. Sessions and saved follow-ups are browser-specific in this pilot.
 
