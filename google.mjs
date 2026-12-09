@@ -8,7 +8,8 @@ export const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.
 const scopes = {
   calendar: calendarScopes,
   combined: ['https://www.googleapis.com/auth/gmail.compose', ...calendarScopes],
-  mail: ['https://www.googleapis.com/auth/gmail.readonly'],
+  // Modify lets Bob star, mark read, and archive. It cannot send or permanently delete.
+  mail: ['https://www.googleapis.com/auth/gmail.modify'],
   drive: ['https://www.googleapis.com/auth/drive.metadata.readonly'],
 };
 const scopesFor = service => scopes[service] ?? scopes.combined;
@@ -113,7 +114,7 @@ export async function availability({ token, recipient, timeZone, demo }) {
   return { slots: findSlots({ now, end, timeZone, busy }), kind };
 }
 
-export function draftMessage({ recipient, subject, body }) {
+export function draftMessage({ recipient, subject, body, inReplyTo, references }) {
   const words = [];
   let chunk = '';
   for (const character of subject) {
@@ -127,17 +128,74 @@ export function draftMessage({ recipient, subject, body }) {
   const encodedSubject = words.map(word => '=?UTF-8?B?' + Buffer.from(word).toString('base64') + '?=').join('\r\n ');
   const encodedBody = Buffer.from(body.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
   return Buffer.from([
-    'To: ' + recipient, 'Subject: ' + encodedSubject, 'MIME-Version: 1.0',
+    'To: ' + recipient, 'Subject: ' + encodedSubject,
+    ...(inReplyTo ? ['In-Reply-To: ' + inReplyTo, 'References: ' + (references ? references + ' ' : '') + inReplyTo] : []), 'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', encodedBody,
   ].join('\r\n')).toString('base64url');
 }
 
 export async function saveDraft(token, message) {
   const draft = await post('https://gmail.googleapis.com/gmail/v1/users/me/drafts', token, {
-    message: { raw: draftMessage(message) },
+    message: { raw: draftMessage(message), ...(message.threadId ? { threadId: message.threadId } : {}) },
   });
   if (!draft.id) throw new Error('Gmail returned no draft ID.');
   return draft.id;
+}
+
+// Sends a draft the user has reviewed and approved.
+export async function sendDraft(token, draftId) {
+  const sent = await post('https://gmail.googleapis.com/gmail/v1/users/me/drafts/send', token, { id: draftId });
+  if (!sent.id) throw new Error('Gmail did not confirm the message was sent.');
+  return sent.id;
+}
+
+const messageBase = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/';
+const decode = data => Buffer.from(String(data ?? '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+const stripHtml = html => html.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n')
+  .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"');
+
+function bodyText(part) {
+  if (!part) return '';
+  if (part.mimeType === 'text/plain' && part.body?.data) return decode(part.body.data);
+  for (const child of part.parts ?? []) {
+    const text = bodyText(child);
+    if (text) return text;
+  }
+  if (part.mimeType === 'text/html' && part.body?.data) return stripHtml(decode(part.body.data));
+  return '';
+}
+
+export function emailAddress(header = '') {
+  return header.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1] ?? header.match(/[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/)?.[0] ?? '';
+}
+
+export async function readMessage(token, id) {
+  const url = new URL(messageBase + encodeURIComponent(id));
+  url.searchParams.set('format', 'full');
+  const message = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  const headers = new Map((message.payload?.headers ?? []).map(row => [row.name.toLowerCase(), row.value]));
+  const labels = message.labelIds ?? [];
+  return {
+    id: message.id, threadId: message.threadId,
+    subject: (headers.get('subject') || '(No subject)').slice(0, 300),
+    from: (headers.get('from') || '').slice(0, 300), to: (headers.get('to') || '').slice(0, 500),
+    date: Number(message.internalDate) || 0,
+    messageId: (headers.get('message-id') || '').replace(/[\r\n]/g, '').slice(0, 500),
+    references: (headers.get('references') || '').replace(/[\r\n]/g, ' ').slice(0, 2000),
+    body: bodyText(message.payload).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 20000),
+    unread: labels.includes('UNREAD'), starred: labels.includes('STARRED'), inInbox: labels.includes('INBOX'),
+    url: 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(message.threadId || message.id),
+  };
+}
+
+const allowedLabels = new Set(['STARRED', 'UNREAD', 'INBOX', 'IMPORTANT']);
+export async function modifyMessage(token, id, add = [], remove = []) {
+  const addLabelIds = add.filter(label => allowedLabels.has(label));
+  const removeLabelIds = remove.filter(label => allowedLabels.has(label));
+  if (!addLabelIds.length && !removeLabelIds.length) throw Object.assign(new Error('Nothing to change.'), { status: 400 });
+  const result = await post(messageBase + encodeURIComponent(id) + '/modify', token, { addLabelIds, removeLabelIds });
+  const labels = result.labelIds ?? [];
+  return { unread: labels.includes('UNREAD'), starred: labels.includes('STARRED'), inInbox: labels.includes('INBOX') };
 }
 
 export async function searchMail(token, query, inbox = false) {
@@ -153,7 +211,7 @@ export async function searchMail(token, query, inbox = false) {
     const detail = new URL(base + '/' + encodeURIComponent(id));
     detail.search = new URLSearchParams([
       ['format', 'metadata'], ['metadataHeaders', 'Subject'], ['metadataHeaders', 'From'],
-      ['fields', 'internalDate,payload(headers),labelIds'],
+      ['fields', 'internalDate,payload(headers),labelIds,snippet'],
     ]);
     const result = await googleRequest(detail, options);
     const headers = new Map((result.payload?.headers ?? []).map(row => [row.name.toLowerCase(), row.value]));
@@ -162,6 +220,8 @@ export async function searchMail(token, query, inbox = false) {
       detail: (headers.get('from') || '').slice(0, 250),
       date: Number(result.internalDate) || 0,
       url: 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(threadId || id),
+      id, threadId, snippet: String(result.snippet ?? '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').slice(0, 300),
+      unread: (result.labelIds ?? []).includes('UNREAD'), starred: (result.labelIds ?? []).includes('STARRED'),
     };
   }));
   const failures = results.filter(result => result.status === 'rejected');
@@ -169,13 +229,17 @@ export async function searchMail(token, query, inbox = false) {
   return results.map(result => result.value);
 }
 
-export async function searchDrive(token, query) {
+export async function searchDrive(token, query, { since, until } = {}) {
   const value = query.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const url = new URL('https://www.googleapis.com/drive/v3/files');
+  const filters = ['trashed = false'];
+  if (value) filters.push("(name contains '" + value + "' or fullText contains '" + value + "')");
+  if (since) filters.push("modifiedTime > '" + new Date(since).toISOString() + "'");
+  if (until) filters.push("modifiedTime < '" + new Date(until).toISOString() + "'");
   url.search = new URLSearchParams({
-    q: "trashed = false and (name contains '" + value + "' or fullText contains '" + value + "')",
+    q: filters.join(' and '),
     pageSize: '12', orderBy: 'modifiedTime desc', includeItemsFromAllDrives: 'true', supportsAllDrives: 'true',
-    fields: 'files(id,name,description,modifiedTime,webViewLink)',
+    fields: 'files(id,name,description,modifiedTime,webViewLink,mimeType)',
   });
   const { files = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
   return files.map(file => {
@@ -186,7 +250,7 @@ export async function searchDrive(token, query) {
       if (original.protocol === 'https:' && ['drive.google.com', 'docs.google.com'].includes(original.hostname)) link = original.href;
     } catch { /* Some Drive results omit a viewer link. */ }
     return { title: (file.name || 'Untitled file').slice(0, 250), detail: (file.description || '').slice(0, 300),
-      date: Date.parse(file.modifiedTime) || 0, url: link };
+      date: Date.parse(file.modifiedTime) || 0, url: link, mime: String(file.mimeType ?? '').slice(0, 100) };
   });
 }
 

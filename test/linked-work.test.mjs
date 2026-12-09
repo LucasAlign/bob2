@@ -42,10 +42,10 @@ test('voice routes provider search, notes, workflows, and inbox independently', 
   assert.deepEqual(intentFor('Run workflow monthly close'), { kind: 'productivity', action: 'workflow', name: 'monthly close' });
 });
 
-test('connected search uses read-only scopes and returns original app links', async context => {
+test('connected search can organize but not send mail, and returns original app links', async context => {
   const scope = service => new URL(authorizationUrl('http://localhost:3210', 'state', 'pkce', service)).searchParams.get('scope');
-  assert.match(scope('mail'), /gmail\.readonly$/);
-  assert.doesNotMatch(scope('mail'), /compose|calendar/);
+  assert.match(scope('mail'), /gmail\.modify$/);
+  assert.doesNotMatch(scope('mail'), /compose|send|calendar|mail\.google\.com/);
   assert.match(scope('drive'), /drive\.metadata\.readonly$/);
   context.mock.method(globalThis, 'fetch', async (input, options) => {
     const url = new URL(input);

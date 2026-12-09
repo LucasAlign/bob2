@@ -2,6 +2,7 @@ const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
+import { createFinder } from './find.js';
 import { conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
 
 export function emailFrom(request) {
@@ -69,6 +70,7 @@ export function intentFor(request, now = new Date()) {
     const name = phrase.match(/(?:called|named|file name contains)\s+["“]?([^"”,]+?)(?=\s+(?:and|then|for|to)\b|[.!?]?$)/i);
     return { kind: 'proposal', recipient, keyword: name?.[1].trim() ?? 'proposal' };
   }
+  if (findRequest(phrase)) return { kind: 'find' };
   if (/\b(draft|compose|write|send|email|e-mail)\b/i.test(phrase) &&
       /\b(email|e-mail|message|write to)\b/i.test(phrase)) {
     const message = phrase.match(/\b(?:saying|say|with the message|tell (?:him|her|them)(?: that)?)\s+(.+)/is)?.[1] ?? '';
@@ -120,6 +122,17 @@ export function intentFor(request, now = new Date()) {
     return { kind: 'files', keyword: keyword.slice(0, 120), recent, open: /^(open|bring up|pull up)$/i.test(file[1]) };
   }
   return { kind: 'unknown' };
+}
+
+// Everyday ways of asking Bob to find something on the computer or in email.
+export function findRequest(phrase) {
+  const ask = phrase.replace(/[’‘]/g, "'").replace(/^(?:(?:can|could|would|will) you |please |hey bob[, ]+|bob[, ]+)+/i, '').trim();
+  if (/\b(?:calendar|schedule|agenda|meetings?|appointments?|events?)\b/i.test(ask) && !/\b(?:file|document|e-?mail|message|photo|spreadsheet)\b/i.test(ask)) return false;
+  if (/^(?:help me )?(?:find|locate|look for|search for|track down|dig up|pull up|bring up)\b/i.test(ask)) return true;
+  if (/\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to) (?:find|locate)\b|\b(?:lost|misplaced)\b/i.test(ask)) return true;
+  if (/^where(?:'s| is| are| did (?:i|we) (?:put|save|leave)|’s)\b/i.test(ask)) return true;
+  if (/^(?:open|show me)\s+(?:the |my |that |this )?(?:e-?mail|message|letter|article|document|photo|picture|spreadsheet)\b/i.test(ask)) return true;
+  return false;
 }
 
 function productivityIntent(phrase, now) {
@@ -635,34 +648,78 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const body = field(form, 'Message', { multiline: true, value: polish && intent.body ? tidy(intent.body) : intent.body, maxLength: 8000 });
     summary = 'I drafted an email for review.' + (subject.value ? '\nSubject: ' + subject.value : '') +
       (body.value ? '\n' + body.value : '');
-    const save = submitButton(form, demo ? 'Save demo draft' : 'Save Gmail draft');
+    const buttons = make('div');
+    buttons.className = 'email-send-row';
+    const sendButton = make('button', 'Send…');
+    sendButton.type = 'button';
+    sendButton.className = 'primary big-button';
+    const save = make('button', demo ? 'Save demo draft' : 'Save as a draft');
+    save.type = 'submit';
+    save.className = 'quiet big-button';
+    const confirmRow = make('div');
+    confirmRow.className = 'email-confirm';
+    confirmRow.hidden = true;
+    buttons.append(sendButton, save);
+    form.append(buttons, confirmRow);
     let id;
     let lockedRecipient;
+    async function commit(sending) {
+      const recipient = to.value.trim().toLowerCase();
+      if (!id || lockedRecipient !== recipient) {
+        ({ id } = await api('prepare-email', { recipient, demo, ...(intent.thread ?? {}) }));
+        lockedRecipient = recipient;
+      }
+      const result = await api('commit', { id, subject: subject.value, body: body.value, send: sending });
+      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + '.') :
+        demo ? 'Demo draft saved in Bob.' : 'Saved in your Gmail Drafts. It has not been sent.';
+      if (result.sent || !sending) onSaved?.();
+      for (const input of [to, subject, body]) input.readOnly = true;
+      buttons.hidden = true;
+      confirmRow.hidden = true;
+      followUp = null;
+      refresh().catch(() => {});
+    }
+    // Sending always takes a second, explicit yes that names the recipient.
+    sendButton.addEventListener('click', () => {
+      if (!form.reportValidity()) return;
+      const yes = make('button', 'Yes, send it');
+      yes.type = 'button';
+      yes.className = 'primary big-button';
+      const no = make('button', 'Not yet');
+      no.type = 'button';
+      no.className = 'quiet big-button';
+      confirmRow.replaceChildren(make('p', 'Send this email to ' + to.value.trim() + ' now?'), yes, no);
+      confirmRow.hidden = false;
+      buttons.hidden = true;
+      yes.focus();
+      no.addEventListener('click', () => { confirmRow.hidden = true; buttons.hidden = false; sendButton.focus(); });
+      yes.addEventListener('click', async () => {
+        yes.disabled = true;
+        try { await commit(true); }
+        catch (error) { showError(error); yes.disabled = false; }
+      });
+      if (voice) say('Send this email to ' + to.value.trim() + ' now? Say yes to send it.');
+      followUp = async reply => {
+        if (/^(?:yes|yeah|yep|send(?: it)?|go ahead|ok(?:ay)?)\b/i.test(reply.trim())) { yes.click(); return true; }
+        no.click();
+        return true;
+      };
+    });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       save.disabled = true;
-      try {
-        const recipient = to.value.trim().toLowerCase();
-        if (!id || lockedRecipient !== recipient) {
-          ({ id } = await api('prepare-email', { recipient, demo }));
-          lockedRecipient = recipient;
-        }
-        await api('commit', { id, subject: subject.value, body: body.value });
-        status.textContent = demo ? 'Demo draft saved in Bob.' : 'Draft saved to Gmail. Open Gmail when you’re ready to send it.';
-        onSaved?.();
-        for (const input of [to, subject, body]) input.readOnly = true;
-        refresh().catch(() => {});
-      } catch (error) {
+      try { await commit(false); }
+      catch (error) {
         showError(error);
         save.disabled = false;
       }
     });
     function updatePrompt(voice = false) {
       const question = !to.validity.valid ? 'Who should I address the email to? Say or enter their email address.' :
-        !body.value.trim() ? 'What should the email say?' : 'Review your email before saving it as a draft.';
+        !body.value.trim() ? 'What should the email say?' : 'Read it over. Press Send when it looks right, or save it as a draft.';
       status.textContent = question;
       followUp = !to.validity.valid || !body.value.trim() ? async (reply, spoken) => {
-        if (!to.validity.valid) to.value = emailFrom(reply);
+        if (!to.validity.valid) to.value = emailFrom(reply) || resolveContact(reply);
         else if (!body.value.trim()) {
           status.textContent = 'Writing your draft…';
           const draft = await interpret(reply, true);
@@ -676,7 +733,15 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     answer('', form);
     updatePrompt(voice);
     if (!to.value) to.focus();
-    else if (!body.value) body.focus();
+    else if (!body.value.trim()) { body.focus(); body.setSelectionRange(0, 0); }
+  }
+
+  // Finds an address for a name from saved facts such as "Mark's email is mark@example.com".
+  function resolveContact(name) {
+    const wanted = name.trim().toLowerCase().replace(/[.!?]$/, '');
+    if (!wanted) return '';
+    const row = facts().find(fact => fact.text.toLowerCase().includes(wanted) && emailFrom(fact.text));
+    return row ? emailFrom(row.text) : '';
   }
 
   function rememberAnswer(fact, voice) {
@@ -723,6 +788,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (voice) say(intent.reply);
   }
 
+  const finder = createFinder({ api, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, showError,
+    setFollowUp(fn) { followUp = fn; } });
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const agentPanel = $('agent-reply');
   const feedback = (runId, outcome) => api('agent/feedback', { runId, outcome }).catch(() => {});
@@ -902,11 +969,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       if (followUp && local.kind === 'unknown') {
         const reply = followUp;
         followUp = null;
-        await reply(request, voice);
-        return;
+        const handled = await reply(request, voice);
+        if (handled === 'keep') followUp = reply;
+        if (handled !== false) return;
       }
       followUp = null;
-      if (modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind) &&
+      if (local.kind === 'find' || local.kind === 'files') { await finder.find(effectiveRequest, voice); return; }
+      if (modelEnabled() && ['unknown', 'email', 'brief', 'event', 'event-edit'].includes(local.kind) &&
           await agent(effectiveRequest, history, voice)) return;
       const useModel = modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind);
       if (useModel) answer('Working on your request…');

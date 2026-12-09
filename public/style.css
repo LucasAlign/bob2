@@ -274,3 +274,20 @@ body[data-screen=home] #calendar.calendar-collapsed #calendar-body { display: no
 body[data-screen=home] #calendar.calendar-collapsed .calendar-nav, body[data-screen=home] #calendar.calendar-collapsed .calendar-views,
 body[data-screen=home] #calendar.calendar-collapsed #calendar-refresh { display: none; }
 body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-bottom: 0; }
+/* Find my stuff and email: large, plain, and easy to tap */
+.find-results { display: grid; gap: .8rem; margin: .5rem 0 1rem; }
+.find-card { display: grid; grid-template-columns: auto 1fr; gap: .9rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--raised); }
+.find-icon { font-size: 2rem; line-height: 1; }
+.find-card h3 { font-size: 1.25rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+.find-meta { color: var(--muted); margin: 0 0 .5rem; font-size: 1rem; }
+.find-preview { margin: 0 0 .75rem; font-size: 1.02rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.find-actions, .find-refine, .email-actions, .email-send-row, .email-confirm { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.find-refine { margin-bottom: .75rem; }
+.find-note { color: var(--muted); }
+.big-button { font-size: 1.08rem; padding: .75rem 1.15rem; min-height: 3rem; border-radius: .7rem; }
+.button-link { display: inline-flex; align-items: center; text-decoration: none; }
+.email-view h3 { font-size: 1.35rem; margin-bottom: .25rem; }
+.email-body { white-space: pre-wrap; font-size: 1.1rem; line-height: 1.55; padding: 1rem; margin: .5rem 0 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--field); max-height: 26rem; overflow: auto; }
+.email-undo { margin: .5rem 0; }
+.email-confirm p { flex: 1 1 100%; font-size: 1.15rem; margin: .25rem 0; }
+.email-send-row, .email-confirm { margin-top: .75rem; }

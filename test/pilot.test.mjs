@@ -78,9 +78,7 @@ test('Calendar-only OAuth uses the same callback and succeeds without Gmail perm
 });
 
 test('interprets ordinary requests without requiring command syntax', () => {
-  assert.deepEqual(intentFor('Can you open the spreadsheet I worked on yesterday?'), {
-    kind: 'files', keyword: 'spreadsheet', recent: 'yesterday', open: true,
-  });
+  assert.deepEqual(intentFor('Can you open the spreadsheet I worked on yesterday?'), { kind: 'find' });
   assert.deepEqual(intentFor('What do I need to get ready for tomorrow?'), { kind: 'brief', period: 'tomorrow' });
   assert.deepEqual(intentFor('Draft an email to Alex at example dot com about Friday saying I can make it.'), {
     kind: 'email', recipient: 'alex@example.com', subject: 'Friday', body: 'I can make it.',
