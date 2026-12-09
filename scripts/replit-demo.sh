@@ -5,7 +5,12 @@ set -euo pipefail
 port="${PORT:-3000}"
 published="${REPLIT_DOMAINS:-}"
 published="${published%%,*}"
-if [ -n "${REPLIT_DEPLOYMENT:-}" ] && [ -n "$published" ]; then
+if [ -n "${REPLIT_DEPLOYMENT:-}" ] && [ -n "${BOB_PUBLIC_ORIGIN:-}" ]; then
+  # A custom domain (like bob.example.com): set BOB_PUBLIC_ORIGIN=https://bob.example.com in Replit Secrets.
+  domain="${BOB_PUBLIC_ORIGIN#https://}"
+  domain="${domain#http://}"
+  domain="${domain%%/*}"
+elif [ -n "${REPLIT_DEPLOYMENT:-}" ] && [ -n "$published" ]; then
   domain="$published"
 else
   domain="${REPLIT_DEV_DOMAIN:-$published}"

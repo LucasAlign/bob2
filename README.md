@@ -21,7 +21,7 @@ Import `LucasAlign/bob2` and use Node.js 22.13 or newer (the included `.replit` 
 | `BOB_PORT` | `3000` (match the internal port in Replit Networking) |
 | `BOB_ORIGIN` | The exact HTTPS address of the Replit preview, for example `https://<your-preview>.replit.dev` |
 
-Open the preview address in its own browser tab and start with demo mode. Google and OpenAI credentials are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects.
+Open the preview address in its own browser tab and start with demo mode. Google and OpenAI credentials are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects. Using a custom domain for the published app? Add `BOB_PUBLIC_ORIGIN` (for example `https://bob.example.com`) to Replit Secrets and add that address plus `/auth/callback` to the redirects too.
 
 Use fictional data for the hosted preview. The browser extension's current connection is scoped to local Bob on port 3210. Hosted browser previews also need Chromium installed on the server. Schedules run while Bob's process is running, and server-side pilot data uses SQLite.
 
