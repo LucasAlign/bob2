@@ -1,3 +1,4 @@
+run = "bash scripts/replit-demo.sh"
 modules = ["nodejs-20", "web"]
 
 [nix]
@@ -5,3 +6,19 @@ channel = "stable-25_05"
 
 [agent]
 expertMode = true
+
+[[ports]]
+localPort = 3000
+externalPort = 80
+
+[workflows]
+runButton = "Bob Demo"
+
+[[workflows.workflow]]
+name = "Bob Demo"
+mode = "sequential"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "bash scripts/replit-demo.sh"
+waitForPort = 3000
