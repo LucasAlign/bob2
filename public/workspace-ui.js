@@ -137,7 +137,50 @@ export function workspaceControls($, api) {
     render(null);
     notify('This browser is unlinked. Its local copy is still available.');
   }));
+  // Automatic backup of this browser's work to the Bob server.
+  let backups = false;
+  const backupKey = 'bob-last-backup';
+  const timeLabel = iso => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+  async function backup() {
+    if (!backups) return;
+    const data = takeSnapshot();
+    const hash = await fingerprint(data);
+    if (hash === '{}' || hash === sessionStorage.getItem(backupKey)) return;
+    try {
+      const { saved } = await api('backup', { data });
+      sessionStorage.setItem(backupKey, hash);
+      $('backup-status').textContent = 'Backed up to this Bob server automatically · ' + timeLabel(saved);
+    } catch { /* The next change retries. */ }
+  }
+  async function startBackups() {
+    let found = null;
+    try { found = (await api('backup')).backup; } catch { /* Backups stay off until the server answers. */ }
+    if (found) $('backup-status').textContent = 'Backed up to this Bob server automatically · ' + timeLabel(found.saved);
+    if (found?.items && await fingerprint(takeSnapshot()) === '{}') {
+      $('restore-when').textContent = timeLabel(found.saved);
+      $('restore-banner').hidden = false;
+      return;
+    }
+    backups = true;
+    backup();
+  }
+  $('restore-backup').addEventListener('click', () => run(async () => {
+    const { backup: saved } = await api('backup/restore');
+    if (!saved?.data) throw new Error('The backup is no longer available.');
+    restoreSnapshot(saved.data);
+    sessionStorage.setItem('bob-workspace-notice', 'Backup restored.');
+    location.reload();
+  }));
+  $('restore-skip').addEventListener('click', () => {
+    $('restore-banner').hidden = true;
+    backups = true;
+  });
+  setInterval(backup, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') backup(); });
+  startBackups();
+
   return {
+    backupNow: backup,
     invitation(code) { $('workspace-code').value = code; },
     show() {
       run(async () => {

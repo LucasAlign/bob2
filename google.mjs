@@ -19,6 +19,7 @@ export function authorizationUrl(origin, state, challenge, service) {
     client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: origin + '/auth/callback',
     response_type: 'code', scope: scopesFor(service).join(' '), state,
     code_challenge: challenge, code_challenge_method: 'S256',
+    access_type: 'offline', prompt: 'consent',
   });
   return url.href;
 }
@@ -44,7 +45,19 @@ export async function exchangeCode(origin, code, verifier, service) {
   if (!scopesFor(service).every(scope => token.scope?.split(' ').includes(scope))) {
     throw new Error('Approve the requested Google permissions to connect.');
   }
-  return { value: token.access_token, expires: Date.now() + Number(token.expires_in) * 1000 };
+  return { value: token.access_token, expires: Date.now() + Number(token.expires_in) * 1000, refresh: token.refresh_token || undefined };
+}
+
+// Exchanges a saved refresh token for a new access token.
+export async function refreshAccess(token) {
+  const result = await googleRequest('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      refresh_token: token.refresh, grant_type: 'refresh_token',
+    }),
+  });
+  return { value: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token || token.refresh };
 }
 
 function post(url, token, payload) {

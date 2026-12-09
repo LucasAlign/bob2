@@ -10,6 +10,7 @@ export function workspaces(db) {
     CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, owner TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workspace_members (browser TEXT PRIMARY KEY, workspace TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workspace_invites (hash TEXT PRIMARY KEY, workspace TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS browser_backups (browser TEXT PRIMARY KEY, data TEXT NOT NULL, saved TEXT NOT NULL);
   `);
 
   function current(browser) {
@@ -34,6 +35,19 @@ export function workspaces(db) {
   return function workspace(browser, method, input = {}) {
     const row = current(browser);
     if (method === 'status') return { workspace: pack(row, browser) };
+    // Automatic per-browser backup, so work kept in browser storage survives storage being cleared.
+    if (method === 'backup') {
+      const data = dataFor(input);
+      const saved = new Date().toISOString();
+      db.prepare('INSERT INTO browser_backups VALUES (?, ?, ?) ON CONFLICT(browser) DO UPDATE SET data = excluded.data, saved = excluded.saved')
+        .run(browser, data, saved);
+      return { saved };
+    }
+    if (method === 'backup-status') {
+      const backup = db.prepare('SELECT data, saved FROM browser_backups WHERE browser = ?').get(browser);
+      return { backup: backup ? { saved: backup.saved, data: input.includeData ? JSON.parse(backup.data) : undefined,
+        items: Object.keys(JSON.parse(backup.data)).length } : null };
+    }
     if (method === 'create') {
       if (row) throw error(409, 'This browser is already linked.');
       const previous = db.prepare('SELECT id FROM workspaces WHERE owner = ?').get(browser);

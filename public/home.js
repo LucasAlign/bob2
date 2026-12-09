@@ -361,7 +361,8 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
       receiveDrop(cell, key);
       return cell;
     });
-    grid.replaceChildren(...headers, ...padding, ...cells);
+    const trailing = Array.from({ length: (7 - (offset + cells.length) % 7) % 7 }, () => element('div', 'calendar-padding'));
+    grid.replaceChildren(...headers, ...padding, ...cells, ...trailing);
   }
 
   function timeColumn(key, events) {

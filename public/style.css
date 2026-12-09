@@ -54,9 +54,9 @@ h2 { font-size: 1.2rem; letter-spacing: -.025em; }
 h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
 .input-area { margin: 1.2rem auto 0; max-width: 40rem; }
 .composer { display: flex; flex-direction: column; gap: .25rem; padding: .5rem; background: var(--field); border: 1px solid #565047; border-radius: .9rem; text-align: left; }
-.composer:focus-within { border-color: #a29e97; }
-.composer textarea { border: 0; padding: .55rem; resize: vertical; }
-.composer textarea:focus-visible { outline-offset: -3px; }
+.composer:focus-within { border-color: transparent; outline: 3px solid var(--accent); outline-offset: 0; }
+.composer textarea { border: 0; padding: .55rem; resize: none; field-sizing: content; min-height: 3.2rem; max-height: 12rem; }
+.composer textarea:focus-visible { outline: none; }
 .composer-actions { display: flex; gap: .55rem; justify-content: flex-end; }
 #voice-note { margin: .55rem 0 0; }
 #voice-note:empty, #connection-message:empty { display: none; }
@@ -261,3 +261,16 @@ details p { white-space: pre-wrap; }
 .agent-tuning { margin-top: 1.5rem; }
 #agent-stats { border-collapse: collapse; width: 100%; max-width: 40rem; }
 #agent-stats th, #agent-stats td { text-align: left; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid var(--line); }
+.restore-banner { margin: 1rem auto; max-width: 52rem; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--raised); display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.restore-banner p { flex: 1 1 100%; margin: 0 0 .25rem; }
+.prompt-suggestions .extra-ideas { display: contents; }
+.prompt-suggestions .extra-ideas[hidden] { display: none; }
+.prompt-suggestions .more-ideas { background: transparent; }
+.voice.conversing .prompt-suggestions, .voice.conversing #orb { display: none; }
+.voice.conversing h1 { font-size: clamp(1.4rem, 3vw, 2rem); margin-top: 0; }
+.calendar-toggle { display: none; }
+body[data-screen=home] .calendar-toggle { display: inline-flex; }
+body[data-screen=home] #calendar.calendar-collapsed #calendar-body { display: none; }
+body[data-screen=home] #calendar.calendar-collapsed .calendar-nav, body[data-screen=home] #calendar.calendar-collapsed .calendar-views,
+body[data-screen=home] #calendar.calendar-collapsed #calendar-refresh { display: none; }
+body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-bottom: 0; }

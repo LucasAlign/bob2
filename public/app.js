@@ -41,6 +41,7 @@ function openView(name, { navigate = true, focus = true } = {}) {
   if (!$(name)?.hasAttribute('data-view')) name = 'home';
   const calendarWasHidden = $('calendar').hidden;
   currentView = name;
+  document.body.dataset.screen = name;
   document.querySelectorAll('[data-view]').forEach(view => {
     view.hidden = view.id !== name && !(name === 'home' && view.id === 'calendar');
   });
@@ -228,6 +229,7 @@ function renderTranscript(skip = 0) {
     return node;
   }));
   $('transcript').hidden = !shown.length;
+  document.querySelector('#home .voice').classList.toggle('conversing', turns.length > 0);
   $('new-conversation').hidden = !turns.length;
 }
 $('new-conversation').addEventListener('click', () => {
@@ -238,6 +240,26 @@ $('new-conversation').addEventListener('click', () => {
   $('request').focus();
 });
 renderTranscript();
+
+$('more-ideas').addEventListener('click', () => {
+  const open = $('extra-ideas').hidden;
+  $('extra-ideas').hidden = !open;
+  $('more-ideas').setAttribute('aria-expanded', String(open));
+  $('more-ideas').textContent = open ? 'Fewer ideas' : 'More ideas';
+});
+
+const calendarPreference = 'bob-home-calendar';
+function showHomeCalendar(show) {
+  $('calendar').classList.toggle('calendar-collapsed', !show);
+  $('calendar-toggle').setAttribute('aria-expanded', String(show));
+  $('calendar-toggle').textContent = show ? 'Hide calendar' : 'Show calendar';
+}
+showHomeCalendar(localStorage.getItem(calendarPreference) === 'shown');
+$('calendar-toggle').addEventListener('click', () => {
+  const show = $('calendar').classList.contains('calendar-collapsed');
+  localStorage.setItem(calendarPreference, show ? 'shown' : 'hidden');
+  showHomeCalendar(show);
+});
 
 const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortcut, openLiveGrant,
   onTurn: () => renderTranscript(2),
@@ -304,7 +326,7 @@ $('request-form').addEventListener('submit', event => {
   event.preventDefault();
   submitRequest();
 });
-document.querySelectorAll('.prompt-suggestions button').forEach(button => {
+document.querySelectorAll('.prompt-suggestions button[data-request]').forEach(button => {
   button.addEventListener('click', () => {
     if ($('ask').disabled) return;
     $('request').value = button.dataset.request;

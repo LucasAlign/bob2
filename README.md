@@ -4,7 +4,7 @@ A voice-first Windows pilot for finding and opening files, checking your schedul
 
 ## Run the pilot
 
-Install Node.js 24 or later and open PowerShell in this checkout.
+Install Node.js 22.13 or later and open PowerShell in this checkout.
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -13,7 +13,7 @@ node --env-file-if-exists=.env server.mjs
 
 ### Run a demo in Replit
 
-Import `LucasAlign/bob2` and use Node.js 24 or newer. Install dependencies with `pnpm install --frozen-lockfile` and set the run command to `pnpm start`. Set these values in the Replit environment:
+Import `LucasAlign/bob2` and use Node.js 22.13 or newer (the included `.replit` selects Node 22). Install dependencies with `pnpm install --frozen-lockfile` and set the run command to `pnpm start`. Set these values in the Replit environment:
 
 | Variable | Value |
 | --- | --- |
@@ -75,6 +75,10 @@ Bob never sends, saves, books, moves, or deletes anything on its own. Every prop
 
 **Heads up.** The home page opens with a short look ahead: overdue and due tasks, waiting items, and close grant deadlines. With a model key, Bob also checks your calendar and inbox and suggests next steps. It refreshes at most every 30 minutes.
 
+## Your work is backed up automatically
+
+Projects, tasks, notes, facts, phrases, and grant records live in your browser. Bob also backs them up to its own server about once a minute when something changes, and when you leave the tab. If this browser's Bob data is ever cleared, for example by Safari's storage limits, Bob offers to restore the latest backup when you open it again. The backup is tied to this browser's Bob sign-in cookie. To move work to another browser, use **Linked devices**.
+
 ## Teach Bob your wording
 
 Say or type “When I say check my day, I mean open my calendar.” Review the mapping and click **Remember phrase**. Bob will recognize the phrase in this browser, including when you say it aloud. Use “Show my learned phrases” to review or forget what you taught it. You can also teach a phrase when Bob gets stuck or after a browser run.
@@ -111,7 +115,7 @@ Ask **“What do you remember?”** to open Memory. Edit or remove phrases and r
 
 Open [Bob 2.0](http://localhost:3210) in Chrome or Edge. Other browsers can use the text fields or keyboard dictation. Browser voice recognition may use the browser vendor's speech service, depending on the browser.
 
-The home page starts with one prompt box for typing or talking, with Calendar open underneath. Try “Open my calendar,” “Add an event called Project review tomorrow at 2 p.m.,” “Move Project review to Friday at 3 p.m.,” or “Open File Manager.” Bob opens an event editor for review before saving any calendar changes. Use **Tools** to jump to Calendar or open Quick links, Saved work, and Connections.
+The home page starts with one prompt box for typing or talking, a short heads-up, and a few suggestions. Choose **Show calendar** to keep the calendar open under the prompt. Try “Open my calendar,” “Add an event called Project review tomorrow at 2 p.m.,” “Move Project review to Friday at 3 p.m.,” or “Open File Manager.” Bob opens an event editor for review before saving any calendar changes. Use **Tools** to jump to Calendar or open Quick links, Saved work, and Connections.
 
 **Calendar** opens to 30 days starting today. Switch to **Week** for an hourly timeline and use the navigation buttons to move between periods. Click a day, a time slot, or **+** to add an event. Click an event for its details. Drag an editable event to a new date or time, or change its start and end in the editor on touch devices. Demo edits are saved in Bob. With Google connected, changes go to your primary calendar.
 
@@ -140,7 +144,7 @@ The pilot operator does this once. Testers then use **Connect Google** and appro
 3. Copy `.env.example` to `.env`, fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart Bob.
 4. In **Connections**, choose **Connect Google Calendar** for calendar-only access or **Connect Gmail and Calendar** if you want Gmail drafts too. Once connected, Bob starts in live mode. Use the **Demo mode** checkbox to switch back to sample events at any time. If you connected before calendar editing was added, reconnect so Bob can request permission to edit events on calendars you own.
 
-Bob checks the primary calendar and attempts to check the recipient's free/busy calendar. When sharing is unavailable it labels suggestions as availability from your calendar. Slots are weekdays from 9 a.m. to 5 p.m. in the browser timezone, within the next seven days. Google authorization is kept in server memory and needs reconnecting after expiration or restart.
+Bob checks the primary calendar and attempts to check the recipient's free/busy calendar. When sharing is unavailable it labels suggestions as availability from your calendar. Slots are weekdays from 9 a.m. to 5 p.m. in the browser timezone, within the next seven days. Google sign-ins stay connected across restarts. Bob saves them encrypted in its database and renews them automatically. Set `BOB_SECRET` to a long random value to choose the encryption key yourself; otherwise Bob creates `secret.key` next to the database. Choose **Disconnect** to remove a saved sign-in. If you connected before this change, connect once more so Google grants renewal.
 
 ## Windows and phone
 

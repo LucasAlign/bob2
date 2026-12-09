@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101111">
   <title>Bob 2.0</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
-<body>
+<body data-screen="home">
   <header class="top">
     <a class="brand" href="#home" data-open-view="home"><span class="mark" aria-hidden="true">B</span> Bob <span class="version">2.0</span></a>
     <details class="tools-menu" id="tools-menu">
@@ -32,6 +33,11 @@
     </details>
   </header>
   <main>
+    <div id="restore-banner" class="restore-banner" role="region" aria-label="Restore your work" hidden>
+      <p>This browser’s Bob work is empty, but Bob saved a backup on <span id="restore-when"></span>. Restore it?</p>
+      <button class="primary" id="restore-backup" type="button">Restore my work</button>
+      <button class="quiet" id="restore-skip" type="button">Start fresh (replaces the backup)</button>
+    </div>
     <div id="home" data-view>
     <section class="voice" aria-labelledby="greeting">
       <div id="orb" class="orb" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
@@ -51,12 +57,15 @@
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
-        <button class="quiet" type="button" data-request="Find the spreadsheet I worked on yesterday">Find yesterday’s spreadsheet</button>
         <button class="quiet" type="button" data-request="What’s on my calendar tomorrow?">See what’s on tomorrow</button>
         <button class="quiet" type="button" data-request="Draft an email about rescheduling our meeting saying I need to find a new time and asking what works for them.">Draft a rescheduling email</button>
-        <button class="quiet" type="button" data-request="Find the latest proposal and draft a follow-up">Prepare a proposal follow-up</button>
-        <button class="quiet" type="button" data-request="Try browser registration">Try a browser task</button>
         <button class="quiet" type="button" data-request="Help me fill out a grant application">Get help with a grant</button>
+        <button class="quiet more-ideas" type="button" id="more-ideas" aria-expanded="false" aria-controls="extra-ideas">More ideas</button>
+        <span id="extra-ideas" class="extra-ideas" hidden>
+          <button class="quiet" type="button" data-request="Find the spreadsheet I worked on yesterday">Find yesterday’s spreadsheet</button>
+          <button class="quiet" type="button" data-request="Find the latest proposal and draft a follow-up">Prepare a proposal follow-up</button>
+          <button class="quiet" type="button" data-request="Try browser registration">Try a browser task</button>
+        </span>
       </div>
     </section>
 
@@ -180,6 +189,7 @@
       <h2 id="devices-heading">Linked devices</h2>
       <p>Use the same Bob address on both devices. On a phone, use an HTTPS address both devices can reach.</p>
       <p id="workspace-status" role="status"></p>
+      <p id="backup-status" class="muted">Bob backs up this browser’s work to its server automatically.</p>
       <div id="workspace-join-controls">
         <button class="primary" id="workspace-create" type="button">Create linked workspace</button>
         <form id="workspace-join">
@@ -468,7 +478,9 @@
           <button id="calendar-month-view" type="button" aria-pressed="true">30 days</button>
         </div>
         <button id="calendar-refresh" class="quiet" type="button">Refresh</button>
+        <button id="calendar-toggle" class="quiet calendar-toggle" type="button" aria-expanded="true" aria-controls="calendar-body">Hide calendar</button>
       </div>
+      <div id="calendar-body">
       <div class="calendar-caption">
         <h3 id="calendar-range"></h3>
         <div class="calendar-key" aria-label="Event colors">
@@ -478,6 +490,7 @@
       </div>
       <p id="calendar-status" class="muted" role="status"></p>
       <div id="calendar-grid" class="calendar-grid"></div>
+      </div>
       <dialog id="event-dialog" aria-labelledby="event-heading">
         <form id="event-form">
           <h2 id="event-heading">Event details</h2>
