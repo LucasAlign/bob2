@@ -24,6 +24,26 @@ const sender = from => String(from ?? '').replace(/\s*<[^>]+>\s*$/, '').replace(
 
 export function createFinder({ api, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, setFollowUp, showError }) {
   let search = 0;
+  let lastShown = null;
+  let lastSummary;
+
+  // "Open it", "the second one", "that email": opens one of the results that are on screen right now.
+  async function pick(phrase, voice = false) {
+    if (!lastShown?.node.isConnected || !lastShown.items.length) return false;
+    const index = pickIndex(phrase, lastShown.items);
+    if (index === null) return false;
+    const item = lastShown.items[index];
+    if (!item) {
+      status.textContent = 'I only see ' + lastShown.items.length + (lastShown.items.length === 1 ? ' result' : ' results') + ' here. Which one did you mean?';
+      return true;
+    }
+    if (item.source === 'email') await openEmail(item.id, lastShown.plan, voice).catch(showError);
+    else if (item.source === 'drive') {
+      status.textContent = 'Press “Open in Google Drive” on “' + item.title + '” to open it.';
+      if (voice) say(status.textContent);
+    } else await openFile(item);
+    return true;
+  }
 
   function big(label, handler, primary = false) {
     const node = button(label, handler);
@@ -117,11 +137,17 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     const strong = all.length > 1 && all[0].score >= 3 && all[0].score >= all[1].score + 3;
     let message;
     if (!all.length) message = 'I couldn’t find any ' + plan.label + '. Want me to look another way?';
+    else if (plan.inbox) message = 'Here are your newest emails. Press “Open this email” to read one.';
     else if (strong || all.length === 1) message = 'I think this is it:';
     else message = 'I found ' + (all.length > count ? 'several' : all.length) + ' ' + plan.label.replace(/^files or emails/, 'things') + '. Is it one of these?';
     const cards = make('div');
     cards.className = 'find-results';
-    cards.append(...(strong && count === 3 ? all.slice(0, 1) : shown).map(item => card(item, plan)));
+    const visible = strong && count === 3 ? all.slice(0, 1) : shown;
+    cards.append(...visible.map(item => card(item, plan)));
+    lastShown = { items: visible, plan, node: cards };
+    // What was on screen, in words, so a follow-up like "how much was it?" has something to go on.
+    lastSummary = [message, ...visible.map((item, index) => (index + 1) + '. ' + item.title + ' (' + (item.source === 'email' ? 'email from ' + item.detail : item.folder ? 'file in ' + item.folder : 'file') +
+      (item.date ? ', ' + when(item.date) : '') + ')' + ((item.preview || item.snippet) ? ': ' + String(item.preview || item.snippet).slice(0, 300) : ''))].join('\n');
     answer(message, cards, ...(all.length ? [make('p', 'Not it?')] : []), refine(plan, all, strong && count === 3 ? 1 : shown.length), ...notes(sources));
     if (!all.length) {
       setFollowUp(async reply => {
@@ -133,6 +159,14 @@ export function createFinder({ api, answer, status, content, make, button, say, 
   }
 
   async function find(plan, voice = false) {
+    // Nothing to go on ("help me find something"): ask, rather than show random recent things.
+    if (!plan.terms.length && !plan.kinds.length && !plan.person && !plan.since && !plan.sentByMe && plan.source === 'any') {
+      const message = 'Sure. What are you looking for? Tell me anything you remember, like “the letter to the bank” or “Mark’s email about the roof.”';
+      answer(message);
+      setFollowUp(async reply => { await find(parseFind('find ' + reply), voice); });
+      if (voice) say(message);
+      return;
+    }
     const id = ++search;
     answer('Looking for ' + plan.label + '…');
     const sources = {};
@@ -248,7 +282,29 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     });
   }
 
-  return { find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail };
+  return { find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail, pick, summary: () => { const text = lastSummary; lastSummary = undefined; return text; } };
 }
 
 export { kindOf };
+
+const ordinals = { first: 0, '1st': 0, one: 0, top: 0, second: 1, '2nd': 1, two: 1, third: 2, '3rd': 2, three: 2 };
+
+// Which shown result a person means: 0, 1, 2, 'last', or null when the words aren't about picking one.
+export function pickIndex(phrase, items = []) {
+  const words = phrase.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, '')
+    .replace(/^(?:(?:ok(?:ay)?|yes|yeah|yep|great|good)[,!.]?\s+)+/, '').replace(/^(?:please|can you|could you)\s+/, '').replace(/\s+please$/, '');
+  const lead = "(?:open|show(?: me)?|read(?: me)?|pull up|bring up|let me see|i want|i mean|it's|that's|this is|its|thats)";
+  if (new RegExp('^(?:' + lead + '\\s+)?(?:it|that|this|that one|this one|the one)(?: is it| one| is the one)?$').test(words) ||
+      /^(?:that's|thats|it's|its|this is|yes) (?:it|the one|right)$/.test(words)) return 0;
+  const kind = words.match(new RegExp('^(?:' + lead + '\\s+)?(?:the|that|this|my) (e-?mail|message|file|document|letter|article|photo|picture|spreadsheet)$'))?.[1];
+  if (kind) {
+    const wanted = /mail|message/.test(kind) ? item => item.source === 'email' : /photo|picture/.test(kind) ? item => item.kind === 'photo' :
+      /spreadsheet/.test(kind) ? item => item.kind === 'spreadsheet' : item => item.source !== 'email';
+    const found = items.findIndex(wanted);
+    return found >= 0 ? found : null;
+  }
+  const nth = words.match(new RegExp('^(?:' + lead + '\\s+)?(?:the |number |#)?(first|1st|top|second|2nd|third|3rd|last|one|two|three|[123])(?: one| result| file| email| document)?$'));
+  if (!nth) return null;
+  if (nth[1] === 'last') return Math.max(items.length - 1, 0);
+  return /^\d$/.test(nth[1]) ? Number(nth[1]) - 1 : ordinals[nth[1]];
+}

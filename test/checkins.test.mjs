@@ -31,7 +31,7 @@ test('reminders come due, snooze, finish, and never pile up twice', () => {
   assert.equal(store.upcoming()[0].text, 'Call Mom');
 });
 
-test('“remind me … at 5” is a timed reminder; a day without a time stays a task', () => {
+test('“remind me … at 5” is a timed reminder; a day without a time reminds at 9 am', () => {
   const now = new Date(2026, 11, 9, 15, 0);
   const mom = reminderIntent('Remind me to call Mom at 5', now);
   assert.equal(mom.text, 'Call Mom');
@@ -39,7 +39,11 @@ test('“remind me … at 5” is a timed reminder; a day without a time stays a
   const pills = reminderIntent('remind me to take my pills in 2 hours', now);
   assert.equal(pills.due, now.getTime() + 7200000);
   assert.equal(new Date(reminderIntent('remind me to water the plants tomorrow morning', now).due).getDate(), 10);
-  assert.equal(intentFor('Remind me to get the budget on Thursday', now).kind, 'productivity');
+  const thursday = intentFor('Remind me to get the budget on Thursday', now);
+  assert.equal(thursday.kind, 'reminder');
+  assert.equal(new Date(thursday.due).getHours(), 9);
+  assert.equal(new Date(reminderIntent('remind me tomorrow to call the doctor', now).due).getDate(), 10);
+  assert.equal(reminderIntent('remind me at 5 to call Mom', now).text, 'Call Mom');
   assert.equal(whenLabel(mom.due, now).startsWith('today at'), true);
   assert.deepEqual(sanitizeCheckIns([{ kind: 'reminder', text: 'x', when: 'soon' }, { kind: 'follow-up', text: 'How was it?', when: '2026-12-11T09:00' }]),
     [{ kind: 'follow-up', text: 'How was it?', when: '2026-12-11T09:00' }]);

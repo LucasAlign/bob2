@@ -224,6 +224,16 @@ function demoMailbox(session) {
   return session.demoMail;
 }
 
+// Demo mode: Bob's agent looks through the sample emails the same way it would search Gmail.
+function demoMailSearch(session, query, inbox = false) {
+  const words = query.toLowerCase().replace(/\b(?:from|to|subject|in|is|label):/g, ' ').split(/[^a-z0-9$@.]+/).filter(word => word.length > 1);
+  return [...demoMailbox(session).values()]
+    .filter(message => inbox ? message.inInbox && (message.unread || message.starred) :
+      !words.length || words.some(word => (message.subject + ' ' + message.from + ' ' + message.to + ' ' + message.body).toLowerCase().includes(word)))
+    .sort((a, b) => b.date - a.date).slice(0, 8)
+    .map(({ id, subject, from, date, snippet, unread, starred }) => ({ id, title: subject, detail: from, date, snippet, unread, starred }));
+}
+
 async function findOnline(session, input) {
   const plan = findPlan(input);
   const query = gmailQuery(plan);
@@ -323,8 +333,12 @@ function agentTools(session, { demo, timeZone }) {
           return { error: 'Could not read the calendar.' };
         }
       }
-      case 'search_email': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, text(args.query, 160)) }));
-      case 'check_inbox': return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, '', true) }));
+      case 'search_email':
+        if (demo && !activeToken(session.mail)) return { items: demoMailSearch(session, text(args.query, 160)) };
+        return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, text(args.query, 160)) }));
+      case 'check_inbox':
+        if (demo && !activeToken(session.mail)) return { items: demoMailSearch(session, '', true) };
+        return guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, '', true) }));
       case 'search_drive': return guard(session.drive, 'Google Drive', async token => ({ items: await searchDrive(token, text(args.query, 160)) }));
       case 'find_meeting_times': {
         const recipient = text(args.recipient, 254).toLowerCase();

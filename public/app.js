@@ -387,6 +387,8 @@ document.querySelectorAll('.prompt-suggestions button[data-request]').forEach(bu
     $('request-form').requestSubmit();
   });
 });
+$('suggest-reminder').addEventListener('click', () => { if (!$('ask').disabled) handle.reminderPrompt(); });
+$('suggest-letter').addEventListener('click', () => { if (!$('ask').disabled) handle.letterPrompt(); });
 $('request').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();

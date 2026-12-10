@@ -3,8 +3,58 @@ const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
 import { createFinder } from './find.js';
+import { parseFind } from './find-query.js';
 import { byTopic } from './topics.js';
 import { cacheFact, conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
+
+// Common misspellings and texting shortcuts, fixed before Bob reads a request.
+const typos = [
+  [/\b(?:remnd|remid|remin|reminde|rmind)\b/gi, 'remind'],
+  [/\b(?:remeber|rember|rememeber|remembr)\b/gi, 'remember'],
+  [/\b(?:tomorow|tommorow|tommorrow|tomorro|tomorrw|tmrw|tmrrw|2morrow|2moro)\b/gi, 'tomorrow'],
+  [/\b(?:tonite|2nite)\b/gi, 'tonight'],
+  [/\b(?:artical|articel|artcle|artice)\b/gi, 'article'],
+  [/\b(?:emial|emal|emai|e-mial|emaill)\b/gi, 'email'],
+  [/\b(?:emials|emals|emails?s)\b/gi, 'emails'],
+  [/\b(?:calender|calander|calandar)\b/gi, 'calendar'],
+  [/\b(?:documnet|docment|dokument)\b/gi, 'document'],
+  [/\b(?:spreadsheat|spredsheet|spreadshet)\b/gi, 'spreadsheet'],
+  [/\b(?:lettr|leter)\b/gi, 'letter'],
+  [/\b(?:pils|pilss)\b/gi, 'pills'],
+  [/\b(?:apointment|appointmant|appointmnet|apointmant|appt)\b/gi, 'appointment'],
+  [/\b(?:docter|doctr)\b/gi, 'doctor'],
+  [/\b(?:wensday|wednsday|wedensday)\b/gi, 'Wednesday'],
+  [/\b(?:tuseday|tusday|teusday)\b/gi, 'Tuesday'],
+  [/\b(?:thurday|thursdy|thrusday)\b/gi, 'Thursday'],
+  [/\b(?:saterday|satuday)\b/gi, 'Saturday'],
+  [/\b(?:cant|cnat)\b/gi, 'can\'t'],
+  [/\bdont\b/gi, 'don\'t'],
+  [/\bwheres\b/gi, 'where\'s'],
+  [/\bwhats\b/gi, 'what\'s'],
+  [/\b(?:pls|plz|pleas)\b/gi, 'please'],
+  [/\bu\b/gi, 'you'],
+  [/\bur\b/gi, 'your'],
+];
+
+export function tidyTypos(phrase) {
+  return typos.reduce((text, [pattern, word]) => text.replace(pattern, word), phrase);
+}
+
+// Stop words that end whatever Bob was in the middle of.
+export function isCancel(phrase) {
+  return /^(?:(?:no|ok(?:ay)?|oh)[,.!]?\s+)?(?:cancel(?: (?:that|it|this))?|never ?mind|nevermind|stop(?: (?:that|it))?|forget (?:it|that)|start over|no thanks?|not now|don'?t|undo(?: (?:that|it))?)(?: please)?[.!]*$/i
+    .test(phrase.trim());
+}
+
+// Strong signs of a common scam, used as a safety net when Bob's AI can't answer.
+export function scamSigns(phrase) {
+  const text = phrase.toLowerCase();
+  const pay = /\b(?:gift ?cards?|itunes|google play cards?|wire (?:money|transfer)|western union|moneygram|bitcoin|crypto|zelle|venmo|cash ?app)\b/.test(text);
+  const pressure = /\b(?:arrest|warrant|police|lawsuit|suspend(?:ed)?|frozen|locked|today|immediately|right away|urgent|within 24 hours)\b/.test(text);
+  const official = /\b(?:irs|social security|medicare|the government|tax(?:es)?|microsoft|apple support|amazon|your bank|grandson|granddaughter|grandchild)\b/.test(text);
+  const prize = /\b(?:you(?:'ve| have)? won|lottery|sweepstakes|prize|inheritance)\b/.test(text);
+  return pay || prize || (official && pressure && /\b(?:pay|owe|send|money|fee|fine)\b/.test(text));
+}
 
 export function emailFrom(request) {
   const normalized = request.replace(/\bat sign\b/gi, '@')
@@ -39,6 +89,9 @@ export function eventTiming(phrase, now = new Date()) {
 // "Remind me to call Mom at 5" or "remind me to take my pills in 2 hours" becomes a timed reminder
 // that pops up. Without a time of day it stays a task with a due date, as before.
 export function reminderIntent(phrase, now = new Date()) {
+  // "Remind me tomorrow morning to call the doctor" reads the same as "remind me to call the doctor tomorrow morning".
+  const early = phrase.match(/^((?:(?:hey )?bob[, ]+)?(?:please |can you |could you )?remind me )((?:(?:tomorrow|today|tonight|this|next|on|at)\b|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|in \S+ (?:minutes?|mins?|hours?|hrs?|days?)\b)[^]*?) to (.+?)([.!?]?)$/i);
+  if (early) phrase = early[1] + 'to ' + early[3] + ' ' + early[2] + early[4];
   const match = phrase.match(/^(?:(?:hey )?bob[, ]+)?(?:please |can you |could you )?remind me (?:to |about |that )?(.+?)[.!?]?$/i);
   if (!match) return null;
   const words = match[1];
@@ -55,12 +108,19 @@ export function reminderIntent(phrase, now = new Date()) {
     'at ' + hour + (minute ? ':' + minute : '') + (Number(hour) >= 1 && Number(hour) <= 7 ? ' pm' : Number(hour) === 12 ? ' pm' : ' am'));
   const timing = eventTiming(when.replace(/\btonight\b/i, 'today 7 pm').replace(/\bthis morning\b/i, 'today 9 am').replace(/\bthis afternoon\b/i, 'today 2 pm').replace(/\bthis evening\b/i, 'today 6 pm')
     .replace(/\bmorning\b/i, '9 am').replace(/\bafternoon\b/i, '2 pm').replace(/\bevening\b/i, '6 pm'), now);
-  // A day without a time ("on Thursday") stays a task with a due date, as before.
-  if (timing.minute === undefined) return null;
+  if (timing.minute === undefined && !timing.day) return null;
+  // A day without a time ("on Thursday") reminds that morning at 9, so it still pops up.
+  if (timing.minute === undefined) timing.minute = 9 * 60;
   const date = timing.day ? new Date(timing.day + 'T00:00') : new Date(now.getFullYear(), now.getMonth(), now.getDate());
   date.setMinutes(timing.minute ?? 9 * 60);
   if (!timing.day && date <= now) date.setDate(date.getDate() + 1);
   return { kind: 'reminder', text: tidyReminder(words.slice(0, tail.index)), due: date.getTime() };
+}
+
+// "Take my pills" reads back as "take your pills".
+export function yours(text) {
+  const value = text.replace(/\bmy\b/gi, 'your').replace(/\bmine\b/gi, 'yours').replace(/\bI am\b|\bI'm\b/g, 'you are').replace(/\bme\b/gi, 'you').replace(/\bI\b/g, 'you');
+  return value ? value[0].toLowerCase() + value.slice(1) : value;
 }
 
 function tidyReminder(text) {
@@ -106,8 +166,12 @@ export function intentFor(request, now = new Date()) {
     return { kind: 'proposal', recipient, keyword: name?.[1].trim() ?? 'proposal' };
   }
   if (findRequest(phrase)) return { kind: 'find' };
-  if (/\b(draft|compose|write|send|email|e-mail)\b/i.test(phrase) &&
-      /\b(email|e-mail|message|write to)\b/i.test(phrase)) {
+  if (/^(?:(?:can|could|would) you |please )?(?:what'?s new in|what'?s in|check|show me|open|read|look at|go through|anything new in|any new)\s+(?:my |the )?(?:e-?mails?|inbox|mail)\??$|^(?:do i have|did i get) (?:any )?(?:new )?(?:e-?mails?|mail)\??$/i.test(phrase.replace(/[’‘]/g, "'"))) return { kind: 'inbox' };
+  // Writing an email starts with asking for one ("email Jo", "write a message to Mark", "send an email…").
+  // Questions and other mentions of email ("how do I get my email on here?") are not a request to write one.
+  const writing = phrase.replace(/^(?:(?:can|could|would|will) you |please |hey bob[, ]+|bob[, ]+|i (?:want|need|would like) to |help me )+/i, '');
+  if (/^(?:draft|compose|write|send|e-?mail|reply|respond)\b/i.test(writing) &&
+      /\b(email|e-mail|message|write to|reply|respond)\b/i.test(writing) && !/^(?:e-?mail|reply|respond)\s+(?:me|on|here|setup|set up|settings?)\b/i.test(writing)) {
     const message = phrase.match(/\b(?:saying|say|with the message|tell (?:him|her|them)(?: that)?)\s+(.+)/is)?.[1] ?? '';
     const topic = phrase.match(/\b(?:subject(?: line)?(?: is| should be)?|about)\s*[:]?\s*(.+?)(?=\s+(?:saying|with the message|tell (?:him|her|them))\b|$)/is)?.[1] ?? '';
     return { kind: 'email', recipient, subject: topic.slice(0, 160), body: message };
@@ -167,6 +231,10 @@ export function findRequest(phrase) {
   if (/\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to) (?:find|locate)\b|\b(?:lost|misplaced)\b/i.test(ask)) return true;
   if (/^where(?:'s| is| are| did (?:i|we) (?:put|save|leave)|’s)\b/i.test(ask)) return true;
   if (/^(?:open|show me)\s+(?:the |my |that |this )?(?:e-?mail|message|letter|article|document|photo|picture|spreadsheet)\b/i.test(ask)) return true;
+  if (/^what(?:'s| does| did| is in)\s+(?:my|the|that)\s+.{0,40}\b(?:letter|e-?mail|bill|document|note)\s+(?:say|about)\b/i.test(ask)) return true;
+  // "Did Mark ever email me about the roof?" and "the article I sent to the garden club".
+  if (/^(?:did|has|have)\s+(?!i\b|you\b)[\w' ]{1,40}?\s+(?:ever\s+)?(?:e-?mail(?:ed)?|write|written|wrote|send|sent)\s+me\b/i.test(ask)) return true;
+  if (/^(?:the|that|my)\s+(?:article|letter|e-?mail|message|document|file|photo|picture|spreadsheet|thing|story|recipe|note)\b.*\bi\s+(?:wrote|sent|made|saved|got|typed|was working on|worked on)\b/i.test(ask)) return true;
   return false;
 }
 
@@ -747,8 +815,9 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       if (voice) say('Send this email to ' + to.value.trim() + ' now? Say yes to send it.');
       followUp = async reply => {
         if (/^(?:yes|yeah|yep|send(?: it)?|go ahead|ok(?:ay)?)\b/i.test(reply.trim())) { yes.click(); return true; }
+        if (/^(?:no|nope|not yet|wait|hold on|don'?t)\b/i.test(reply.trim())) { no.click(); return true; }
         no.click();
-        return true;
+        return false;
       };
     });
     form.addEventListener('submit', async event => {
@@ -765,16 +834,34 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         !body.value.trim() ? 'What should the email say?' : 'Read it over. Press Send when it looks right, or save it as a draft.';
       status.textContent = question;
       followUp = !to.validity.valid || !body.value.trim() ? async (reply, spoken) => {
-        if (!to.validity.valid) to.value = emailFrom(reply) || resolveContact(reply);
-        else if (!body.value.trim()) {
+        if (!to.validity.valid) {
+          const address = emailFrom(reply) || resolveContact(reply);
+          // A question or a new request is not a name: let Bob handle it instead of trapping it here.
+          if (!address && (/\?|^(?:what|how|where|when|why|who|did|does|do|is|are|can|could|will|would|find|open|show|remind|help)\b/i.test(reply.trim()) ||
+            reply.trim().split(/\s+/).length > 4)) return false;
+          to.value = address;
+          if (!address) {
+            status.textContent = 'I don’t have an email address for ' + reply.trim().replace(/[.!?]+$/, '') +
+              ' yet. Please type it in the To box, like name@gmail.com.';
+            to.focus();
+            followUp = null;
+            if (spoken) say(status.textContent);
+            return;
+          }
+        } else if (!body.value.trim()) {
           status.textContent = 'Writing your draft…';
           const draft = await interpret(reply, true);
           if (!body.value.trim()) body.value = draft?.body || tidy(reply);
           if (!subject.value.trim()) subject.value = draft?.subject || 'Quick note';
         }
         updatePrompt(spoken);
-      } : null;
-      if (voice && followUp) say(question);
+      } : async reply => {
+        // "Send it" and "save it" press the buttons. Sending still asks the yes-or-no question that names who it goes to.
+        if (/^(?:ok(?:ay)?,?\s+)?(?:send(?: it| the email| that)?|yes,? send(?: it)?|go ahead and send(?: it)?)(?: please| now)?[.!]*$/i.test(reply.trim())) { sendButton.click(); return true; }
+        if (/^(?:save(?: it)?(?: as a draft| for later)?|keep it as a draft)[.!]*$/i.test(reply.trim())) { save.click(); return true; }
+        return false;
+      };
+      if (voice && (!to.validity.valid || !body.value.trim())) say(question);
     }
     answer('', form);
     updatePrompt(voice);
@@ -804,7 +891,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
   async function reminderAnswer(intent, voice) {
     if (!intent.text) return answer('What should I remind you about?');
     const { checkIn } = await api('checkins/add', { kind: 'reminder', text: intent.text, due: intent.due });
-    const message = '⏰ Okay! I’ll remind you to ' + intent.text[0].toLowerCase() + intent.text.slice(1) + ' ' + whenLabel(checkIn.due) + '.';
+    lastReminders = [checkIn];
+    const message = '⏰ Okay! I’ll remind you to ' + yours(intent.text) + ' ' + whenLabel(checkIn.due) + '.';
     answer(message, button('Undo', async () => {
       await api('checkins/remove', { id: checkIn.id });
       answer('Okay, no reminder.');
@@ -873,6 +961,9 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     return row;
   }
 
+  const viewNames = { today: 'Today', projects: 'Projects', 'work-search': 'Search', notes: 'Notes', workflows: 'Routines', queue: 'Work queue',
+    memory: 'what I remember about you', calendar: 'your calendar', grants: 'Grants', shortcuts: 'Quick links', saved: 'Saved work', connections: 'Connections (to link your email and calendar)' };
+
   function describe(action) {
     switch (action.type) {
       case 'email': return 'Review email' + (action.recipient ? ' to ' + action.recipient : '') + (action.subject ? ': ' + action.subject : '');
@@ -880,8 +971,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       case 'event-edit': return 'Review change to ' + action.title + (action.when ? ' → ' + action.when : '');
       case 'task': return 'Review task: ' + action.title + (action.due ? ' (due ' + action.due + ')' : '');
       case 'note': return 'Review note: ' + action.text.slice(0, 60);
-      case 'files': return 'Find files: ' + action.keyword;
-      case 'view': return 'Open ' + action.view;
+      case 'files': return 'Look for “' + action.keyword + '”';
+      case 'view': return 'Open ' + (viewNames[action.view] ?? action.view);
       default: return action.type;
     }
   }
@@ -894,7 +985,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       case 'event-edit': return editCalendarEvent({ kind: 'event-edit', title: action.title, ...eventTiming(action.when) });
       case 'task': return openProductivity({ kind: 'productivity', action: 'task', title: action.title, due: action.due || undefined }, voice ? say : null);
       case 'note': return openProductivity({ kind: 'productivity', action: 'note', text: action.text }, voice ? say : null);
-      case 'files': return files({ kind: 'files', keyword: action.keyword, recent: null, open: false }, voice);
+      // The same search as "Find my stuff": the computer, email, and Drive at once, with big cards.
+      case 'files': return finder.find('find ' + action.keyword, voice);
       case 'view': return openView(action.view);
     }
   }
@@ -946,6 +1038,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       if (entry) saved.push(entry);
     }
     const reminders = (result.checkIns ?? []).filter(row => row.kind === 'reminder');
+    lastReminders = reminders;
     if (reminders.length) {
       const note = make('p', reminders.map(row => '⏰ I’ll remind you: ' + row.text + ', ' + whenLabel(row.due)).join(' · ') + ' ');
       note.className = 'learned-note';
@@ -978,11 +1071,10 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (result.suggestions.length) nodes.push(chips(result.suggestions));
     const meta = make('div');
     meta.className = 'agent-meta';
-    const badge = make('span', (result.route.tier === 'strong' ? 'Deep thinking' : 'Quick') + ' · ' + result.route.model +
-      (result.escalated ? ' · escalated' : ''));
-    badge.className = 'agent-badge';
-    badge.title = result.route.reason;
-    meta.append(badge, feedbackRow(result.runId));
+    // Which AI model answered is for whoever set Bob up, so it stays in the tooltip instead of on screen.
+    meta.title = (result.route.tier === 'strong' ? 'Deep thinking' : 'Quick') + ' · ' + result.route.model +
+      (result.escalated ? ' · escalated' : '') + ' · ' + result.route.reason;
+    meta.append(feedbackRow(result.runId));
     nodes.push(meta);
     agentPanel.replaceChildren(...nodes);
     agentPanel.hidden = false;
@@ -991,6 +1083,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     content.replaceChildren();
     if (voice) say(result.reply);
     summary = result.reply + (reviewable.length ? '\nProposed for review: ' + reviewable.map(describe).join('; ') : '');
+    // Opening another screen would hide Bob's answer, so that one waits for a tap.
+    if (reviewable.length === 1 && reviewable[0].type === 'view') {
+      const go = button(describe(reviewable[0]), () => perform(reviewable[0], result.runId, voice));
+      go.classList.add('big-button', 'primary');
+      agentPanel.insertBefore(go, meta);
+      return;
+    }
     if (reviewable.length === 1) return perform(reviewable[0], result.runId, voice);
   }
 
@@ -1033,6 +1132,57 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     } catch { /* The local heads-up stays. */ }
   }
 
+  // The big, plain choices Bob offers when someone is stuck.
+  function findPrompt() {
+    answer('What are you looking for? Tell me anything you remember, like “the letter to the bank” or “Mark’s email about the roof.”');
+    followUp = async reply => { await finder.find('find ' + reply); };
+    $('request').focus();
+  }
+
+  function reminderPrompt() {
+    answer('What should I remind you about, and when? For example: “call Jo at 5” or “take my pills tomorrow at 8 am.”');
+    followUp = async reply => {
+      const phrase = tidyTypos(/^remind\b/i.test(reply) ? reply : 'remind me to ' + reply.replace(/^to\s+/i, ''));
+      const reminder = reminderIntent(phrase);
+      if (reminder) return reminderAnswer(reminder);
+      answer('When should I remind you? Say a day and a time, like “tomorrow at 9 am” or “at 5 pm.”');
+      followUp = async when => {
+        const again = reminderIntent(phrase.replace(/[.!?]+$/, '') + ' ' + tidyTypos(when));
+        if (again) return reminderAnswer(again);
+        answer('Sorry, I didn’t catch the time. Try saying it like this: “remind me to call Jo at 5 pm.”');
+      };
+    };
+    $('request').focus();
+  }
+
+  function letterPrompt() {
+    answer(modelEnabled() ? 'Take a photo of the letter or bill, or choose one you already have. Then press the arrow and I’ll explain it in plain words.' :
+      'I can read letters and bills from a photo once Bob’s AI is turned on. Ask whoever set up Bob to add the AI key.');
+    if (modelEnabled()) $('photo').click();
+  }
+
+  function helpButtons() {
+    const big = (label, handler) => { const node = button(label, handler); node.classList.add('big-button'); return node; };
+    const row = make('div');
+    row.className = 'help-buttons';
+    row.append(
+      big('🔎 Find something I lost', findPrompt),
+      big('⏰ Set a reminder', reminderPrompt),
+      big('📷 Read a letter or bill', letterPrompt),
+      big('✉️ Write an email', () => email({ recipient: '', subject: '', body: '' })),
+    );
+    return [row];
+  }
+
+  function scamWarning(voice) {
+    const message = 'Please be careful: this sounds like a scam. Real government offices, banks, and companies never ask you to pay with gift cards, ' +
+      'wire money, or crypto, and they don’t threaten you to pay today. Don’t pay, don’t call the number they gave, and don’t share any codes. ' +
+      'Talk to someone you trust first, or call the company using a number from your own bill or card.';
+    answer(message, readAloud(message));
+    if (voice) say(message);
+  }
+
+  let lastReminders = [];
   let running = false;
   async function handle(request, { voice = false, organization, image } = {}) {
     if (running || !request.trim()) return;
@@ -1051,7 +1201,23 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
           'I can look at photos once Bob’s AI is turned on. Ask whoever set up Bob to add the AI key.');
         return;
       }
-      const effectiveRequest = resolvePhrase(request);
+      const effectiveRequest = tidyTypos(resolvePhrase(request));
+      // "Cancel", "never mind", "stop": drop whatever Bob was asking, and take back a reminder Bob just set.
+      if (isCancel(effectiveRequest)) {
+        followUp = null;
+        window.speechSynthesis?.cancel();
+        const undo = lastReminders;
+        lastReminders = [];
+        if (undo.length) {
+          await Promise.all(undo.map(row => api('checkins/remove', { id: row.id }).catch(() => {})));
+          window.dispatchEvent(new Event('bob:checkins'));
+          answer('Okay, I won’t remind you to ' + undo.map(row => yours(row.text)).join(' or ') + '.');
+        } else answer('Okay, I stopped. What would you like to do?', ...helpButtons());
+        return;
+      }
+      lastReminders = [];
+      // "Open it", "that one", "the second one" right after Bob showed what it found.
+      if (await finder.pick(effectiveRequest, voice)) return;
       const local = intentFor(effectiveRequest);
       // A pasted link is read and explained, unless the person asked to open it or fill in a form there.
       const shared = /https?:\/\/\S+\.\S/i.test(effectiveRequest);
@@ -1065,7 +1231,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         if (handled !== false) return;
       }
       followUp = null;
-      if (local.kind === 'find' || local.kind === 'files') { await finder.find(effectiveRequest, voice); return; }
+      if (local.kind === 'find' || local.kind === 'files') { await finder.find(effectiveRequest, voice); summary = finder.summary(); return; }
+      if (local.kind === 'inbox') {
+        if (modelEnabled() && await agent(effectiveRequest, history, voice)) return;
+        await finder.findPlan({ ...parseFind('emails'), source: 'email', label: 'recent emails', inbox: true }, voice);
+        summary = finder.summary();
+        return;
+      }
       if (modelEnabled() && ['unknown', 'email', 'brief', 'event', 'event-edit'].includes(local.kind) &&
           await agent(effectiveRequest, history, voice)) return;
       const useModel = modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind);
@@ -1097,9 +1269,14 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       else if (intent.kind === 'productivity') await openProductivity(intent, voice ? say : null);
       else if (intent.kind === 'teach') teach(intent.meaning, intent.phrase);
       else if (intent.kind === 'phrases') showPhrases();
-      else answer(modelEnabled() ? 'I’m not sure what you meant. Could you say it another way?' :
-        'I’m not sure what you meant. I can find files, plan your day, schedule events, draft emails, or remember things you tell me.',
-        button('Teach Bob this phrase', () => teach('', request.slice(0, 120))));
+      else if (scamSigns(effectiveRequest)) scamWarning(voice);
+      else if (/^(?:hi|hello|hey|good (?:morning|afternoon|evening))\b[\s\w,!?.]{0,20}$/i.test(effectiveRequest)) {
+        answer('Hello! I’m Bob. Tell me what you need in your own words, or pick one of these:', ...helpButtons());
+      } else {
+        const teachIt = button('Teach Bob what this means', () => teach('', request.slice(0, 120)));
+        answer('I didn’t quite understand that, but that’s okay. Try saying it another way, or pick one of these:', ...helpButtons(), teachIt);
+        if (voice) say('I didn’t quite understand. Try saying it another way.');
+      }
       if (intent.reply && intent.kind !== 'chat' && !$('answer').hidden && !status.textContent) status.textContent = intent.reply;
     } catch (error) { showError(error); }
     finally {
@@ -1162,6 +1339,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
   }
 
   handle.headsUp = headsUp;
+  handle.reminderPrompt = reminderPrompt;
+  handle.letterPrompt = letterPrompt;
   handle.introduce = introduce;
   return handle;
 }
