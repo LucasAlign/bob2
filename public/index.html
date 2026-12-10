@@ -60,12 +60,15 @@
         <button id="new-conversation" class="quiet new-conversation" type="button" hidden>Clear conversation</button>
       </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
-        <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
-        <button class="quiet" type="button" data-request="What’s on my calendar tomorrow?">See what’s on tomorrow</button>
-        <button class="quiet" type="button" data-request="Draft an email about rescheduling our meeting saying I need to find a new time and asking what works for them.">Draft a rescheduling email</button>
-        <button class="quiet" type="button" data-request="Help me fill out a grant application">Get help with a grant</button>
+        <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
+        <button class="quiet" type="button" data-request="What’s new in my email?">✉️ What’s new in my email?</button>
+        <button class="quiet" type="button" id="suggest-reminder">⏰ Set a reminder</button>
+        <button class="quiet" type="button" id="suggest-letter">📷 Explain a letter or bill</button>
         <button class="quiet more-ideas" type="button" id="more-ideas" aria-expanded="false" aria-controls="extra-ideas">More ideas</button>
         <span id="extra-ideas" class="extra-ideas" hidden>
+          <button class="quiet" type="button" data-request="What needs my attention today?">Plan my day</button>
+          <button class="quiet" type="button" data-request="What’s on my calendar tomorrow?">See what’s on tomorrow</button>
+          <button class="quiet" type="button" data-request="Help me fill out a grant application">Get help with a grant</button>
           <button class="quiet" type="button" data-request="Find the spreadsheet I worked on yesterday">Find yesterday’s spreadsheet</button>
           <button class="quiet" type="button" data-request="Find the latest proposal and draft a follow-up">Prepare a proposal follow-up</button>
           <button class="quiet" type="button" data-request="Try browser registration">Try a browser task</button>

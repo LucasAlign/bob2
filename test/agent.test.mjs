@@ -20,7 +20,7 @@ test('recognizes facts to remember, recall, and forget without a model', () => {
   assert.deepEqual(intentFor('Forget that Jo lives in Denver'), { kind: 'forget-fact', words: 'Jo lives in Denver' });
   assert.equal(intentFor('Forget it').kind, 'unknown');
   assert.equal(factFrom('Remember to call Jo'), '');
-  assert.equal(intentFor('Remind me to get the budget on Thursday').kind, 'productivity');
+  assert.equal(intentFor('Remind me to get the budget on Thursday').kind, 'reminder');
   assert.deepEqual(intentFor('What do you remember?'), { kind: 'view', view: 'memory' });
   assert.equal(intentFor('When I say check my day, I mean open my calendar').kind, 'teach');
 });

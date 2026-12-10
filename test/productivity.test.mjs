@@ -9,8 +9,11 @@ test('understands productivity requests without changing calendar or grant route
   assert.deepEqual(intentFor('What needs my attention today?', now), work('today', { period: 'today' }));
   assert.deepEqual(intentFor('What’s due this week, and who am I waiting on?', now), work('today', { period: 'week' }));
   assert.deepEqual(intentFor('Who am I waiting on?', now), work('today', { period: 'waiting' }));
-  assert.deepEqual(intentFor('Remind me to get the budget from Jamie on Thursday', now),
+  assert.deepEqual(intentFor('Add a task to get the budget from Jamie on Thursday', now),
     work('task', { title: 'get the budget from Jamie', due: '2026-12-03' }));
+  const thursday = intentFor('Remind me to get the budget from Jamie on Thursday', now);
+  assert.equal(thursday.kind, 'reminder');
+  assert.equal(new Date(thursday.due).getHours(), 9);
   assert.deepEqual(intentFor('Get my Friday update ready', now), work('weekly-update'));
   assert.deepEqual(intentFor('I’m waiting on Jamie for the budget', now),
     work('task', { title: 'the budget', owner: 'Jamie', state: 'Waiting' }));

@@ -97,7 +97,7 @@ export function parseFind(request, now = new Date()) {
   const what = source === 'email' ? 'emails' : kindList.length === 1 ? { document: 'documents', spreadsheet: 'spreadsheets', photo: 'photos', presentation: 'presentations' }[kindList[0]] : 'files or emails';
   const label = [what, terms.length ? 'about “' + terms.join(' ') + '”' : '', person ? (sentByMe ? 'to ' : 'from ') + person : '', time.label].filter(Boolean).join(' ');
   return {
-    terms, kinds: kindList, person, sentByMe, source,
+    terms, kinds: kindList, person, sentByMe, source, mailed: /\b(?:sent|emailed|mailed|forwarded)\b/i.test(text),
     since: time.since ? time.since.toISOString() : null, until: time.until ? time.until.toISOString() : null,
     label, timeLabel: time.label,
   };
@@ -156,7 +156,8 @@ export function rankResults(items, plan) {
     if (until && item.date && item.date >= until) return [];
     if (plan.source === 'email' && item.source !== 'email') return [];
     if (plan.kinds.length && item.source !== 'email' && !plan.kinds.includes(kindOf(item))) return [];
-    if (plan.kinds.length && item.source === 'email' && plan.source !== 'email') return [];
+    // "The article I sent to the garden club" may be an email, so emails stay in when something was sent.
+    if (plan.kinds.length && item.source === 'email' && plan.source !== 'email' && !plan.mailed) return [];
     const title = fold(item.title);
     const body = fold([item.detail, item.preview, item.snippet].join(' '));
     let score = 0;
