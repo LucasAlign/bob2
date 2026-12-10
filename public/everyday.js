@@ -36,6 +36,38 @@ export function eventTiming(phrase, now = new Date()) {
   return { day, minute };
 }
 
+// "Remind me to call Mom at 5" or "remind me to take my pills in 2 hours" becomes a timed reminder
+// that pops up. Without a time of day it stays a task with a due date, as before.
+export function reminderIntent(phrase, now = new Date()) {
+  const match = phrase.match(/^(?:(?:hey )?bob[, ]+)?(?:please |can you |could you )?remind me (?:to |about |that )?(.+?)[.!?]?$/i);
+  if (!match) return null;
+  const words = match[1];
+  const relative = words.match(/\s+in\s+(an?|\d{1,3})\s+(minutes?|mins?|hours?|hrs?|days?)$/i);
+  if (relative) {
+    const count = /^an?$/i.test(relative[1]) ? 1 : Number(relative[1]);
+    const unit = /^m/i.test(relative[2]) ? 60000 : /^h/i.test(relative[2]) ? 3600000 : 86400000;
+    return { kind: 'reminder', text: tidyReminder(words.slice(0, relative.index)), due: now.getTime() + count * unit };
+  }
+  const tail = words.match(/\s+((?:(?:at|on|by|this|next|tomorrow|today|tonight)\b.*)|(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*)|\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.))$/i);
+  if (!tail) return null;
+  // "at 5" with no am/pm: 1–7 means afternoon or evening, 8–11 morning, 12 noon.
+  const when = tail[1].replace(/\bat (\d{1,2})(?::(\d{2}))?(?!\s*(?::|\d|a\.?m|p\.?m))/i, (all, hour, minute) =>
+    'at ' + hour + (minute ? ':' + minute : '') + (Number(hour) >= 1 && Number(hour) <= 7 ? ' pm' : Number(hour) === 12 ? ' pm' : ' am'));
+  const timing = eventTiming(when.replace(/\btonight\b/i, 'today 7 pm').replace(/\bthis morning\b/i, 'today 9 am').replace(/\bthis afternoon\b/i, 'today 2 pm').replace(/\bthis evening\b/i, 'today 6 pm')
+    .replace(/\bmorning\b/i, '9 am').replace(/\bafternoon\b/i, '2 pm').replace(/\bevening\b/i, '6 pm'), now);
+  // A day without a time ("on Thursday") stays a task with a due date, as before.
+  if (timing.minute === undefined) return null;
+  const date = timing.day ? new Date(timing.day + 'T00:00') : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setMinutes(timing.minute ?? 9 * 60);
+  if (!timing.day && date <= now) date.setDate(date.getDate() + 1);
+  return { kind: 'reminder', text: tidyReminder(words.slice(0, tail.index)), due: date.getTime() };
+}
+
+function tidyReminder(text) {
+  const value = text.trim().replace(/^to\s+/i, '');
+  return value ? value[0].toUpperCase() + value.slice(1) : '';
+}
+
 export function intentFor(request, now = new Date()) {
   const phrase = request.trim();
   const recipient = emailFrom(phrase);
@@ -53,6 +85,8 @@ export function intentFor(request, now = new Date()) {
   if (forget && !/^(?:(?:the|this|that|my) )?(?:phrase|answer)\b|^(?:it|that|this|everything|all of it|all)$/i.test(forget)) return { kind: 'forget-fact', words: forget };
   const fact = factFrom(phrase);
   if (fact) return { kind: 'remember', fact };
+  const reminder = reminderIntent(phrase, now);
+  if (reminder) return reminder;
   const work = productivityIntent(phrase, now);
   if (work) return work;
   const grant = /\b(?:grant applications?|grant forms?|apply for (?:a |the )?grant|(?:train|teach)\b.+\b(?:organizations?|nonprofits?)|organi[sz]ation profiles?)\b/i.test(phrase);
@@ -190,6 +224,17 @@ function productivityIntent(phrase, now) {
     const timing = deadline ? eventTiming(deadline[1], now) : {};
     return work('task', { title: timing.day ? task[1].slice(0, deadline.index) : task[1], due: timing.day });
   }
+}
+
+// "today at 5:00 PM", "tomorrow at 9:00 AM", "on Friday, December 12 at 2:00 PM".
+export function whenLabel(time, now = new Date()) {
+  const date = new Date(time);
+  const clock = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const startOf = value => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const days = Math.round((startOf(date) - startOf(now)) / 86400000);
+  if (days === 0) return 'today at ' + clock;
+  if (days === 1) return 'tomorrow at ' + clock;
+  return 'on ' + date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + ' at ' + clock;
 }
 
 const periods = { today: 'today', tomorrow: 'tomorrow', week: 'over the next seven days', next: 'coming up next' };
@@ -756,6 +801,18 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (voice) say('Got it. I’ll remember that.');
   }
 
+  async function reminderAnswer(intent, voice) {
+    if (!intent.text) return answer('What should I remind you about?');
+    const { checkIn } = await api('checkins/add', { kind: 'reminder', text: intent.text, due: intent.due });
+    const message = '⏰ Okay! I’ll remind you to ' + intent.text[0].toLowerCase() + intent.text.slice(1) + ' ' + whenLabel(checkIn.due) + '.';
+    answer(message, button('Undo', async () => {
+      await api('checkins/remove', { id: checkIn.id });
+      answer('Okay, no reminder.');
+    }));
+    window.dispatchEvent(new Event('bob:checkins'));
+    if (voice) say(message.replace('⏰ ', ''));
+  }
+
   function knownFacts(voice = false) {
     const rows = facts();
     if (!rows.length) {
@@ -888,6 +945,17 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       const entry = rememberFact(action.text);
       if (entry) saved.push(entry);
     }
+    const reminders = (result.checkIns ?? []).filter(row => row.kind === 'reminder');
+    if (reminders.length) {
+      const note = make('p', reminders.map(row => '⏰ I’ll remind you: ' + row.text + ', ' + whenLabel(row.due)).join(' · ') + ' ');
+      note.className = 'learned-note';
+      note.append(button('Undo', async () => {
+        await Promise.all(reminders.map(row => api('checkins/remove', { id: row.id })));
+        note.textContent = 'Okay, no reminder.';
+      }));
+      nodes.push(note);
+    }
+    if (result.checkIns?.length) window.dispatchEvent(new Event('bob:checkins'));
     // Things Bob picked up on its own while talking, already saved on the server.
     for (const memory of result.learned ?? []) saved.push(cacheFact(memory));
     if (saved.length) {
@@ -947,7 +1015,10 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const show = (lines, suggestions, note) => {
       if (!lines.length && !suggestions.length) { box.hidden = true; return; }
       const text = make('p', lines.join(' '));
-      const label = make('strong', 'Heads up ');
+      // Greets the person by name, like a friend would, then the heads-up and a small personal touch.
+      const hour = new Date().getHours();
+      const name = userName(facts());
+      const label = make('strong', name ? (hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening') + ', ' + name + '! ' : 'Heads up ');
       text.prepend(label);
       box.replaceChildren(text, ...(suggestions.length ? [chips(suggestions)] : []), ...(note ? [note] : []));
       box.hidden = false;
@@ -991,6 +1062,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       const intent = assisted ? { ...assisted, ...eventTiming(assisted.when ?? ''), recipient: emailFrom(effectiveRequest) } : local;
       if (intent.kind === 'chat') chat(intent, voice);
       else if (intent.kind === 'remember') rememberAnswer(intent.fact, voice);
+      else if (intent.kind === 'reminder') await reminderAnswer(intent, voice);
       else if (intent.kind === 'facts') knownFacts(voice);
       else if (intent.kind === 'forget-fact') forgetAnswer(intent.words);
       else if (intent.kind === 'proposal') {

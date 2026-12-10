@@ -134,6 +134,22 @@ export function memoryView($, intentFor, openFacts) {
     if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Just talk to Bob, and it will learn about you as you go.'));
     $('memory-forget-all').hidden = !known.length;
 
+    fetch('/api/checkins').then(response => response.ok ? response.json() : { due: [], upcoming: [] }).then(({ due = [], upcoming = [] }) => {
+      const rows = [...due, ...upcoming];
+      $('memory-checkins').replaceChildren(...rows.map(row => {
+        const item = element('li');
+        const when = new Date(row.due).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        item.append(element('span', (row.kind === 'reminder' ? '⏰ ' : '💬 ') + row.text + ' · ' + when), action('Remove', async () => {
+          await fetch('/api/checkins/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
+          render();
+          notify('Removed.');
+        }));
+        return item;
+      }));
+      if (!rows.length) $('memory-checkins').append(element('li', 'Nothing planned. Try “Remind me to call Mom at 5.”'));
+    }).catch(() => {});
+    $('notifications-on').hidden = !('Notification' in window) || Notification.permission !== 'default';
+
     fetch('/api/agent/stats').then(response => response.ok ? response.json() : { rows: [] }).then(({ rows: stats = [] }) => {
       $('agent-stats').tBodies[0].replaceChildren(...stats.map(row => {
         const line = element('tr');
@@ -178,6 +194,11 @@ export function memoryView($, intentFor, openFacts) {
     render();
   });
   $('memory-facts').addEventListener('click', () => openFacts(active.value));
+  $('notifications-on').addEventListener('click', async () => {
+    const answer = await Notification.requestPermission();
+    notify(answer === 'granted' ? 'Done. Bob will pop up reminders even when its tab is in the background.' : 'Okay. Reminders will show when Bob is open.');
+    render();
+  });
   $('memory-forget-all').addEventListener('click', async () => {
     if (!confirm('Forget everything Bob knows about you, and your whole conversation? This can’t be undone.')) return;
     try { await forgetEverything(); render(); notify('Done. Bob has forgotten everything about you.'); }
