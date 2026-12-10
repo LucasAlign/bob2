@@ -5,6 +5,9 @@ import { intentFor } from '../public/everyday.js';
 import { interpretWithModel } from '../model.mjs';
 import { validSnapshot } from '../public/workspace-data.js';
 
+// These tests cover the OpenAI path, so a Claude key in the environment must not take over.
+delete process.env.ANTHROPIC_API_KEY;
+
 function memoryStorage() {
   const data = new Map();
   return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key) };

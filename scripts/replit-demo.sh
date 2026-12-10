@@ -19,7 +19,7 @@ fi
 export BOB_HOST=0.0.0.0 BOB_PORT="$port" BOB_ORIGIN="https://$domain"
 # With GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Replit Secrets, everyone signs in with Google and gets
 # their own database. Set BOB_DEMO=1 to ignore those secrets and run a demo with private guest accounts.
-if [ "${BOB_DEMO:-}" = "1" ]; then unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENAI_API_KEY; fi
+if [ "${BOB_DEMO:-}" = "1" ]; then unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY; fi
 echo "Starting Bob at $BOB_ORIGIN on port $port"
 
 NODE=".local/node24/node_modules/node/bin/node"

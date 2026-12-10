@@ -10,6 +10,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
+import { aiProvider } from './ai.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
 import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
@@ -780,7 +781,7 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, {
       googleConfigured, googleConnected: activeToken(session.google),
       calendarConnected: activeToken(session.calendar) || activeToken(session.google),
-      modelConfigured: modelConfigured(),
+      modelConfigured: modelConfigured(), modelProvider: aiProvider() === 'anthropic' ? 'Claude' : aiProvider() === 'openai' ? 'OpenAI' : null,
       mailSearchConnected: activeToken(session.mail) ?? false,
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
@@ -864,7 +865,7 @@ async function apiRoutes(req, res, path, session) {
     let timeZone;
     try { timeZone = calendarZone(input.timeZone); } catch { timeZone = undefined; }
     try { intent = await interpretWithModel(request, { drafting: input.drafting === true, history, facts, now, timeZone }); }
-    catch { /* The built-in request parser remains available when OpenAI is unreachable. */ }
+    catch { /* The built-in request parser remains available when the AI is unreachable. */ }
     finally { session.modelPending = false; }
     return send(res, 200, { intent });
   }

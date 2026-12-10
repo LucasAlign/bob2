@@ -1,9 +1,12 @@
 // Picks a model tier for each request and tunes that choice from outcomes.
 // Fast: cheap and quick for single-step asks. Strong: more reasoning for planning and multi-step work.
 
+import { modelFor } from './ai.mjs';
+
+// Models follow the AI in use: Claude Sonnet 5.5 / Opus 5.5, or GPT-5.4 mini / GPT-5.4 on OpenAI.
 export const tiers = {
-  fast: { model: process.env.BOB_FAST_MODEL?.trim() || 'gpt-5.4-mini', steps: 4 },
-  strong: { model: process.env.BOB_STRONG_MODEL?.trim() || 'gpt-5.4', steps: 8 },
+  fast: { get model() { return modelFor('fast'); }, steps: 4 },
+  strong: { get model() { return modelFor('strong'); }, steps: 8 },
 };
 
 const categories = [

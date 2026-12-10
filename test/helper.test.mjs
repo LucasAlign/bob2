@@ -11,7 +11,7 @@ test('the one-click helper file pairs this browser without typing a code', async
   const port = 3800 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
-    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },
   });
   context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
   await new Promise((resolve, reject) => {
@@ -71,7 +71,7 @@ test('a paired computer stays paired when Bob restarts, and Disconnect really di
   let server;
   const start = async () => {
     server = spawn(process.execPath, ['server.mjs'], {
-      env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+      env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },
     });
     await new Promise((resolve, reject) => {
       server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });

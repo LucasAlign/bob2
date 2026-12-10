@@ -90,7 +90,7 @@ test('demo mode finds files and email, opens a message, and stars it with undo',
   const port = 3800 + Math.floor(Math.random() * 300);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
-    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },
   });
   context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
   await new Promise((resolve, reject) => {

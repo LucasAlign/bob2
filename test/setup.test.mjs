@@ -39,7 +39,7 @@ test('loopback aliases redirect to the configured address, and browser backups r
   const port = 3400 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
-    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' },
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },
   });
   context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
   await new Promise((resolve, reject) => {

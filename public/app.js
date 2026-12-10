@@ -133,7 +133,7 @@ async function refresh() {
   savedWork = state.tasks;
   modelEnabled = state.modelConfigured;
   $('model-status').textContent = modelEnabled
-    ? 'Model assistance is on. Bob picks a quick or a deeper OpenAI model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, and a summary of open tasks to OpenAI. Every email, event, and task still waits for your approval.'
+    ? 'Model assistance is on. Bob picks a quick or a deeper ' + (state.modelProvider ?? 'AI') + ' model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, photos you share, and a summary of open tasks to ' + (state.modelProvider === 'Claude' ? 'Anthropic' : state.modelProvider ?? 'the AI provider') + '. Every email, event, and task still waits for your approval.'
     : 'Bob is using built-in request matching and drafting.';
   $('google-status').textContent = state.googleConnected ? 'Gmail and Google Calendar connected.' :
     state.calendarConnected ? 'Google Calendar connected.' :

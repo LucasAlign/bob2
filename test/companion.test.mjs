@@ -48,7 +48,7 @@ test('the conversation and what Bob learns stay in each person’s database, acr
   let server;
   const start = async () => {
     server = spawn(process.execPath, ['--import', './test/fixtures/openai-companion-mock.mjs', 'server.mjs'], {
-      env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
+      env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
     });
     await new Promise((resolve, reject) => {
       server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
