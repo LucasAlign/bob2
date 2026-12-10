@@ -23,21 +23,29 @@ export function publicPageUrl(value) {
   return url;
 }
 
-export async function fetchPublicPage(input, signal) {
-  const start = publicPageUrl(input);
-  let url = start;
-  // Keep the IP checked by Bob also in use at the socket connection.
-  const records = await lookup(start.hostname, { family: 4, all: true });
+async function checkedAddress(hostname) {
+  const records = await lookup(hostname, { family: 4, all: true });
   if (!records.length || records.some(({ address }) => blocked.check(address, 'ipv4'))) {
     throw new Error('That address points to a private or unavailable network.');
   }
-  const address = records[0].address;
+  return records[0].address;
+}
+
+// `otherSites` lets a redirect move to another public site (used for links shared in chat); each new
+// host is checked again before Bob connects to it.
+export async function fetchPublicPage(input, signal, { otherSites = false } = {}) {
+  const start = publicPageUrl(input);
+  let url = start;
+  // Keep the IP checked by Bob also in use at the socket connection.
+  let address = await checkedAddress(start.hostname);
   for (let attempt = 0; attempt < 4; attempt++) {
     signal.throwIfAborted();
     const response = await download(url, address, signal);
     if (response.html !== undefined) return { url: url.href, html: response.html };
-    url = publicPageUrl(new URL(response.redirect, url).href);
-    if (url.origin !== start.origin) throw new Error('This page redirects to another site. Open that site directly in Bob.');
+    const next = publicPageUrl(new URL(response.redirect, url).href);
+    if (next.origin !== start.origin && !otherSites) throw new Error('This page redirects to another site. Open that site directly in Bob.');
+    if (next.hostname !== url.hostname) address = await checkedAddress(next.hostname);
+    url = next;
   }
   throw new Error('The website redirected too many times.');
 }

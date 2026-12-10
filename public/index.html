@@ -46,7 +46,10 @@
         <form class="composer" id="request-form">
           <label for="request" class="sr-only">Tell Bob what you need</label>
           <textarea id="request" rows="2" maxlength="4000" required placeholder="Ask Bob to do something…"></textarea>
+          <div id="photo-preview" class="photo-preview" hidden></div>
           <div class="composer-actions">
+            <input id="photo-input" type="file" accept="image/*" hidden>
+            <button id="photo" class="mic" type="button" aria-label="Add a photo" title="Add a photo"><span aria-hidden="true">📷</span></button>
             <button id="mic" class="mic" type="button" aria-label="Start listening" aria-pressed="false" title="Start listening"><span class="mic-icon" aria-hidden="true"></span></button>
             <button id="ask" type="submit" aria-label="Ask Bob" title="Ask Bob"><span class="send-icon" aria-hidden="true"></span></button>
           </div>

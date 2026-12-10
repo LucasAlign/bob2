@@ -994,12 +994,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (reviewable.length === 1) return perform(reviewable[0], result.runId, voice);
   }
 
-  async function agent(request, history, voice) {
-    answer('Thinking…');
+  async function agent(request, history, voice, image) {
+    answer(image ? 'Looking at your photo…' : /https?:\/\//i.test(request) ? 'Reading that page…' : 'Thinking…');
     let result;
     try {
       result = await api('agent', {
         request, history, facts: facts().map(row => row.text), work: workSnapshot(), demo: demoMode(), timeZone: zone(),
+        ...(image ? { image } : {}),
       });
     } catch (error) {
       if (/still working|busy/i.test(error.message)) { answer(error.message); return true; }
@@ -1033,7 +1034,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
   }
 
   let running = false;
-  async function handle(request, { voice = false, organization } = {}) {
+  async function handle(request, { voice = false, organization, image } = {}) {
     if (running || !request.trim()) return;
     running = true;
     $('ask').disabled = true;
@@ -1041,10 +1042,21 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     agentPanel.hidden = true;
     agentPanel.replaceChildren();
     const history = conversation();
-    recordTurn('user', request);
+    recordTurn('user', image ? '📷 ' + request : request);
     try {
+      // Photos go straight to Bob's agent, which can look at them.
+      if (image) {
+        if (modelEnabled() && await agent(request, history, voice, image)) return;
+        answer(modelEnabled() ? 'I couldn’t look at that photo just now. Please try again in a moment.' :
+          'I can look at photos once Bob’s AI is turned on. Ask whoever set up Bob to add the OpenAI key.');
+        return;
+      }
       const effectiveRequest = resolvePhrase(request);
       const local = intentFor(effectiveRequest);
+      // A pasted link is read and explained, unless the person asked to open it or fill in a form there.
+      const shared = /https?:\/\/\S+\.\S/i.test(effectiveRequest);
+      const browsing = local.kind === 'live-grant' || (local.kind === 'public-page' && local.url !== effectiveRequest.trim());
+      if (shared && !browsing && modelEnabled() && await agent(effectiveRequest, history, voice)) return;
       if (followUp && local.kind === 'unknown') {
         const reply = followUp;
         followUp = null;
