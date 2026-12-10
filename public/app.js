@@ -8,7 +8,7 @@ import { workLibrary } from './work-library.js';
 import { workspaceControls } from './workspace-ui.js';
 import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
-import { clearConversation, conversation } from './conversation.js';
+import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
 
 const $ = id => document.getElementById(id);
@@ -24,6 +24,8 @@ if (owner && previousOwner !== owner) {
   sessionStorage.setItem('bob-restore-automatically', '1');
 }
 if (owner) localStorage.setItem('bob-account', owner);
+// Bring back the ongoing conversation and everything Bob has learned, from this person's database.
+await syncCompanion();
 
 function clearLocalWork() {
   for (const key of Object.keys(localStorage)) if (key.startsWith('bob-')) localStorage.removeItem(key);
@@ -160,6 +162,8 @@ async function refresh() {
     firstStatus = false;
     $('demo').checked = !state.calendarConnected;
     handle.headsUp();
+    // First time here: Bob introduces itself and asks a few friendly questions.
+    if (!facts().length && !thread().length && !localStorage.getItem('bob-intro-done') && currentView === 'home') handle.introduce();
   }
   calendar.update({ googleConnected: state.calendarConnected });
   $('empty').hidden = state.tasks.length > 0;
@@ -249,20 +253,34 @@ function openLiveGrant(organization, application) {
 }
 $('grant-live-open').addEventListener('click', () => openLiveGrant($('grant-profile').value));
 
+// One ongoing conversation, like texting a friend: earlier messages stay, with a day marker.
 function renderTranscript(skip = 0) {
-  const turns = conversation();
-  const shown = turns.slice(0, turns.length - skip).slice(-6);
-  $('transcript').replaceChildren(...shown.map(turn => {
+  const turns = thread();
+  const shown = turns.slice(0, turns.length - skip).slice(-20);
+  let lastDay = '';
+  const nodes = [];
+  for (const turn of shown) {
+    const day = turn.created ? new Date(turn.created).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) : '';
+    if (day && day !== lastDay) {
+      const marker = document.createElement('p');
+      marker.className = 'transcript-day';
+      marker.textContent = day === new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) ? 'Today' : day;
+      nodes.push(marker);
+      lastDay = day;
+    }
     const node = document.createElement('p');
     node.className = turn.role === 'user' ? 'request-turn' : 'reply-turn';
     node.textContent = turn.text;
-    return node;
-  }));
+    nodes.push(node);
+  }
+  $('transcript').replaceChildren(...nodes);
+  $('transcript').scrollTop = $('transcript').scrollHeight;
   $('transcript').hidden = !shown.length;
   document.querySelector('#home .voice').classList.toggle('conversing', turns.length > 0);
   $('new-conversation').hidden = !turns.length;
 }
 $('new-conversation').addEventListener('click', () => {
+  if (!confirm('Clear the conversation from the screen? Bob still remembers what it learned about you.')) return;
   clearConversation();
   $('request-turn').hidden = true;
   $('answer').hidden = true;
