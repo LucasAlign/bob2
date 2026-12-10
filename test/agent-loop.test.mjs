@@ -4,6 +4,9 @@ import { chooseTier, categoryFor, difficulty } from '../router.mjs';
 import { runAgent, sanitizeActions } from '../agent.mjs';
 import { localHeadsUp, workSnapshot } from '../public/conversation.js';
 
+// These tests cover the OpenAI path, so a Claude key in the environment must not take over.
+delete process.env.ANTHROPIC_API_KEY;
+
 function storageWith(entries) {
   const data = new Map(Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]));
   return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),

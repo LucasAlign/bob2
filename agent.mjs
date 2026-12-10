@@ -3,6 +3,7 @@
 // sends, saves, deletes, or publishes: every proposed action goes back to the browser for review.
 
 import { chooseTier, tiers } from './router.mjs';
+import { aiProvider, claudeEffort, claudeMessage, imageBlock } from './ai.mjs';
 
 const endpoint = 'https://api.openai.com/v1/responses';
 const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/gi;
@@ -124,7 +125,7 @@ function contextMessage({ facts, work, connections, now, timeZone, demo }) {
   if (work.projects.length) lines.push('Projects: ' + work.projects.join('; '));
   if (work.grants.length) lines.push('Tracked grants:', ...work.grants.map(grant => '- ' + grant.title + (grant.deadline ? ' (deadline ' + grant.deadline + ')' : '')));
   if (work.notes.length) lines.push('Recent notes:', ...work.notes.map(note => '- ' + note.title + ': ' + note.text));
-  return { role: 'developer', content: lines.join('\n') };
+  return lines.join('\n');
 }
 
 export function sanitizeWork(input = {}) {
@@ -176,56 +177,112 @@ export function sanitizeActions(actions, seenText) {
   });
 }
 
-async function callModel({ model, effort, input, tools, apiKey }) {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(45000),
-    body: JSON.stringify({
-      model, instructions, input, tools, tool_choice: 'required', parallel_tool_calls: true,
-      store: false, include: ['reasoning.encrypted_content'], reasoning: { effort }, max_output_tokens: 4000,
-    }),
-  });
-  if (!response.ok) throw Object.assign(new Error('Model request failed.'), { status: response.status });
-  const result = await response.json();
-  if (!Array.isArray(result.output)) throw new Error('Model returned no output.');
-  return result.output;
-}
+// Each provider turns Bob's conversation into its own request format and reads tool calls back out.
+// call() returns { refused, calls: [{ id, name, args }], text }.
+const openai = {
+  start({ context, history, pages, ask, image }) {
+    return [
+      { role: 'developer', content: context },
+      ...history.map(turn => ({ role: turn.role, content: turn.text })),
+      ...(pages ? [{ role: 'developer', content: pages }] : []),
+      { role: 'user', content: image ? [{ type: 'input_text', text: ask }, { type: 'input_image', image_url: image, detail: 'auto' }] : ask },
+    ];
+  },
+  async call({ model, effort, items, last }) {
+    const tools = last ? toolDefinitions.filter(definition => definition.name === 'respond') : toolDefinitions;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY?.trim(), 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({
+        model, instructions, input: items, tools, tool_choice: 'required', parallel_tool_calls: true,
+        store: false, include: ['reasoning.encrypted_content'], reasoning: { effort }, max_output_tokens: 4000,
+      }),
+    });
+    if (!response.ok) throw Object.assign(new Error('Model request failed.'), { status: response.status });
+    const result = await response.json();
+    if (!Array.isArray(result.output)) throw new Error('Model returned no output.');
+    const output = result.output;
+    const refused = output.some(item => item?.type === 'message' && item.content?.some(part => part?.type === 'refusal'));
+    const calls = output.filter(item => item?.type === 'function_call').map(call => {
+      let args = {};
+      try { args = JSON.parse(call.arguments || '{}'); } catch { args = call.name === 'respond' ? null : {}; }
+      return { id: call.call_id, name: call.name, args };
+    });
+    const text = output.filter(item => item?.type === 'message').flatMap(item => item.content ?? [])
+      .filter(part => part?.type === 'output_text').map(part => part.text).join('').trim();
+    items.push(...output.filter(item => item?.type !== 'message'));
+    return { refused, calls, text };
+  },
+  results(items, outputs) {
+    items.push(...outputs.map(row => ({ type: 'function_call_output', call_id: row.id, output: row.output })));
+  },
+};
+
+// Claude: stable instructions are cached; the per-request context follows them in the system prompt.
+// Tool choice stays auto (current Claude models don't take forced tool use); the instructions and a
+// last-step nudge make it finish with respond. Assistant turns are passed back unchanged.
+const claudeTools = toolDefinitions.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters, strict: true }));
+const anthropic = {
+  start({ context, history, pages, ask, image }) {
+    const messages = [];
+    const add = (role, content) => {
+      if (!messages.length && role !== 'user') return;
+      messages.push({ role, content });
+    };
+    for (const turn of history) add(turn.role, turn.text);
+    const user = [];
+    if (pages) user.push({ type: 'text', text: pages });
+    const picture = image ? imageBlock(image) : null;
+    if (picture) user.push(picture);
+    user.push({ type: 'text', text: ask });
+    messages.push({ role: 'user', content: user });
+    return { context, messages };
+  },
+  async call({ model, effort, items }) {
+    const response = await claudeMessage({
+      model, max_tokens: 16000,
+      system: [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }, { type: 'text', text: items.context }],
+      messages: items.messages, tools: claudeTools, tool_choice: { type: 'auto' },
+      output_config: { effort: claudeEffort(effort) },
+    });
+    if (response.stop_reason === 'refusal') return { refused: true, calls: [], text: '' };
+    items.messages.push({ role: 'assistant', content: response.content });
+    const calls = response.content.filter(block => block.type === 'tool_use')
+      .map(block => ({ id: block.id, name: block.name, args: block.input && typeof block.input === 'object' ? block.input : null }));
+    const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
+    return { refused: false, calls, text };
+  },
+  results(items, outputs, nudge) {
+    items.messages.push({ role: 'user', content: [
+      ...outputs.map(row => ({ type: 'tool_result', tool_use_id: row.id, content: row.output })),
+      ...(nudge ? [{ type: 'text', text: 'That was your last look around. Now call respond with your answer.' }] : []),
+    ] });
+  },
+};
 
 // Runs one tier. `run(name, args)` executes a read-only tool and returns JSON-safe data.
-async function loop({ route, input, run, apiKey, seen }) {
+async function loop({ route, provider, items, run, seen }) {
   const steps = [];
-  const items = [...input];
   for (let step = 0; step < route.steps; step++) {
     const last = step === route.steps - 1;
-    const tools = last ? toolDefinitions.filter(definition => definition.name === 'respond') : toolDefinitions;
-    const output = await callModel({ model: route.model, effort: route.effort, input: items, tools, apiKey });
-    if (output.some(item => item?.type === 'message' && item.content?.some(part => part?.type === 'refusal'))) return { steps, failed: 'refused' };
-    const calls = output.filter(item => item?.type === 'function_call');
+    const { refused, calls, text } = await provider.call({ model: route.model, effort: route.effort, items, last });
+    if (refused) return { steps, failed: 'refused' };
     const finish = calls.find(call => call.name === 'respond');
-    if (finish) {
-      let result;
-      try { result = JSON.parse(finish.arguments); } catch { return { steps, failed: 'bad response' }; }
-      return { steps, result };
-    }
+    if (finish) return finish.args ? { steps, result: finish.args } : { steps, failed: 'bad response' };
     if (!calls.length) {
-      const text = output.filter(item => item?.type === 'message').flatMap(item => item.content ?? [])
-        .filter(part => part?.type === 'output_text').map(part => part.text).join('').trim();
       return text ? { steps, result: { reply: text, actions: [], suggestions: [], confidence: 'medium' } } : { steps, failed: 'no answer' };
     }
-    items.push(...output.filter(item => item?.type !== 'message'));
     const outputs = await Promise.all(calls.map(async call => {
-      let args = {};
-      try { args = JSON.parse(call.arguments || '{}'); } catch { /* Tool gets empty arguments. */ }
       let data;
-      try { data = await run(call.name, args); }
+      try { data = await run(call.name, call.args ?? {}); }
       catch (error) { data = { error: error.message || 'Tool failed.' }; }
       const text = JSON.stringify(data).slice(0, 12000);
       seen.push(text);
-      steps.push({ tool: call.name, summary: summarize(call.name, args, data) });
-      return { type: 'function_call_output', call_id: call.call_id, output: text };
+      steps.push({ tool: call.name, summary: summarize(call.name, call.args ?? {}, data) });
+      return { id: call.id, output: text };
     }));
-    items.push(...outputs);
+    provider.results(items, outputs, step === route.steps - 2);
   }
   return { steps, failed: 'too many steps' };
 }
@@ -246,26 +303,23 @@ function summarize(name, args, data) {
 
 export async function runAgent({ request, history = [], facts = [], work = {}, connections = {}, now = Date.now(), timeZone, demo = false,
   runs = [], run, mode = 'ask', random = Math.random, image = '', pages = [] }) {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return null;
+  const which = aiProvider();
+  if (!which) return null;
+  const provider = which === 'anthropic' ? anthropic : openai;
   const started = Date.now();
   const tidyWork = sanitizeWork(work);
   const ask = mode === 'brief' ? 'Look ahead for me. What are the one to three most useful things I should know or do next? Check my calendar and inbox if connected. ' +
     'Then add one small, warm personal touch based on what you know about me, such as an idea, tip, recipe, or question tied to something I enjoy or something coming up. ' +
     'Keep the whole reply to three short sentences and give suggestions I can tap.' : request;
-  const input = [
-    contextMessage({ facts, work: tidyWork, connections, now, timeZone, demo }),
-    ...history.map(turn => ({ role: turn.role, content: turn.text })),
-    ...(pages.length ? [pagesMessage(pages)] : []),
-    { role: 'user', content: image ? [{ type: 'input_text', text: ask }, { type: 'input_image', image_url: image, detail: 'auto' }] : ask },
-  ];
+  const conversation = { context: contextMessage({ facts, work: tidyWork, connections, now, timeZone, demo }), history,
+    pages: pages.length ? pagesMessage(pages) : '', ask, image };
   // Page text is not added here: an address that only appears on a web page is never filled in for an email.
   const seen = [ask, ...history.map(turn => turn.text), ...facts];
   let route = mode === 'brief' ? { ...chooseTier({ request: 'heads up', runs, random }), tier: 'fast', model: tiers.fast.model, effort: 'low', steps: 3, category: 'heads-up',
     reason: 'Quick look ahead.' } : chooseTier({ request, history, runs, random });
   let attempt;
   let escalated = null;
-  try { attempt = await loop({ route, input, run, apiKey, seen }); }
+  try { attempt = await loop({ route, provider, items: provider.start(conversation), run, seen }); }
   catch (error) { attempt = { steps: [], failed: error.message }; }
   const weak = attempt.failed || attempt.result?.confidence === 'low' || !clean(attempt.result?.reply, 10);
   if (weak && route.tier === 'fast' && mode !== 'brief') {
@@ -273,7 +327,7 @@ export async function runAgent({ request, history = [], facts = [], work = {}, c
     const earlier = attempt;
     route = { ...route, tier: 'strong', model: tiers.strong.model, effort: 'medium', steps: tiers.strong.steps,
       reason: 'Escalated to the stronger model after the fast one ' + (attempt.failed ? 'could not finish' : 'was unsure') + '.' };
-    try { attempt = await loop({ route, input, run, apiKey, seen }); }
+    try { attempt = await loop({ route, provider, items: provider.start(conversation), run, seen }); }
     catch (error) { attempt = { steps: [], failed: error.message }; }
     attempt.steps = [...earlier.steps, ...attempt.steps];
   }
@@ -298,7 +352,7 @@ function pagesMessage(pages) {
     lines.push('', '--- ' + page.url + (page.title ? ' (' + page.title + ')' : '') + ' ---',
       page.error ? 'Could not open: ' + page.error : page.text);
   }
-  return { role: 'developer', content: lines.join('\n') };
+  return lines.join('\n');
 }
 
 export function sanitizeCheckIns(rows) {

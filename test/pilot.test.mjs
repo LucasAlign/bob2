@@ -12,6 +12,9 @@ import { intentFor } from '../public/everyday.js';
 import { dayKeys, moveEvent, parseShortcut } from '../public/home.js';
 import { interpretWithModel } from '../model.mjs';
 
+// These tests cover the OpenAI path, so a Claude key in the environment must not take over.
+delete process.env.ANTHROPIC_API_KEY;
+
 test('creates a 30-day calendar and accepts only web quick links', () => {
   const days = dayKeys('2026-12-29');
   assert.equal(days.length, 30);
@@ -198,7 +201,7 @@ test('Windows companion finds the latest proposal and Bob persists a reviewed de
   const { port } = probe.address();
   await new Promise(resolve => probe.close(resolve));
   const origin = 'http://127.0.0.1:' + port;
-  const env = { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '' };
+  const env = { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' };
   let server = spawn(process.execPath, ['server.mjs'], { env });
   let companion;
   let diagnostics = '';

@@ -1048,7 +1048,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       if (image) {
         if (modelEnabled() && await agent(request, history, voice, image)) return;
         answer(modelEnabled() ? 'I couldn’t look at that photo just now. Please try again in a moment.' :
-          'I can look at photos once Bob’s AI is turned on. Ask whoever set up Bob to add the OpenAI key.');
+          'I can look at photos once Bob’s AI is turned on. Ask whoever set up Bob to add the AI key.');
         return;
       }
       const effectiveRequest = resolvePhrase(request);

@@ -1,4 +1,5 @@
-const model = 'gpt-5.4-mini';
+import { aiConfigured, aiProvider, claudeMessage, modelFor } from './ai.mjs';
+
 const endpoint = 'https://api.openai.com/v1/responses';
 const kinds = ['files', 'brief', 'email', 'proposal', 'event', 'event-edit', 'chat', 'remember', 'unknown'];
 const periods = ['next', 'today', 'tomorrow', 'week'];
@@ -42,7 +43,7 @@ const instructions = [
   'Do not invent facts about the user that are not in remembered facts or the conversation.',
 ].join('\n');
 
-export const modelConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
+export const modelConfigured = aiConfigured;
 
 function clean(value, limit) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -105,17 +106,42 @@ function clock(now, timeZone) {
   } catch { return new Date(now).toISOString(); }
 }
 
+// Claude version of the request reader: same instructions and schema, as structured output.
+async function interpretWithClaude(request, { drafting, history, facts, base }) {
+  const system = [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }];
+  const extra = [base === instructions ? '' : base.slice(instructions.length + 1),
+    facts.length ? 'Remembered facts about the user:\n' + facts.map(fact => '- ' + fact).join('\n') : '',
+    drafting ? 'For this request, choose email and write a draft from the notes.' : ''].filter(Boolean).join('\n');
+  if (extra) system.push({ type: 'text', text: extra });
+  const messages = [];
+  for (const turn of history) if (messages.length || turn.role === 'user') messages.push({ role: turn.role, content: turn.text });
+  messages.push({ role: 'user', content: request });
+  let response;
+  try {
+    response = await claudeMessage({
+      model: modelFor('fast', 'anthropic'), max_tokens: 4000, system, messages,
+      output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    }, { timeout: 20000 });
+  } catch { return null; }
+  if (response.stop_reason !== 'end_turn') return null;
+  const json = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
+  try { return interpret(JSON.parse(json), drafting); }
+  catch { return null; }
+}
+
 export async function interpretWithModel(request, { drafting = false, history = [], facts = [], now, timeZone } = {}) {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return null;
-  const earlier = context({ history, facts });
+  const provider = aiProvider();
+  if (!provider) return null;
   const base = now === undefined ? instructions : instructions + '\nThe user’s current local time is ' + clock(now, timeZone) + '.';
+  if (provider === 'anthropic') return interpretWithClaude(request, { drafting, history, facts, base });
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const earlier = context({ history, facts });
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(10000),
     body: JSON.stringify({
-      model,
+      model: modelFor('fast', 'openai'),
       instructions: drafting ? base + '\nFor this request, choose email and write a draft from the notes.' : base,
       input: earlier.length ? [...earlier, { role: 'user', content: request }] : request,
       store: false,

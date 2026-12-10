@@ -50,7 +50,7 @@ test('Bob plans follow-ups from the conversation and shows them when due, per pe
   const port = 6200 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/openai-companion-mock.mjs', 'server.mjs'], {
-    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
   });
   context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
   await new Promise((resolve, reject) => {

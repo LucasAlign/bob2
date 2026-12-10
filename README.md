@@ -21,7 +21,7 @@ Import `LucasAlign/bob2` and use Node.js 22.13 or newer (the included `.replit` 
 | `BOB_PORT` | `3000` (match the internal port in Replit Networking) |
 | `BOB_ORIGIN` | The exact HTTPS address of the Replit preview, for example `https://<your-preview>.replit.dev` |
 
-Open the preview address in its own browser tab and start with demo mode. Google and OpenAI credentials are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects. Using a custom domain for the published app? Add `BOB_PUBLIC_ORIGIN` (for example `https://bob.example.com`) to Replit Secrets and add that address plus `/auth/callback` to the redirects too.
+Open the preview address in its own browser tab and start with demo mode. Google and AI credentials (`ANTHROPIC_API_KEY` for Claude, or `OPENAI_API_KEY`) are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects. Using a custom domain for the published app? Add `BOB_PUBLIC_ORIGIN` (for example `https://bob.example.com`) to Replit Secrets and add that address plus `/auth/callback` to the redirects too.
 
 Use fictional data for the hosted preview. The browser extension's current connection is scoped to local Bob on port 3210. Hosted browser previews also need Chromium installed on the server. Schedules run while Bob's process is running, and server-side pilot data uses SQLite.
 
@@ -101,7 +101,7 @@ With a model key, Bob runs as an agent. For each request it can check your calen
 
 Bob never sends, saves, books, moves, or deletes anything on its own. Every proposed email, event, task, or note opens for your review first, and emails are always drafts you approve. The only thing Bob saves directly is a fact it remembers about you, and the answer offers **Undo** for that.
 
-**Choosing a model.** Bob uses a quick model (`BOB_FAST_MODEL`, default `gpt-5.4-mini`) for simple requests and a deeper one (`BOB_STRONG_MODEL`, default `gpt-5.4`) for multi-step or judgment-heavy requests. If the quick model can't finish or is unsure, Bob retries once with the deeper one.
+**Choosing a model.** Bob uses a quick model (`BOB_FAST_MODEL`, default Claude Sonnet 5.5 `claude-sonnet-5-5`, or `gpt-5.4-mini` on OpenAI) for simple requests and a deeper one (`BOB_STRONG_MODEL`, default Claude Opus 5.5 `claude-opus-5-5`, or `gpt-5.4`) for multi-step or judgment-heavy requests. An override is only used if it matches the AI in use (a `claude-` name for Claude). If the quick model can't finish or is unsure, Bob retries once with the deeper one.
 
 **Tuning itself.** Saving a proposed draft, opening a proposed step, and the 👍/👎 buttons are recorded for each kind of request. When the quick model keeps missing for a kind of request, Bob switches to the deeper one, and it occasionally rechecks the quick model. When the quick model keeps working, Bob stops paying for the deeper one. A 👎 with a note is saved as a preference, and Bob follows it from then on. **Memory → How Bob is tuning itself** shows the numbers.
 
@@ -175,7 +175,7 @@ To pair by hand instead:
 
 When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people sign in with a big **Sign in with Google** button and stay signed in on that device for 30 days. Each person gets their own SQLite file at `data/users/<key>/bob.sqlite`. Their Google connections, paired computer, tasks, memory backups, and the agent's self-tuning all live there, and nothing is shared. The key is derived from the Google account with the server secret, so the folder name doesn't reveal the email address.
 
-- **Who can sign in:** set `BOB_ALLOWED_EMAILS` to a comma-separated list, like `ann@example.com, @myfamily.org` (an entry starting with `@` allows a whole domain). If it's empty, anyone with a Google account can sign in and use your OpenAI key.
+- **Who can sign in:** set `BOB_ALLOWED_EMAILS` to a comma-separated list, like `ann@example.com, @myfamily.org` (an entry starting with `@` allows a whole domain). If it's empty, anyone with a Google account can sign in and use your AI key.
 - **Shared computers:** when someone else signs in on the same browser, Bob puts the previous person's local work away (it's already backed up to their own account) and brings the new person's work back automatically.
 - **Sign out** is at the top of **Connections**.
 - **Without Google** (local demo), each browser quietly gets its own private guest account. On Replit, set `BOB_DEMO=1` to force this even when the Google secrets are set.
@@ -199,11 +199,11 @@ The companion searches only the selected folder and its subfolders and skips lin
 
 With no API key, Bob uses browser speech, built-in request patterns, and your dictated wording. File search uses names, common file types, and a yesterday filter. The proposal workflow uses a template.
 
-## Enable GPT-5.4 mini
+## Turn on Bob's AI (Claude)
 
-Add your OpenAI API key as `OPENAI_API_KEY` in the server’s `.env` and restart Bob. Leave the setting blank to use the built-in parser and drafting flow. Bob also falls back to those when the model is unavailable. In **Connections**, Bob shows whether model assistance is configured.
+Add your Anthropic API key as `ANTHROPIC_API_KEY` (in Replit Secrets, or the server's `.env`) and restart Bob. Bob then runs on Claude: Claude Sonnet 5.5 for quick requests and Claude Opus 5.5 for harder ones, including photos and shared links. If a request is ever declined by Claude's safety checks, the API hands it to another Claude model automatically. An OpenAI key (`OPENAI_API_KEY`) still works instead; if both are set Bob uses Claude unless `BOB_AI_PROVIDER=openai`. With no key, Bob uses the built-in parser and drafting flow, and falls back to those when the AI is unavailable. In **Connections**, Bob shows which AI is on.
 
-When enabled, Bob sends the current request text or dictated email notes, the last few turns of the conversation, your saved facts, a summary of your open tasks, projects, notes, and grants, and the results of any calendar, Gmail, or Drive lookups it makes to the OpenAI API, including in demo mode. The server keeps the key out of the browser. The model interprets requests and suggests draft text. Bob asks for missing addresses, shows file matches for selection, and saves an email only after you review it. Keep the keyed instance private to your test group.
+When enabled, Bob sends the current request text or dictated email notes, any photo you share, the last few turns of the conversation, your saved facts, a summary of your open tasks, projects, notes, and grants, and the results of any calendar, Gmail, or Drive lookups it makes to the AI provider (Anthropic or OpenAI), including in demo mode. The server keeps the key out of the browser. The model interprets requests and suggests draft text. Bob asks for missing addresses, shows file matches for selection, and saves an email only after you review it. Keep the keyed instance private to your test group.
 
 The default server binds to loopback. For a phone pilot, run Bob behind a trusted HTTPS reverse proxy, preserve the public Host header, register the HTTPS OAuth callback, and set `BOB_ORIGIN` to that public origin. Keep the Node port behind the proxy. Open the HTTPS link on the phone, generate the pairing code on the phone, then start the Windows script with `-Server https://your-bob-host` and paste that code. The paired PC must be online for local searches. Use a private test deployment. Sessions and saved follow-ups are browser-specific in this pilot.
 
