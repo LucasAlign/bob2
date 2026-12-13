@@ -33,7 +33,7 @@ async function signIn(origin, sub, email) {
 }
 
 test('with Google set up, people must sign in, stay signed in for 30 days, and each get their own database', async context => {
-  const { origin, dir } = await startBob(context, google);
+  const { origin, dir } = await startBob(context, { ...google, BOB_ALLOWED_EMAILS: 'ann@example.com,bob@example.com' });
   const page = await (await fetch(origin + '/')).text();
   assert.match(page, /Sign in with Google/);
   const anonymous = await fetch(origin + '/api/status');
@@ -86,7 +86,66 @@ test('BOB_ALLOWED_EMAILS limits who can sign in', async context => {
   assert.equal(readdirSync(join(dir, 'users')).length, 0);
   assert.equal((await signIn(origin, '2', 'ann@example.com')).headers.get('location'), '/');
   assert.equal((await signIn(origin, '3', 'kid@family.org')).headers.get('location'), '/');
-  assert.match(await (await fetch(origin + '/?signin=not-allowed')).text(), /isn’t on the list/);
+  assert.match(await (await fetch(origin + '/?signin=not-allowed')).text(), /invite-only/);
+});
+
+test('Bob is invite-only: nobody gets in until someone is in charge', async context => {
+  const { origin, dir } = await startBob(context, google);
+  assert.equal((await signIn(origin, '1', 'anyone@example.com')).headers.get('location'), '/?signin=no-admin');
+  assert.equal(readdirSync(join(dir, 'users')).length, 0);
+});
+
+test('an admin invites people, makes admins, and removing someone signs them out everywhere', async context => {
+  const { origin } = await startBob(context, { ...google, BOB_ALLOWED_EMAILS: 'Owner@Example.com' });
+  const cookieOf = response => response.headers.get('set-cookie').split(';')[0];
+  const post = (path, cookie, body = {}) => fetch(origin + '/api/' + path, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const owner = cookieOf(await signIn(origin, '1', 'owner@example.com'));
+  assert.equal((await (await fetch(origin + '/api/status', { headers: { cookie: owner } })).json()).account.admin, true);
+  assert.match(await (await fetch(origin + '/admin', { headers: { cookie: owner } })).text(), /Who can use Bob/);
+
+  // Not invited yet.
+  assert.equal((await signIn(origin, '2', 'sue@example.com')).headers.get('location'), '/?signin=not-allowed');
+  assert.equal((await post('admin/invite', owner, { email: 'not an email' })).status, 400);
+  const invited = await (await post('admin/invite', owner, { email: ' Sue@Example.com ' })).json();
+  assert.deepEqual(invited.people.map(person => person.email), ['owner@example.com', 'sue@example.com']);
+  assert.equal((await post('admin/invite', owner, { email: 'sue@example.com' })).status, 409);
+
+  const sue = cookieOf(await signIn(origin, '2', 'sue@example.com'));
+  const sueStatus = await (await fetch(origin + '/api/status', { headers: { cookie: sue } })).json();
+  assert.equal(sueStatus.account.admin, false);
+  // Regular people can't see or change the list, or open the admin page.
+  assert.equal((await fetch(origin + '/api/admin/people', { headers: { cookie: sue } })).status, 403);
+  assert.equal((await post('admin/invite', sue, { email: 'friend@example.com' })).status, 403);
+  assert.equal((await fetch(origin + '/admin', { headers: { cookie: sue }, redirect: 'manual' })).headers.get('location'), '/');
+  const sueSecond = cookieOf(await signIn(origin, '2', 'sue@example.com'));
+  const { code } = await (await post('pair', sue)).json();
+  const { token } = await (await fetch(origin + '/device/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'SUE-PC', version: 4 }) })).json();
+
+  // Make Sue an admin, then she can invite.
+  await post('admin/admin', owner, { email: 'sue@example.com', admin: true });
+  assert.equal((await post('admin/invite', sue, { email: 'friend@example.com' })).status, 200);
+  // Nobody can remove the owner from the app, or remove themselves.
+  assert.equal((await post('admin/remove', sue, { email: 'owner@example.com' })).status, 400);
+  assert.equal((await post('admin/admin', sue, { email: 'owner@example.com', admin: false })).status, 400);
+  assert.equal((await post('admin/remove', sue, { email: 'sue@example.com' })).status, 400);
+
+  // Removing Sue ends both of her logins and disconnects her computer right away.
+  const removed = await (await post('admin/remove', owner, { email: 'sue@example.com' })).json();
+  assert.deepEqual(removed.people.map(person => person.email), ['owner@example.com', 'friend@example.com']);
+  assert.equal((await fetch(origin + '/api/status', { headers: { cookie: sue } })).status, 401);
+  assert.equal((await fetch(origin + '/api/status', { headers: { cookie: sueSecond } })).status, 401);
+  const poll = await fetch(origin + '/device/poll', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(poll.status, 401);
+  assert.equal((await signIn(origin, '2', 'sue@example.com')).headers.get('location'), '/?signin=not-allowed');
+  assert.equal((await fetch(origin + '/api/status', { headers: { cookie: owner } })).status, 200);
+});
+
+test('BOB_ADMIN_EMAILS names who is in charge', async context => {
+  const { origin } = await startBob(context, { ...google, BOB_ADMIN_EMAILS: 'boss@example.com', BOB_ALLOWED_EMAILS: 'helper@example.com' });
+  const helper = (await signIn(origin, '1', 'helper@example.com')).headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await fetch(origin + '/api/status', { headers: { cookie: helper } })).json()).account.admin, false);
+  const boss = (await signIn(origin, '2', 'boss@example.com')).headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await fetch(origin + '/api/status', { headers: { cookie: boss } })).json()).account.admin, true);
 });
 
 test('without Google, each browser gets its own private guest database', async context => {

@@ -175,7 +175,11 @@ To pair by hand instead:
 
 When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people sign in with a big **Sign in with Google** button and stay signed in on that device for 30 days. Each person gets their own SQLite file at `data/users/<key>/bob.sqlite`. Their Google connections, paired computer, tasks, memory backups, and the agent's self-tuning all live there, and nothing is shared. The key is derived from the Google account with the server secret, so the folder name doesn't reveal the email address.
 
-- **Who can sign in:** set `BOB_ALLOWED_EMAILS` to a comma-separated list, like `ann@example.com, @myfamily.org` (an entry starting with `@` allows a whole domain). If it's empty, anyone with a Google account can sign in and use your AI key.
+- **Invite-only:** only invited people can sign in. Anyone else sees a friendly "you haven't been invited yet" message.
+- **Who's in charge:** set `BOB_ADMIN_EMAILS` to the admins' emails (comma-separated). If it isn't set, the plain emails in `BOB_ALLOWED_EMAILS` are the admins. These people always stay admins and can only be changed in the server settings. Until at least one admin is set, nobody can sign in.
+- **Inviting people:** admins open **Tools → Who can use Bob** (or `/admin`) to invite someone by their Google email, make them an admin too, or remove them. Removing someone signs them out everywhere right away and disconnects their paired computer; their own data is kept in case they're invited back. Bob doesn't email invitations; the page gives you a message to copy and send yourself. The list is stored in `data/access.sqlite` (emails and roles only).
+- **Whole domains:** an entry starting with `@` in `BOB_ALLOWED_EMAILS`, like `@myfamily.org`, still lets everyone at that domain in.
+- **Google "Testing" mode:** while the Google app is in Testing, each invited person must also be added as a test user in Google Cloud (OAuth consent screen → Audience → Test users).
 - **Shared computers:** when someone else signs in on the same browser, Bob puts the previous person's local work away (it's already backed up to their own account) and brings the new person's work back automatically.
 - **Sign out** is at the top of **Connections**.
 - **Without Google** (local demo), each browser quietly gets its own private guest account. On Replit, set `BOB_DEMO=1` to force this even when the Google secrets are set.

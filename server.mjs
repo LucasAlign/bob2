@@ -21,6 +21,7 @@ import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
 import { accountStore } from './accounts.mjs';
+import { accessList, normalEmail } from './access.mjs';
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -78,11 +79,9 @@ setInterval(() => {
 }, 2000).unref();
 
 // Sign in with Google is required whenever Google is set up. Without Google (local demo), each browser
-// gets its own private guest account instead. BOB_ALLOWED_EMAILS limits who can sign in.
+// gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
 const signInRequired = googleConfigured;
-const allowedEmails = (process.env.BOB_ALLOWED_EMAILS ?? '').split(',').map(entry => entry.trim().toLowerCase()).filter(Boolean);
-const emailAllowed = email => !allowedEmails.length ||
-  allowedEmails.some(entry => entry.startsWith('@') ? email.endsWith(entry) : email === entry);
+const access = accessList({ dataDir, DatabaseSync });
 const loginDays = 30;
 const pendingSignins = new Map();
 
@@ -91,6 +90,9 @@ const files = new Map([
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['public/favicon.svg', 'image/svg+xml']],
   ['/signin.css', ['public/signin.css', 'text/css; charset=utf-8']],
+  ['/admin', ['public/admin.html', 'text/html; charset=utf-8']],
+  ['/admin.css', ['public/admin.css', 'text/css; charset=utf-8']],
+  ['/admin.js', ['public/admin.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['public/favicon.svg', 'image/svg+xml']],
   ['/black-walnut.jpg', ['public/black-walnut.jpg', 'image/jpeg']],
   ['/black-leather.jpg', ['public/black-leather.jpg', 'image/jpeg']],
@@ -453,6 +455,21 @@ function sessionFor(account) {
 }
 
 const tokenHash = token => createHash('sha256').update(token).digest('hex');
+const emailOf = account => account.db.prepare("SELECT value FROM profile WHERE key = 'email'").get()?.value ?? null;
+
+// Ends every login, pairing code, and paired computer for an account (used when an admin removes someone).
+// Their saved information stays in their own database, so it is all still there if they are invited back.
+function endAccess(key) {
+  const account = key && accounts.find(key);
+  if (!account) return;
+  account.db.prepare('DELETE FROM logins').run();
+  const session = browsers.get(key);
+  if (!session) return account.db.prepare('DELETE FROM paired_devices').run();
+  codes.delete(session.code);
+  removeDevice(session);
+  browsers.delete(key);
+}
+
 const cookieFlags = '; Path=/; HttpOnly; SameSite=Lax' + (origin.startsWith('https:') ? '; Secure' : '');
 
 // Reads the login cookie: "<account key>.<login id>". The login must exist in that person's own database.
@@ -462,6 +479,8 @@ function loginFrom(req) {
   if (!account) return null;
   const login = account.db.prepare('SELECT expires FROM logins WHERE id = ?').get(tokenHash(match[2]));
   if (!login || login.expires < Date.now()) return null;
+  // Someone an admin removed is signed out everywhere, right away.
+  if (signInRequired && !access.allows(emailOf(account))) return null;
   return { account, id: match[2] };
 }
 
@@ -754,6 +773,7 @@ async function api(req, res, path) {
 }
 
 async function apiRoutes(req, res, path, session) {
+  if (path.startsWith('/api/admin/')) return adminRoutes(req, res, path, session);
   if (path === '/api/checkins' && req.method === 'GET') {
     checkins.cleanup();
     return send(res, 200, { due: checkins.due(), upcoming: checkins.upcoming() });
@@ -800,7 +820,8 @@ async function apiRoutes(req, res, path, session) {
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
-      account: (({ email, name, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, guest: guest === '1' }))(profileOf(session.account)),
+      account: (({ email, name, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, guest: guest === '1',
+        admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
       signInRequired,
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
         FROM tasks LEFT JOIN demo_drafts ON tasks.id = demo_drafts.id
@@ -1073,6 +1094,30 @@ const loopbackNames = ['localhost', '127.0.0.1', '[::1]'];
 
 // Sends people who typed another name for this computer to the configured address,
 // and explains the problem in a page instead of raw JSON otherwise.
+// Admins decide who can use Bob. Only admins reach these.
+async function adminRoutes(req, res, path, session) {
+  const me = emailOf(session.account);
+  if (!signInRequired || !me || !access.isAdmin(me)) throw problem(403, 'Only the person in charge of Bob can change who uses it.');
+  const list = () => ({ people: access.people(), domains: access.domains(), me, address: origin });
+  if (path === '/api/admin/people' && req.method === 'GET') return send(res, 200, list());
+  if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  const input = await json(req, 2000);
+  const email = normalEmail(input.email);
+  if (path === '/api/admin/invite') {
+    access.invite(email, me, input.admin === true);
+    return send(res, 200, list());
+  }
+  if (path === '/api/admin/admin') {
+    access.setAdmin(email, input.admin === true, me);
+    return send(res, 200, list());
+  }
+  if (path === '/api/admin/remove') {
+    endAccess(access.remove(email, me));
+    return send(res, 200, list());
+  }
+  throw problem(404, 'That page does not exist.');
+}
+
 function wrongAddress(req, res) {
   const configured = new URL(origin);
   let requested;
@@ -1163,6 +1208,10 @@ async function route(req, res, url, path) {
       return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
     }
     if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
+    if (path === '/admin') {
+      const me = accounts.current() && emailOf(accounts.current());
+      if (!signInRequired || !me || !access.isAdmin(me)) return redirect(res, '/');
+    }
     const file = files.get(path);
     if (!file) throw problem(404, 'That page does not exist.');
     if (path === '/BobCompanion.ps1') res.setHeader('Content-Disposition', 'attachment; filename="BobCompanion.ps1"');
@@ -1187,12 +1236,15 @@ async function signInCallback(res, url) {
   const pending = pendingSignins.get(state);
   pendingSignins.delete(state);
   const code = url.searchParams.get('code');
-  if (!code || pending.expires < Date.now()) return redirect(res, '/?signin=error');
+  if (!code || !pending || pending.expires < Date.now()) return redirect(res, '/?signin=error');
   let person;
   try { person = await exchangeCode(origin, code, pending.verifier, 'signin'); }
   catch { return redirect(res, '/?signin=error'); }
-  if (!person.email || !emailAllowed(person.email)) return redirect(res, '/?signin=not-allowed');
+  if (!access.configured()) return redirect(res, '/?signin=no-admin');
+  // google.mjs already refuses emails Google hasn't verified, so nobody can claim an invited address.
+  if (!person.email || !access.allows(person.email)) return redirect(res, '/?signin=not-allowed');
   const account = accounts.create(accounts.keyFor('google', person.sub));
+  access.signedIn(person.email, account.key);
   const save = account.db.prepare('INSERT OR REPLACE INTO profile VALUES (?, ?)');
   save.run('email', person.email);
   save.run('name', person.name);
@@ -1208,7 +1260,8 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&
 
 function signInPage(res, problemCode) {
   const message = problemCode === 'not-allowed'
-    ? 'That Google account isn’t on the list for this Bob. Ask the person who set up Bob to add your email.'
+    ? 'Bob is invite-only, and that Google account hasn’t been invited yet. Ask the person in charge of Bob to invite your email address, then try again.'
+    : problemCode === 'no-admin' ? 'Bob isn’t ready for sign-ins yet. The person setting it up needs to add their email as BOB_ADMIN_EMAILS in the server settings.'
     : problemCode === 'error' ? 'Google sign-in didn’t finish. Please try again.' : '';
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(readFileSync(new URL('public/signin.html', import.meta.url), 'utf8')

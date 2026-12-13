@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Who can use Bob</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <main class="admin">
+    <a class="back" href="/">← Back to Bob</a>
+    <h1>Who can use Bob</h1>
+    <p class="lead">Bob is invite-only. Only the people on this list can sign in, and each of them gets their own private Bob.</p>
+
+    <section class="card" aria-labelledby="invite-title">
+      <h2 id="invite-title">Invite someone</h2>
+      <form id="invite-form">
+        <label for="invite-email">Their Google email address</label>
+        <input id="invite-email" type="email" autocomplete="off" placeholder="name@gmail.com" required>
+        <label class="check"><input id="invite-admin" type="checkbox"> They can also invite and remove people</label>
+        <button class="primary" type="submit">Invite</button>
+      </form>
+      <p id="message" role="status" aria-live="polite"></p>
+      <div id="next-step" class="next-step" hidden>
+        <p>Bob doesn’t send emails on its own. Let them know yourself, for example:</p>
+        <p class="note-text" id="note-text"></p>
+        <button id="copy-note" class="quiet" type="button">Copy this message</button>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="people-title">
+      <h2 id="people-title">People who can sign in</h2>
+      <ul id="people" class="people"></ul>
+      <p id="domains" class="muted" hidden></p>
+    </section>
+
+    <details class="card help">
+      <summary>Someone invited still can’t get in?</summary>
+      <p>While Bob’s Google app is in “Testing”, Google also needs each person listed as a test user. In Google Cloud, open
+        <strong>APIs &amp; Services → OAuth consent screen → Audience</strong> and add their email under <strong>Test users</strong>.</p>
+    </details>
+  </main>
+</body>
+</html>
