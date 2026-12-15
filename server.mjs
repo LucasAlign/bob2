@@ -24,6 +24,8 @@ import { accountStore } from './accounts.mjs';
 import { accessList, normalEmail } from './access.mjs';
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
+import { deliveryStore } from './delivery.mjs';
+import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
@@ -60,7 +62,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database) };
   },
 });
 accounts.openAll();
@@ -70,6 +72,7 @@ const workspace = (...args) => accounts.current().workspace(...args);
 const jobs = accounts.scoped('jobs');
 const companion = accounts.scoped('companion');
 const checkins = accounts.scoped('checkins');
+const delivery = accounts.scoped('delivery');
 setInterval(() => {
   for (const account of accounts.all()) {
     accounts.run(account, () => {
@@ -77,6 +80,27 @@ setInterval(() => {
     });
   }
 }, 2000).unref();
+
+// Reminders are delivered by the server (Web Push), so they arrive with every Bob tab closed.
+const pushKeys = vapidKeys(dataDir);
+const pushSubject = process.env.BOB_PUSH_CONTACT?.trim() || (origin.startsWith('https:') ? origin : 'mailto:bob@localhost');
+const pushOptions = { keys: pushKeys, subject: pushSubject,
+  ...(process.env.BOB_PUSH_RETRY_MS ? { retryMs: [Number(process.env.BOB_PUSH_RETRY_MS)] } : {}) };
+let delivering = false;
+async function deliverReminders() {
+  if (delivering) return;
+  delivering = true;
+  try {
+    for (const account of accounts.all()) {
+      await accounts.run(account, async () => {
+        try { await account.delivery.tick({ checkins: account.checkins, ...pushOptions }); }
+        catch (error) { console.error('Reminder delivery:', error.message); }
+      });
+    }
+  } finally { delivering = false; }
+}
+setInterval(deliverReminders, Number(process.env.BOB_REMINDER_TICK_MS) || 15000).unref();
+setTimeout(deliverReminders, 1000).unref();
 
 // Sign in with Google is required whenever Google is set up. Without Google (local demo), each browser
 // gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
@@ -125,6 +149,12 @@ const files = new Map([
   ['/topics.js', ['public/topics.js', 'text/javascript; charset=utf-8']],
   ['/checkins.js', ['public/checkins.js', 'text/javascript; charset=utf-8']],
   ['/photo.js', ['public/photo.js', 'text/javascript; charset=utf-8']],
+  ['/push.js', ['public/push.js', 'text/javascript; charset=utf-8']],
+  ['/sw.js', ['public/sw.js', 'text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
+  ['/icon-192.png', ['public/icon-192.png', 'image/png']],
+  ['/icon-512.png', ['public/icon-512.png', 'image/png']],
+  ['/apple-touch-icon.png', ['public/icon-192.png', 'image/png']],
   ['/BobCompanion.ps1', ['companion/BobCompanion.ps1', 'application/octet-stream']],
 ]);
 const browsers = new Map();
@@ -776,8 +806,10 @@ async function apiRoutes(req, res, path, session) {
   if (path.startsWith('/api/admin/')) return adminRoutes(req, res, path, session);
   if (path === '/api/checkins' && req.method === 'GET') {
     checkins.cleanup();
-    return send(res, 200, { due: checkins.due(), upcoming: checkins.upcoming() });
+    const withDelivery = row => ({ ...row, delivery: row.kind === 'reminder' ? delivery.summary(row.id, row.due) : null });
+    return send(res, 200, { due: checkins.due().map(withDelivery), upcoming: checkins.upcoming().map(withDelivery), devices: delivery.devices().length });
   }
+  if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices() });
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
   }
@@ -1020,12 +1052,20 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/companion/turn') { companion.addTurn(input.role, input.text); return send(res, 200, { saved: true }); }
   if (path === '/api/companion/clear') { companion.clearTurns(); return send(res, 200, { cleared: true }); }
   if (path === '/api/checkins/add') {
-    const entry = checkins.add(input.kind, input.text, Number(input.due));
+    const entry = checkins.add(input.kind, input.text, Number(input.due), text(input.repeat, 10));
     if (!entry) throw problem(400, 'Tell Bob what to remind you about, and when.');
     return send(res, 200, { checkIn: entry });
   }
   if (path === '/api/checkins/done') return send(res, 200, { done: checkins.done(text(input.id, 64)) });
   if (path === '/api/checkins/snooze') return send(res, 200, { snoozed: checkins.snooze(text(input.id, 64), input.minutes) });
+  if (path === '/api/checkins/pause') return send(res, 200, { paused: input.paused !== false, changed: checkins.pause(text(input.id, 64), input.paused !== false) });
+  if (path === '/api/push/subscribe') {
+    const device = delivery.subscribe(input.subscription, input.label);
+    if (!device) throw problem(400, 'This browser’s notification setup wasn’t accepted. Try again.');
+    return send(res, 200, { device, devices: delivery.devices() });
+  }
+  if (path === '/api/push/remove') return send(res, 200, { removed: delivery.remove(text(input.id, 64)), devices: delivery.devices() });
+  if (path === '/api/push/test') return send(res, 200, { results: await delivery.test(pushOptions), devices: delivery.devices() });
   if (path === '/api/checkins/remove') return send(res, 200, { removed: checkins.remove(text(input.id, 64)) });
   if (path === '/api/memory/save') {
     const entry = companion.remember(input.text, { topic: input.topic, source: input.source, id: input.id });

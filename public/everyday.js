@@ -5,6 +5,7 @@ import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase
 import { createFinder } from './find.js';
 import { parseFind } from './find-query.js';
 import { byTopic } from './topics.js';
+import { turnOnPhoneReminders } from './push.js';
 import { cacheFact, conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
 
 // Common misspellings and texting shortcuts, fixed before Bob reads a request.
@@ -893,10 +894,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const { checkIn } = await api('checkins/add', { kind: 'reminder', text: intent.text, due: intent.due });
     lastReminders = [checkIn];
     const message = '⏰ Okay! I’ll remind you to ' + yours(intent.text) + ' ' + whenLabel(checkIn.due) + '.';
+    // If no phone gets reminders yet, offer it right here: otherwise it only shows while Bob is open.
+    const reach = await api('push').catch(() => ({ devices: [true] }));
+    const phone = reach.devices?.length ? [] : [button('Send it to my phone too', async () => answer(await turnOnPhoneReminders()))];
     answer(message, button('Undo', async () => {
       await api('checkins/remove', { id: checkIn.id });
       answer('Okay, no reminder.');
-    }));
+    }), ...phone);
     window.dispatchEvent(new Event('bob:checkins'));
     if (voice) say(message.replace('⏰ ', ''));
   }

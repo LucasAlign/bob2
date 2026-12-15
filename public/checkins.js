@@ -18,7 +18,7 @@ export function checkIns({ api, $, onReply, onChange }) {
     seen.add(row.id);
     sessionStorage.setItem(shownKey, JSON.stringify([...seen].slice(-100)));
     if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
-    const note = new Notification(row.kind === 'reminder' ? '⏰ Reminder from Bob' : '💬 Bob', { body: row.text, tag: row.id });
+    const note = new Notification(row.kind === 'reminder' ? '⏰ Reminder from Bob' : '💬 Bob', { body: row.text, tag: 'bob-' + row.id });
     note.onclick = () => { window.focus(); note.close(); };
   }
 

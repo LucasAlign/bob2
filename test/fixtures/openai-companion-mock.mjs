@@ -1,5 +1,7 @@
 // Test-only: an OpenAI stand-in whose agent always answers warmly and picks up one fact.
 const realFetch = globalThis.fetch;
+// Two days from now at 9:00, so the follow-up is always in the future.
+const soon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + 'T09:00';
 globalThis.fetch = async (url, options) => {
   if (String(url) !== 'https://api.openai.com/v1/responses') return realFetch(url, options);
   const body = JSON.parse(options.body);
@@ -13,7 +15,7 @@ globalThis.fetch = async (url, options) => {
       'That sounds exciting! How is Lily feeling about it?',
     actions: [], suggestions: [], confidence: 'high',
     checkIns: said.includes('dentist') ? [
-      { kind: 'follow-up', text: 'How did your dentist visit go?', when: '2026-12-11T09:00' },
+      { kind: 'follow-up', text: 'How did your dentist visit go?', when: soon },
       { kind: 'reminder', text: 'Take the bus to the dentist', when: '2000-01-01T08:00' },
       { kind: 'reminder', text: 'bad time', when: 'soon' },
     ] : [],
