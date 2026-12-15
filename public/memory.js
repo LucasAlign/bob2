@@ -1,6 +1,7 @@
 import { organizations, editOrganization } from './grants.js';
 import { facts, forgetEverything, forgetFact, rememberFact, updateFact } from './conversation.js';
 import { byTopic, topics } from './topics.js';
+import { phoneReminders } from './push.js';
 
 const phraseKey = 'bob-learned-phrases-v1';
 const contextKey = 'bob-active-memory-organization';
@@ -57,6 +58,7 @@ export function memoryView($, intentFor, openFacts) {
   const scope = $('memory-scope');
   let editing;
   const notify = message => { $('memory-status').textContent = message; };
+  const pushPanel = phoneReminders({ $, notify });
 
   function options(select, label, rows, value = '') {
     select.replaceChildren(new Option(label, ''), ...rows.map(row => new Option(row.facts.name, row.id)));
@@ -139,8 +141,24 @@ export function memoryView($, intentFor, openFacts) {
       $('memory-checkins').replaceChildren(...rows.map(row => {
         const item = element('li');
         const when = new Date(row.due).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-        item.append(element('span', (row.kind === 'reminder' ? '⏰ ' : '💬 ') + row.text + ' · ' + when), action('Remove', async () => {
-          await fetch('/api/checkins/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
+        const repeat = row.repeat === 'daily' ? ' · every day' : row.repeat === 'weekly' ? ' · every week' : '';
+        const post = (path, body) => fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        item.append(element('span', (row.kind === 'reminder' ? '⏰ ' : '💬 ') + row.text + ' · ' + when + repeat + (row.paused ? ' · paused' : '')));
+        // What actually happened to the phone notification. "Sent" means the phone's notification service took it.
+        const sent = row.delivery;
+        if (sent && (sent.accepted || sent.retrying || sent.failed || sent.missed)) {
+          const at = sent.acceptedAt ? new Date(sent.acceptedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+          item.append(element('small', sent.accepted ? '📱 Sent to ' + sent.accepted + (sent.accepted === 1 ? ' device' : ' devices') + (at ? ' at ' + at : '') :
+            sent.retrying ? '📱 Not sent yet. Bob is trying again.' : sent.missed ? '📱 Not sent: Bob was offline when this was due.' :
+            '📱 Not sent: ' + (sent.error || 'the phone didn’t accept it.')));
+        }
+        if (row.kind === 'reminder') item.append(action(row.paused ? 'Resume' : 'Pause', async () => {
+          await post('checkins/pause', { id: row.id, paused: !row.paused });
+          render();
+          notify(row.paused ? 'Resumed.' : 'Paused. Bob won’t send this until you resume it.');
+        }));
+        item.append(action('Remove', async () => {
+          await post('checkins/remove', { id: row.id });
           render();
           notify('Removed.');
         }));
@@ -148,7 +166,7 @@ export function memoryView($, intentFor, openFacts) {
       }));
       if (!rows.length) $('memory-checkins').append(element('li', 'Nothing planned. Try “Remind me to call Mom at 5.”'));
     }).catch(() => {});
-    $('notifications-on').hidden = !('Notification' in window) || Notification.permission !== 'default';
+    pushPanel.render();
 
     fetch('/api/agent/stats').then(response => response.ok ? response.json() : { rows: [] }).then(({ rows: stats = [] }) => {
       $('agent-stats').tBodies[0].replaceChildren(...stats.map(row => {
@@ -194,11 +212,6 @@ export function memoryView($, intentFor, openFacts) {
     render();
   });
   $('memory-facts').addEventListener('click', () => openFacts(active.value));
-  $('notifications-on').addEventListener('click', async () => {
-    const answer = await Notification.requestPermission();
-    notify(answer === 'granted' ? 'Done. Bob will pop up reminders even when its tab is in the background.' : 'Okay. Reminders will show when Bob is open.');
-    render();
-  });
   $('memory-forget-all').addEventListener('click', async () => {
     if (!confirm('Forget everything Bob knows about you, and your whole conversation? This can’t be undone.')) return;
     try { await forgetEverything(); render(); notify('Done. Bob has forgotten everything about you.'); }

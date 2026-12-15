@@ -79,7 +79,9 @@ Tell Bob things about you, such as “My name is Bryant” or “Remember that m
 
 Say "remind me to call Mom at 5" or "remind me to take my pills tomorrow morning" and Bob sets a reminder right away. When it is due, a card shows on the home page with Done, In 1 hour and Tomorrow. When you mention something coming up ("I have the dentist Thursday"), Bob quietly plans a friendly follow-up and later asks how it went. Bob greets you by name with a small personal touch each day.
 
-Reminders and check-ins are listed under Memory, where you can remove them. Pop-up notifications work only while Bob is open in a browser tab; turn them on from Memory.
+Reminders and check-ins are listed under Memory, where you can pause, resume, or remove them, and see whether each reminder reached your phone.
+
+**Reminders with Bob closed.** Under Memory → Reminders on your phone, press **Send reminders to this phone**. Bob's server then pushes each due reminder to that phone or computer (Web Push), even with every Bob tab closed, retries if the notification service is down, and never sends the same reminder twice. On iPhone, add Bob to the Home Screen first (Share → Add to Home Screen) and open it from there. Set `BOB_VAPID_PRIVATE_KEY` in production secrets so phones stay signed up across redeploys; otherwise Bob makes a key in its data folder. "Sent" means the phone's notification service accepted it, not that you saw it. See [docs/milestone-1.md](docs/milestone-1.md).
 
 ## Show Bob a photo or a link
 

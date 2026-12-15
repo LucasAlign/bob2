@@ -68,7 +68,8 @@ test('Bob plans follow-ups from the conversation and shows them when due, per pe
 
   const reply = await post('agent', { request: 'I have the dentist on Thursday at 2', timeZone: 'America/Chicago' });
   assert.deepEqual(reply.checkIns.map(row => row.kind), ['follow-up', 'reminder'], 'bad times are dropped');
-  assert.equal(new Date(reply.checkIns[0].due).toISOString(), '2026-12-11T15:00:00.000Z', '9:00 in Chicago');
+  const soon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  assert.equal(new Date(reply.checkIns[0].due).toISOString(), new Date(zonedTime(soon + 'T09:00', 'America/Chicago')).toISOString(), '9:00 in Chicago');
   const now = await get(ann);
   assert.deepEqual(now.due.map(row => row.text), ['Take the bus to the dentist']);
   assert.deepEqual(now.upcoming.map(row => row.text), ['How did your dentist visit go?']);

@@ -6,6 +6,10 @@
   <meta name="theme-color" content="#101111">
   <title>Bob 2.0</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bob">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
@@ -288,7 +292,7 @@
           <h3>Reminders and check-ins</h3>
           <p class="muted">Reminders you asked for, and times Bob plans to ask how something went.</p>
           <ul id="memory-checkins" class="work-list"></ul>
-          <button type="button" id="notifications-on" class="quiet" hidden>Show reminders even when Bob is in the background</button>
+          <div id="push-panel" class="push-panel"></div>
         </section>
         <section>
           <h3>Remembered grant answers</h3>

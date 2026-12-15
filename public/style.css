@@ -331,3 +331,6 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .photo-preview img { max-width: 9rem; max-height: 7rem; border-radius: .5rem; object-fit: cover; box-shadow: 0 2px 6px #0006; }
 .transcript-photo { font-size: .9em; opacity: .8; }
 .help-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.push-panel { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--line, #3a3532); border-radius: .8rem; }
+.push-panel h3 { margin-top: 0; }
+#memory-checkins small { display: block; opacity: .8; margin: .2rem 0; }
