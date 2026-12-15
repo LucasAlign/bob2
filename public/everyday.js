@@ -1342,6 +1342,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     input.focus();
   }
 
+  // Reopens something from the Recent panel: an email opens right away, a file is found again
+  // (so its Open button works even after the computer helper restarted).
+  handle.openRecent = async item => {
+    if (item.source === 'email' && item.id) return finder.openEmail(item.id).catch(showError);
+    const plan = parseFind('find ' + item.title.replace(/\.[a-z0-9]{1,5}$/i, ''));
+    return finder.findPlan({ ...plan, source: item.source === 'drive' ? 'drive' : 'files' }).catch(showError);
+  };
   handle.headsUp = headsUp;
   handle.reminderPrompt = reminderPrompt;
   handle.letterPrompt = letterPrompt;

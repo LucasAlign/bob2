@@ -123,6 +123,8 @@ const files = new Map([
   ['/polished-chrome.jpg', ['public/polished-chrome.jpg', 'image/jpeg']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/everyday.js', ['public/everyday.js', 'text/javascript; charset=utf-8']],
+  ['/chat-layout.js', ['public/chat-layout.js', 'text/javascript; charset=utf-8']],
+  ['/recent.js', ['public/recent.js', 'text/javascript; charset=utf-8']],
   ['/grants.js', ['public/grants.js', 'text/javascript; charset=utf-8']],
   ['/grant-application-store.js', ['public/grant-application-store.js', 'text/javascript; charset=utf-8']],
   ['/grant-tracker.js', ['public/grant-tracker.js', 'text/javascript; charset=utf-8']],

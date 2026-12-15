@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#101111">
   <title>Bob 2.0</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Bob">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
@@ -16,6 +18,8 @@
 <body data-screen="home">
   <header class="top">
     <a class="brand" href="#home" data-open-view="home"><span class="mark" aria-hidden="true">B</span> Bob <span class="version">2.0</span></a>
+    <div class="top-actions">
+    <button class="quiet side-toggle" id="side-toggle" type="button" aria-controls="side" aria-expanded="false"><span aria-hidden="true">📂</span> Recent</button>
     <details class="tools-menu" id="tools-menu">
       <summary>Tools</summary>
       <nav aria-label="Bob tools">
@@ -36,6 +40,7 @@
         <a href="/admin" id="admin-nav" hidden>Who can use Bob</a>
       </nav>
     </details>
+    </div>
   </header>
   <main>
     <div id="restore-banner" class="restore-banner" role="region" aria-label="Restore your work" hidden>
@@ -47,23 +52,6 @@
     <section class="voice" aria-labelledby="greeting">
       <div id="orb" class="orb" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
       <h1 id="greeting">What can I help with?</h1>
-      <div class="input-area">
-        <form class="composer" id="request-form">
-          <label for="request" class="sr-only">Tell Bob what you need</label>
-          <textarea id="request" rows="2" maxlength="4000" required placeholder="Ask Bob to do something…"></textarea>
-          <div id="photo-preview" class="photo-preview" hidden></div>
-          <div class="composer-actions">
-            <input id="photo-input" type="file" accept="image/*" hidden>
-            <button id="photo" class="mic" type="button" aria-label="Add a photo" title="Add a photo"><span aria-hidden="true">📷</span></button>
-            <button id="mic" class="mic" type="button" aria-label="Start listening" aria-pressed="false" title="Start listening"><span class="mic-icon" aria-hidden="true"></span></button>
-            <button id="ask" type="submit" aria-label="Ask Bob" title="Ask Bob"><span class="send-icon" aria-hidden="true"></span></button>
-          </div>
-        </form>
-        <p id="voice-note" class="muted" aria-live="polite"></p>
-        <div id="checkins" class="checkins" aria-live="polite" hidden></div>
-        <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
-        <button id="new-conversation" class="quiet new-conversation" type="button" hidden>Clear conversation</button>
-      </div>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
         <button class="quiet" type="button" data-request="What’s new in my email?">✉️ What’s new in my email?</button>
@@ -82,6 +70,8 @@
     </section>
 
     <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
+    <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
+    <div id="checkins" class="checkins" aria-live="polite" hidden></div>
     <p id="request-turn" class="request-turn" hidden></p>
     <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
       <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
@@ -573,5 +563,49 @@
           <ul id="tasks"></ul>
         </section>
   </main>
+  <aside class="side" id="side" aria-labelledby="side-title">
+    <div class="side-heading">
+      <h2 id="side-title">Recent</h2>
+      <button class="quiet side-close" id="side-close" type="button" aria-label="Close the Recent panel">Close</button>
+    </div>
+    <section class="side-section" aria-labelledby="side-asks-title">
+      <h3 id="side-asks-title">Quick asks</h3>
+      <div class="side-asks" id="side-asks"></div>
+    </section>
+    <section class="side-section" aria-labelledby="side-files-title">
+      <h3 id="side-files-title">Files and emails</h3>
+      <ul class="side-list" id="side-files"></ul>
+    </section>
+    <section class="side-section" aria-labelledby="side-reminders-title">
+      <h3 id="side-reminders-title">Coming up</h3>
+      <ul class="side-list" id="side-reminders"></ul>
+    </section>
+    <section class="side-section" aria-labelledby="side-tasks-title">
+      <h3 id="side-tasks-title">To do</h3>
+      <ul class="side-list" id="side-tasks"></ul>
+    </section>
+    <section class="side-section" aria-labelledby="side-notes-title">
+      <h3 id="side-notes-title">Notes and drafts</h3>
+      <ul class="side-list" id="side-notes"></ul>
+    </section>
+    <button id="new-conversation" class="quiet new-conversation" type="button" hidden>Clear the chat</button>
+  </aside>
+  <div class="side-backdrop" id="side-backdrop" hidden></div>
+  <footer class="dock" id="dock">
+    <div class="dock-inner">
+      <p id="voice-note" class="muted" aria-live="polite"></p>
+      <form class="composer" id="request-form">
+        <input id="photo-input" type="file" accept="image/*" hidden>
+        <div id="photo-preview" class="photo-preview" hidden></div>
+        <div class="composer-row">
+          <button id="photo" class="composer-button" type="button" aria-label="Add a photo" title="Add a photo"><span aria-hidden="true">📷</span></button>
+          <label for="request" class="sr-only">Tell Bob what you need</label>
+          <textarea id="request" rows="1" maxlength="4000" required placeholder="Message Bob…" enterkeyhint="send"></textarea>
+          <button id="mic" class="mic composer-button" type="button" aria-label="Start listening" aria-pressed="false" title="Start listening"><span class="mic-icon" aria-hidden="true"></span></button>
+          <button id="ask" type="submit" class="composer-button" aria-label="Send to Bob" title="Send to Bob"><span class="send-icon" aria-hidden="true"></span></button>
+        </div>
+      </form>
+    </div>
+  </footer>
 </body>
 </html>
