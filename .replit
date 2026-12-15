@@ -26,4 +26,5 @@ waitForPort = 3000
 [deployment]
 build = ["bash", "scripts/replit-build.sh"]
 run = ["bash", "scripts/replit-demo.sh"]
-deploymentTarget = "cloudrun"
+deploymentTarget = "gce"
+ignorePorts = false
