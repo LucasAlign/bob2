@@ -3,6 +3,7 @@
 // without the person pressing Send and confirming.
 
 import { kindOf, parseFind, rankResults, widen } from './find-query.js';
+import { rememberRecent } from './recent.js';
 
 const icons = { document: '📄', spreadsheet: '📊', photo: '🖼️', presentation: '📽️', email: '✉️', file: '📁' };
 const kindNames = { document: 'Document', spreadsheet: 'Spreadsheet', photo: 'Photo', presentation: 'Slides', email: 'Email', file: 'File' };
@@ -37,8 +38,9 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       status.textContent = 'I only see ' + lastShown.items.length + (lastShown.items.length === 1 ? ' result' : ' results') + ' here. Which one did you mean?';
       return true;
     }
-    if (item.source === 'email') await openEmail(item.id, lastShown.plan, voice).catch(showError);
+    if (item.source === 'email') { rememberRecent(item); await openEmail(item.id, lastShown.plan, voice).catch(showError); }
     else if (item.source === 'drive') {
+      rememberRecent(item);
       status.textContent = 'Press “Open in Google Drive” on “' + item.title + '” to open it.';
       if (voice) say(status.textContent);
     } else await openFile(item);
@@ -53,6 +55,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
   }
 
   async function openFile(item) {
+    rememberRecent(item);
     status.textContent = 'Opening ' + item.title + '…';
     if (item.demo) {
       status.textContent = 'In demo mode Bob doesn’t open files. With your PC connected, “' + item.title + '” would open now.';
@@ -86,13 +89,14 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     }
     const actions = make('div');
     actions.className = 'find-actions';
-    if (item.source === 'email') actions.append(big('Open this email', () => openEmail(item.id, plan).catch(showError), true));
+    if (item.source === 'email') actions.append(big('Open this email', () => { rememberRecent(item); openEmail(item.id, plan).catch(showError); }, true));
     else if (item.source === 'drive') {
       const link = make('a', 'Open in Google Drive');
       link.href = item.url;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.className = 'primary big-button button-link';
+      link.addEventListener('click', () => rememberRecent(item));
       actions.append(link);
     } else actions.append(big('Open it', () => openFile(item), true));
     body.append(actions);
@@ -145,6 +149,8 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     const visible = strong && count === 3 ? all.slice(0, 1) : shown;
     cards.append(...visible.map(item => card(item, plan)));
     lastShown = { items: visible, plan, node: cards };
+    // A clear best match goes on the Recent panel so it is one tap away next time.
+    if (visible.length === 1 && !plan.inbox) rememberRecent(visible[0]);
     // What was on screen, in words, so a follow-up like "how much was it?" has something to go on.
     lastSummary = [message, ...visible.map((item, index) => (index + 1) + '. ' + item.title + ' (' + (item.source === 'email' ? 'email from ' + item.detail : item.folder ? 'file in ' + item.folder : 'file') +
       (item.date ? ', ' + when(item.date) : '') + ')' + ((item.preview || item.snippet) ? ': ' + String(item.preview || item.snippet).slice(0, 300) : ''))].join('\n');

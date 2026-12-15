@@ -12,6 +12,7 @@ import { memoryView } from './memory.js';
 import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
 import { checkIns } from './checkins.js';
+import { fitToScreen, followConversation, sidePanel } from './chat-layout.js';
 
 const $ = id => document.getElementById(id);
 
@@ -67,7 +68,7 @@ function openView(name, { navigate = true, focus = true } = {}) {
   currentView = name;
   document.body.dataset.screen = name;
   document.querySelectorAll('[data-view]').forEach(view => {
-    view.hidden = view.id !== name && !(name === 'home' && view.id === 'calendar');
+    view.hidden = view.id !== name;
   });
   document.querySelectorAll('[data-open-view]').forEach(link => {
     if (link.dataset.openView === name) link.setAttribute('aria-current', 'page');
@@ -279,7 +280,6 @@ function renderTranscript(skip = 0) {
   $('transcript').replaceChildren(...nodes);
   $('transcript').scrollTop = $('transcript').scrollHeight;
   $('transcript').hidden = !shown.length;
-  document.querySelector('#home .voice').classList.toggle('conversing', turns.length > 0);
   $('new-conversation').hidden = !turns.length;
 }
 $('new-conversation').addEventListener('click', () => {
@@ -288,6 +288,7 @@ $('new-conversation').addEventListener('click', () => {
   $('request-turn').hidden = true;
   $('answer').hidden = true;
   renderTranscript();
+  side.close();
   $('request').focus();
 });
 renderTranscript();
@@ -372,10 +373,55 @@ function submitRequest(options = {}) {
   turn.hidden = false;
   $('proposal-panel').hidden = true;
   input.value = '';
+  follow.sent();
   handle(request, options);
 }
 
 const photos = photoPicker({ $ });
+
+// One chat window: the conversation scrolls up, the message box stays at the bottom.
+fitToScreen();
+const follow = followConversation($, document.querySelector('main'));
+function askBob(request) {
+  if ($('ask').disabled) return;
+  openView('home', { focus: false });
+  $('request').value = request;
+  submitRequest();
+}
+const side = sidePanel({
+  $, api, openView,
+  ask: askBob,
+  drafts: () => savedWork,
+  // Adds a reference to the message box, so the person can finish the sentence.
+  mention(words) {
+    openView('home', { focus: false });
+    const input = $('request');
+    const before = input.value.trim();
+    input.value = (before ? before + ' ' : 'Tell me about ') + words + ' ';
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  },
+  openRecent(item) {
+    if ($('ask').disabled) return;
+    openView('home', { focus: false });
+    if (item.source === 'drive' && item.url) {
+      window.open(item.url, '_blank', 'noopener');
+      return;
+    }
+    renderTranscript();
+    $('request-turn').textContent = (item.source === 'email' ? 'Open the email “' : 'Find “') + item.title + '”';
+    $('request-turn').hidden = false;
+    follow.sent();
+    handle.openRecent(item);
+  },
+  quickAsks: [
+    ['🔎 Find something I lost', () => askBob('Help me find something I lost')],
+    ['✉️ What’s new in my email?', () => askBob('What’s new in my email?')],
+    ['⏰ Set a reminder', () => { openView('home', { focus: false }); follow.sent(); handle.reminderPrompt(); }],
+    ['📷 Explain a letter or bill', () => { openView('home', { focus: false }); follow.sent(); handle.letterPrompt(); }],
+    ['📅 Plan my day', () => askBob('What needs my attention today?')],
+  ],
+});
 
 $('request-form').addEventListener('submit', event => {
   event.preventDefault();
