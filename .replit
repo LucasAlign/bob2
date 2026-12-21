@@ -28,3 +28,6 @@ build = ["bash", "scripts/replit-build.sh"]
 run = ["bash", "scripts/replit-demo.sh"]
 deploymentTarget = "gce"
 ignorePorts = false
+
+[objectStorage]
+defaultBucketID = "replit-objstore-e91d73eb-849f-486c-9aa5-6bed0e547f5c"
