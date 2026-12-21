@@ -164,8 +164,11 @@ async function refresh() {
   }
   if (firstStatus) {
     firstStatus = false;
-    $('demo').checked = !state.calendarConnected;
-    handle.headsUp();
+    // Sample emails and events are only for trying Bob without an account. Someone who signed in with
+    // Google never sees them: until they connect Google, Bob asks them to connect instead.
+    $('demo').checked = !state.signInRequired && !state.calendarConnected;
+    $('demo').closest('label').hidden = Boolean(state.signInRequired);
+    handle.headsUp({ needsGoogle: Boolean(state.signInRequired) && !state.googleConnected && !state.calendarConnected });
     // First time here: Bob introduces itself and asks a few friendly questions.
     if (!facts().length && !thread().length && !localStorage.getItem('bob-intro-done') && currentView === 'home') handle.introduce();
   }

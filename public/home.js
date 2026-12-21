@@ -188,7 +188,7 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
   function showDialog(event, day, minute = 9 * 60, title = '', before = event) {
     if (saving) return;
     if (!canWrite()) {
-      status.textContent = 'Connect Google or turn on demo mode to add events.';
+      status.textContent = $('demo').closest('label').hidden ? 'Connect Google to add events.' : 'Connect Google or turn on demo mode to add events.';
       return;
     }
     editing = event;
