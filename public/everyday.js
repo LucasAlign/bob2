@@ -1114,9 +1114,22 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     return true;
   }
 
-  async function headsUp() {
+  async function headsUp({ needsGoogle = false } = {}) {
     const box = $('heads-up');
-    const show = (lines, suggestions, note) => {
+    // Signed in but nothing connected yet: one big button that starts the Google connection.
+    const connectNote = () => {
+      if (!needsGoogle) return null;
+      const note = make('div');
+      note.className = 'connect-google';
+      note.append(make('p', 'Connect your Google account so I can help with your email and calendar.'));
+      const link = make('a', 'Connect Google');
+      link.href = '/auth/google';
+      link.className = 'button-link big-button primary';
+      note.append(link);
+      return note;
+    };
+    const show = (lines, suggestions, note = connectNote()) => {
+      if (needsGoogle && !lines.length && !suggestions.length) lines = ['Welcome to Bob!'];
       if (!lines.length && !suggestions.length) { box.hidden = true; return; }
       const text = make('p', lines.join(' '));
       // Greets the person by name, like a friend would, then the heads-up and a small personal touch.

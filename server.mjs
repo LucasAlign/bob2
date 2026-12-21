@@ -911,6 +911,9 @@ async function apiRoutes(req, res, path, session) {
   }
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
   const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/agent' ? 4_200_000 : path === '/api/interpret' ? 64000 : undefined);
+  // Sample emails, events and files are only for trying Bob without an account. Once people sign in with
+  // Google, Bob never answers from them, whatever the page asks for.
+  if (signInRequired && input && typeof input === 'object' && input.demo === true) input.demo = false;
   if (path === '/api/browser/stop') {
     const run = session.browserRun;
     if (!run || run.id !== input.id) throw problem(404, 'This browser run expired.');

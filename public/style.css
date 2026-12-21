@@ -273,6 +273,8 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .find-note { color: var(--muted); }
 .big-button { font-size: 1.08rem; padding: .75rem 1.15rem; min-height: 3rem; border-radius: .7rem; }
 .button-link { display: inline-flex; align-items: center; text-decoration: none; }
+.connect-google { margin-top: .6rem; }
+.connect-google p { margin: 0 0 .5rem; }
 .email-view h3 { font-size: 1.35rem; margin-bottom: .25rem; }
 .email-body { white-space: pre-wrap; font-size: 1.1rem; line-height: 1.55; padding: 1rem; margin: .5rem 0 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--field); max-height: 26rem; overflow: auto; }
 .email-undo { margin: .5rem 0; }
