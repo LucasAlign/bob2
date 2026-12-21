@@ -27,6 +27,7 @@ import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
+import { backupTarget, missingProductionSecrets, restoreIfEmpty, snapshotter } from './backup.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
 const host = process.env.BOB_HOST ?? '127.0.0.1';
@@ -36,6 +37,25 @@ if (!localOnly && !origin.startsWith('https:')) throw new Error('Non-loopback ho
 
 const dataDir = process.env.BOB_DATA ?? 'data';
 mkdirSync(dataDir, { recursive: true });
+
+// Published on Replit, the data folder starts empty after every publish. The two keys must come from
+// secrets, and the databases come back from Object Storage (see backup.mjs).
+const missingSecrets = missingProductionSecrets();
+if (missingSecrets.length) {
+  console.error('Bob will not start without these secrets: ' + missingSecrets.join(' and ') +
+    '. Add them in Replit Secrets (see "Keep your data when you publish" in the README).');
+  process.exit(1);
+}
+let backups = null;
+try {
+  backups = await backupTarget();
+  const restore = await restoreIfEmpty({ dataDir, target: backups });
+  if (backups) console.log(restore.restored ? 'Backups: restored ' + restore.files + ' database(s) saved ' + restore.saved + '.' : 'Backups: ' + restore.reason + '.');
+} catch (error) {
+  // Starting empty here could later replace a good snapshot with an empty one, so stop instead.
+  console.error('Bob could not reach its backups, so it did not start: ' + error.message);
+  process.exit(1);
+}
 const schema = `
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS paired_devices (
@@ -106,6 +126,25 @@ setTimeout(deliverReminders, 1000).unref();
 // gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
 const signInRequired = googleConfigured;
 const access = accessList({ dataDir, DatabaseSync });
+
+// Snapshot every few minutes, and once more when Bob is stopped (publishing stops the old copy).
+if (backups) {
+  const snapshots = snapshotter({ dataDir, target: backups, DatabaseSync });
+  snapshots.every(Number(process.env.BOB_BACKUP_EVERY_MS) || 5 * 60 * 1000);
+  setTimeout(() => snapshots.run().catch(error => console.error('Backup:', error.message)), 2000).unref();
+  let stopping = false;
+  const stop = async signal => {
+    if (stopping) return;
+    stopping = true;
+    try {
+      const result = await Promise.race([snapshots.run(), new Promise((_, fail) => setTimeout(() => fail(new Error('timed out')), 8000))]);
+      console.log('Backups: saved ' + result.files + ' database(s) before stopping (' + signal + ').');
+    } catch (error) { console.error('Backup before stopping failed:', error.message); }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+}
 const loginDays = 30;
 const pendingSignins = new Map();
 

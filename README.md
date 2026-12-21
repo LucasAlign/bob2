@@ -23,7 +23,28 @@ Import `LucasAlign/bob2` and use Node.js 22.13 or newer (the included `.replit` 
 
 Open the preview address in its own browser tab and start with demo mode. Google and AI credentials (`ANTHROPIC_API_KEY` for Claude, or `OPENAI_API_KEY`) are optional and belong in Replit Secrets. If you connect Google, add the Replit address plus `/auth/callback` to the OAuth client's authorized redirects. Using a custom domain for the published app? Add `BOB_PUBLIC_ORIGIN` (for example `https://bob.example.com`) to Replit Secrets and add that address plus `/auth/callback` to the redirects too.
 
-Use fictional data for the hosted preview. The browser extension's current connection is scoped to local Bob on port 3210. Hosted browser previews also need Chromium installed on the server. Schedules run while Bob's process is running, and server-side pilot data uses SQLite.
+Use fictional data for the hosted preview. The browser extension's current connection is scoped to local Bob on port 3210. Hosted browser previews also need Chromium installed on the server. Schedules run while Bob's process is running, and server-side pilot data uses SQLite, saved to Object Storage when published (see below).
+
+### Keep your data when you publish
+
+Replit gives a published app an empty file system every time you publish, so everything in `data/` (the invite list and each person's database) would be lost. Published Bob keeps it in Replit Object Storage instead:
+
+- Every 5 minutes, and when publishing stops the old copy, Bob copies each database to the bucket under `bob/latest/`. It uploads only the databases that changed.
+- When Bob starts with an empty `data/` folder, it copies the latest snapshot back before anyone signs in. If it can't reach the bucket, it stops rather than start empty.
+- The first snapshot of each day is also kept under `bob/daily/` for 14 days.
+- If Bob crashes without warning, changes from the last 5 minutes or less can be lost.
+
+Before publishing:
+
+1. Open the **Object Storage** tool in the workspace and create a bucket. Bob uses the workspace's default bucket (or `BOB_BACKUP_BUCKET`).
+2. In **Secrets**, add `BOB_SECRET` (a long random string) and `BOB_VAPID_PRIVATE_KEY` (generate one with the command below). Published Bob won't start without them. Never change either one afterwards: `BOB_SECRET` decides which database belongs to which person and unlocks saved Google sign-ins, and `BOB_VAPID_PRIVATE_KEY` keeps phones signed up for reminders.
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log(e.getPrivateKey('base64url'))"
+```
+
+The first line makes a `BOB_SECRET`, the second a `BOB_VAPID_PRIVATE_KEY`. The key files in `data/` are never copied to the bucket, so the bucket alone can't unlock anyone's Google sign-ins. `BOB_BACKUP=off` turns snapshots off. `BOB_BACKUP_DIR` uses a local folder instead of Object Storage, for testing.
 
 ## Try browser use
 
