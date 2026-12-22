@@ -21,7 +21,7 @@ self.addEventListener('push', event => {
     renotify: true,
     requireInteraction: Boolean(message.id),
     icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    badge: '/badge-96.png',
     data: { id: message.id ?? null, url: local(message.url) },
   };
   // Android and desktop show these buttons; iPhone shows the reminder and opens Bob when tapped.

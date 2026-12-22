@@ -204,7 +204,7 @@ The home page starts with one prompt box for typing or talking, a short heads-up
 **Easiest way:** right after someone connects Gmail, Bob shows a big **One more step** card with a **Download the helper** button (it's also under **Connections → Set up my computer**, and on any search that couldn't look at the computer). The download is a small `Bob helper setup.cmd` file with a one-time pairing code built in, good for 15 minutes. Opening it saves the companion to `%LOCALAPPDATA%\Bob`, connects to Bob, and searches Documents, Desktop, Downloads, and Pictures with nothing to type. Windows SmartScreen may say it protected the PC; the card tells the user to click **More info**, then **Run anyway**. The setup window closes by itself, and the helper then runs in the background.
 
 - **Starts by itself:** a **Bob helper** shortcut in the person's own Startup folder starts it at each Windows sign-in. It gets the current version from Bob first.
-- **Easy to see and stop:** right-click the **B** by the clock to open Bob, see recent problems, stop until the next sign-in, or stop it for good.
+- **Easy to see and stop:** right-click the **red stapler** by the clock to open Bob, see recent problems, stop until the next sign-in, or stop it for good.
 - **Never as administrator:** Outlook refuses programs that run at a different permission level (error 80080005), and the helper needs no special rights. Even if the setup file is opened as administrator, the background helper is started at the normal level.
 
 The card watches for the helper and says when the computer is connected. **Not now** hides the automatic prompt for a week.
@@ -307,7 +307,7 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 - **Undoing a delete** puts the email back in its old folder, or in the Inbox if the helper has restarted since.
 - **If the helper stops halfway through a change,** Bob says it isn't sure whether the change happened. It never tries it a second time by itself.
 - **What is searched:** the person's own accounts in Outlook, in every mail folder except Deleted, Junk, and Drafts. Shared mailboxes and archive files are left out. Matching emails are sent to that person's Bob to show them, and to the AI provider when the AI answers. Bob doesn't store them.
-- **The PC has to be on** with the helper running (the **B** by the clock). Bob says so when it can't reach it.
+- **The PC has to be on** with the helper running (the **red stapler** by the clock). Bob says so when it can't reach it.
 - **Not supported:** the "new Outlook" and Outlook in a web browser.
 - **If Outlook asks whether a program may access email information,** press **Allow**. Outlook normally only asks when it thinks the antivirus is off or out of date. Bob does not go around that question.
 - **If Windows can't connect Bob to Outlook,** Outlook is stuck, or one of the two was opened with "Run as administrator". Restart the PC and open both the normal way. If Windows says the class isn't registered (80040154), run a Quick Repair of Office. For anything unexpected, Bob shows what Windows said, and so does the helper window.

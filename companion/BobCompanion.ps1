@@ -1130,11 +1130,9 @@ function Start-TrayIcon {
     [void]$shell.AddScript({
         Add-Type -AssemblyName System.Windows.Forms
         Add-Type -AssemblyName System.Drawing
-        $picture = New-Object Drawing.Bitmap 32, 32
-        $canvas = [Drawing.Graphics]::FromImage($picture)
-        $canvas.Clear([Drawing.Color]::FromArgb(51, 35, 25))
-        $font = New-Object Drawing.Font 'Segoe UI', 18, ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel)
-        $canvas.DrawString('B', $font, [Drawing.Brushes]::White, 7, 3)
+        # Bob's app icon, a 32 by 32 PNG (public/favicon.svg at that size).
+        $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAD8klEQVR4AcRWWUxTWxRd50IvzxYKSp/Svvj0QfPy8h7J++iHE0iC/vgniSb6ocY4E7/UGiNqTCSEhGriFw4/jnGIA/jlB46J0RCNJpIYhxKN0lYoiFApvR2O+xwFOtwSVFpO7r7n9Ax7rb3P3rtXQVLTZtnnh632HZq17LRmtd+dFLGVnZI6SXcSHEYJcMsca8hadh05eMgZDoOxtWComhQBWyd1km6BwW02ywgRSYCs3RxWc18wxpaPLGSqFxhhbnwRspWtEhgKB3mBYR3ACpGtxmBhwHYBp0Rs9t0AW4isN7ZIs5ZuFR6Qrsg6vgBkylaKAT5XjKdEOC8hApm5+4daEOeHBvCI+hjn+vYxVkQEMCnteTiE0wS4qs+LGV43qvxdWN/fjcXUL+ntQlc0ooeT99MEhmIx3AgGsJ1A/vn4Fo6e99hE42vDXxBIsviBNoy9A349ApSCutP6k09I0ZHAJywlq4p8nVjxyYcTZHWnvnUJSq4S2WgSMbFhXA90k+KzBLCWgGwEuMD/AXsGenGf7lUc/hHRaPPwRAm4I2Gs7vPh7+532EBuvUjs/eRy0vFTz5ycXKw3mmFSUu1NmfGR1VVk6dXhAIZ0GE+EwWJ1GvblT8fl6SXoKfkLr2fNxfGimbpHUwg00R13x6K6m/Um/81VsYGsc5ktaP99NjSbHW2WP3DAXIzl0/JRqOToHRudSyFwOxSEyWRCXV0dqqurRzeKQTG5cFmeEfsLZuBmsQ0D1lI8m/knmsk6hzEfVwpNMkBFkAop8Lihet5I2fN5glnQT9ZXVFSgvr4ejY2NAhe78ovwlKzzlpSilYAFgWoi8hsb4+/SvmDlhbP4f8tGGaQiUEMYK0DBNNc5pkFCASpjaGtrQ3NzMxoaGuTsQrrT/wx5cpzuFQwEUFNTA5fLhfLy8nTbUuZTCCj0BRKNRlFbW4uWlhZ5IJSGvVz8/jKazWhtbUVlZSU6OjrQ1NQETueEaJoG1VzwfWdip8T/FJt5nNtG1q5QGh4a7MN48qTPD4fDgfb2dnnM6XSCMSZFVVU86O3B0UA/ko1JILCDyqVeVRMpOR64WPNS7EjkNK/H9F/hJP3bqK7Eb0kg8Coi6lX88uSPAzyWoDSBwDFKJxHhmZKDlL6HCy3pCczOMcgczxSBvURAYMQzSPBA/EK2xvRNyF9mCywZhzLupcKAZ5iiJrAVFuUnpwgfLIbjiuFj5y2AX8o+CX7J4HPfkUFoAJxUAAezRoJjUGISoCTAPO73BjZUSqX4W/GnhYw9HOcElsAUGJKAGDCPx5/nddewCF/EYlx45Bx55d6vyrfz/Azj2IlYdJ7qfbNGYAlMIV8BAAD//5qFtisAAAAGSURBVAMASiUFmYjpiJkAAAAASUVORK5CYII=')
+        $picture = New-Object Drawing.Bitmap (New-Object IO.MemoryStream (, $png))
         $icon = New-Object Windows.Forms.NotifyIcon
         $icon.Icon = [Drawing.Icon]::FromHandle($picture.GetHicon())
         $icon.Text = $tray.text
@@ -1157,7 +1155,7 @@ function Start-TrayIcon {
         })
         $icon.ContextMenuStrip = $menu
         $icon.Visible = $true
-        $icon.ShowBalloonTip(8000, 'Bob is running', 'Bob can now find things on this computer. Right-click the B by the clock to stop it.', 'Info')
+        $icon.ShowBalloonTip(8000, 'Bob is running', 'Bob can now find things on this computer. Right-click the red stapler by the clock to stop it.', 'Info')
         $timer = New-Object Windows.Forms.Timer
         $timer.Interval = 2000
         $timer.add_Tick({ if ($icon.Text -ne $tray.text) { $icon.Text = $tray.text } })
@@ -1227,7 +1225,7 @@ if ($Install) {
         Start-BackgroundCopy (Install-Startup)
         Write-Host ''
         Write-Host 'Bob now runs in the background and starts by itself when you sign in to Windows.' -ForegroundColor Green
-        Write-Host 'Look for the B by the clock. Right-click it to stop Bob. You can close this window.'
+        Write-Host 'Look for the red stapler by the clock. Right-click it to stop Bob. You can close this window.'
         Start-Sleep -Seconds 6
         exit 0
     } catch { Write-Warning ('Bob could not set itself up to run in the background, so it runs in this window instead. ' + $_.Exception.Message) }
