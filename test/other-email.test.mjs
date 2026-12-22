@@ -63,7 +63,7 @@ test('IMAP settings fill in known providers and refuse private network addresses
 
 test('Outlook links per person, shows up in Find, opens, stars, and only sends after the reviewed Send', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-mail-'));
-  const port = 5000 + Math.floor(Math.random() * 400);
+  const port = 10900 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/microsoft-mock.mjs', 'server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '',

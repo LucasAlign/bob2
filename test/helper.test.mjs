@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 test('the one-click helper file pairs this browser without typing a code', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-helper-'));
-  const port = 3800 + Math.floor(Math.random() * 400);
+  const port = 11700 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },

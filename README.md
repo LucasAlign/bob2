@@ -272,7 +272,7 @@ Once Google is connected, **Connections → Add another Google account** adds mo
 - A reply goes out from the account the email came to. For a new email, **From** in the email form picks the address; the main one is the default. With more than one address, the question before sending names the one it goes out from.
 - If Google ends one connection, the others keep working and **Reconnect** appears next to that account.
 - Google Drive search uses the one account chosen under **Connect Google Drive search**.
-- While the Google app is in **Testing**, every extra address must also be added under **Audience → Test users**. A work or school account may need its administrator to allow Bob.
+- While the Google app is in **Testing**, every extra address must also be added under **Audience → Test users**, or Google shows “Access blocked”. Google also ends each connection after seven days. Bob then says which account it lost on the main screen, in Connections, and next to search results, with a **Reconnect** button. A work or school account may need its administrator to allow Bob.
 
 The main account lives in `google_tokens`. The others are linked accounts (`gmail-box.mjs`) with the same methods as Outlook and IMAP mailboxes.
 

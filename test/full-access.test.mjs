@@ -67,7 +67,7 @@ test('Bob notices an email that mentions a file it doesn’t have', () => {
 
 test('Google: read, organize, delete, and send email, and change every calendar, asking before anything risky', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-full-'));
-  const port = 6000 + Math.floor(Math.random() * 400) * 2;
+  const port = 14000 + Math.floor(Math.random() * 400) * 2;
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/google-mock.mjs', 'server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',

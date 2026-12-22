@@ -12,7 +12,7 @@ import { parseFind } from '../public/find-query.js';
 
 async function startBob(context, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-demo-'));
-  const port = 5000 + Math.floor(Math.random() * 400);
+  const port = 10500 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/google-signin-mock.mjs', 'server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir,

@@ -597,7 +597,7 @@ async function findOnline(session, input) {
     const results = await Promise.all(linkedResults);
     const gmail = sources.mail?.connected && !sources.mail.demo ? sources.mail.items ?? [] : [];
     const items = [...gmail, ...results.flatMap(result => result.items)].sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, 10);
-    const error = [!sources.mail?.demo && sources.mail?.error, mailTrouble(results, names => 'Bob could not read ' + names + ' just now.')].filter(Boolean).join(' ');
+    const error = [!sources.mail?.demo && sources.mail?.error, mainEnded(session), mailTrouble(results, names => 'Bob could not read ' + names + ' just now.')].filter(Boolean).join(' ');
     sources.mail = { connected: true, items, ...(error ? { error } : {}) };
   }
   return { sources, query };
@@ -808,7 +808,9 @@ function calendarError(session, source, error, fallback) {
 
 // Events from every connected calendar. `trouble` says which ones could not be read.
 async function readEvents(session, { start, end }, sources = calendarSources(session)) {
-  if (!sources.length) throw problem(401, noCalendar);
+  if (!sources.length) throw problem(401, mainEnded(session) || noCalendar);
+  // Read before asking, so an ending noticed just now isn't told twice.
+  const missing = sources.some(source => source.token) ? '' : mainEnded(session);
   const results = await Promise.allSettled(sources.map(source => source.box.events({ start, end })));
   const failed = [];
   const events = new Map();
@@ -823,7 +825,7 @@ async function readEvents(session, { start, end }, sources = calendarSources(ses
     }
   });
   if (failed.length === sources.length) throw failed[0];
-  return { events: [...events.values()], trouble: failed.map(error => error.message).join(' ') };
+  return { events: [...events.values()], trouble: [missing, ...failed.map(error => error.message)].filter(Boolean).join(' ') };
 }
 
 async function calendarPeriod(session, { period, timeZone, demo, anchor, length = 30 }) {
@@ -1007,9 +1009,9 @@ function agentTools(session, { demo, timeZone, found = new Map(), foundFiles = n
         if (demo && !token && !others.length) return noted({ items: demoMailSearch(session, query, inbox) });
         const gmail = token ? guard(token, 'Gmail', async token => ({ items: inGmail(session, await searchMail(token, query, inbox)) })) : null;
         const linked = others.map(row => searchBox(row, inbox ? { inbox } : planFromQuery(query)));
-        if (!gmail && !linked.length) return { error: 'Email is not connected.' };
+        if (!gmail && !linked.length) return { error: mainEnded(session) || 'Email is not connected.' };
         const [main, ...rest] = await Promise.all([gmail ?? { items: [] }, ...linked]);
-        const error = [main.error, mailTrouble(rest, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
+        const error = [main.error, mainEnded(session), mailTrouble(rest, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
         return noted({ items: [...(main.items ?? []), ...rest.flatMap(result => result.items)].slice(0, 12), ...(error ? { error } : {}) });
       }
       case 'search_computer': {
@@ -1237,7 +1239,18 @@ function sendingFrom(session) {
 const needsReconnect = session => (activeToken(session.google) && !(allows(session.google, mailScope) && allows(session.google, calendarScope))) ||
   Boolean(!activeToken(session.google) && activeToken(session.calendar) && !allows(session.calendar, calendarScope));
 
+// Google can end a connection: every seven days while its app is in Testing, or when the person removes Bob
+// there. Bob remembers which one, so it can say so instead of looking as if it was never connected.
+const endings = {
+  mark: (service, token) => db.prepare('INSERT OR REPLACE INTO profile VALUES (?, ?)').run('ended:' + service, token?.email ?? ''),
+  clear: service => db.prepare('DELETE FROM profile WHERE key = ?').run('ended:' + service),
+  // The address, '' when it isn't known, or null when nothing ended.
+  get: service => db.prepare('SELECT value FROM profile WHERE key = ?').get('ended:' + service)?.value ?? null,
+};
+const mainEnded = session => session.google || endings.get('google') === null ? '' : (endings.get('google') || 'Your main Google account') + ' needs to be connected again in Connections.';
+
 function clearToken(session, token) {
+  for (const service of ['google', 'drive']) if (session[service] && session[service].value === token) endings.mark(service, session[service]);
   if (session.calendar?.value === token) session.calendar = null;
   if (session.google?.value === token) session.google = null;
   if (session.mail?.value === token) session.mail = null;
@@ -1600,7 +1613,11 @@ async function refreshTokens(session) {
     if (!token?.refresh || token.expires > Date.now() + 60000 || !googleConfigured) return;
     session.refreshing ??= {};
     session.refreshing[service] ??= refreshAccess(token).then(fresh => { session[service] = fresh; })
-      .catch(error => { if ([400, 401].includes(error.status)) session[service] = null; })
+      .catch(error => {
+        if (![400, 401].includes(error.status)) return;
+        if (['google', 'drive'].includes(service)) endings.mark(service, token);
+        session[service] = null;
+      })
       .finally(() => { delete session.refreshing[service]; });
     await session.refreshing[service];
   }));
@@ -1665,6 +1682,7 @@ async function apiRoutes(req, res, path, session) {
   if (req.method === 'GET' && path === '/api/status') {
     return send(res, 200, {
       googleConfigured, googleConnected: activeToken(session.google), googleEmail: session.google?.email ?? null,
+      googleEnded: session.google ? null : endings.get('google'), driveEnded: !session.drive && endings.get('drive') !== null,
       // Connected before Bob could change everything: works as before until it is connected again.
       googleNeedsReconnect: needsReconnect(session),
       calendarConnected: calendarSources(session).length > 0, googleCalendarConnected: Boolean(calendarToken(session)),
@@ -1825,12 +1843,13 @@ async function apiRoutes(req, res, path, session) {
     if (linked.length) {
       const results = await Promise.all(linked.map(row => searchBox(row, inbox ? { inbox } : { terms: query.split(/\s+/).filter(word => !/^(?:the|an?|my|and|or|for|from|of|to|in|on|about|with)$/i.test(word)) })));
       const items = [...(sources.mail.items ?? []), ...results.flatMap(result => result.items)].sort((a, b) => b.date - a.date).slice(0, 12);
-      const error = [sources.mail.error, mailTrouble(results, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
+      const error = [sources.mail.error, mainEnded(session), mailTrouble(results, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
       sources.mail = { connected: true, items, ...(error ? { error } : {}) };
     }
     return send(res, 200, { sources });
   }
   if (path === '/api/disconnect-search') {
+    endings.clear('drive');
     session.mail = null;
     session.drive = null;
     if (!gmailToken(session)) triage.forget('gmail');
@@ -2053,6 +2072,7 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { disconnected: true });
   }
   if (path === '/api/disconnect-google') {
+    endings.clear('google');
     session.google = null;
     session.calendar = null;
     session.oauth = null;
@@ -2224,7 +2244,7 @@ async function route(req, res, url, path) {
       const state = random();
       const service = { '/auth/google': 'combined', '/auth/google/add': 'another' }[path] ?? path.slice('/auth/'.length);
       // Connecting an account again suggests that account. Adding one lets the person pick.
-      const again = service === 'another' ? linkedMail.get(text(url.searchParams.get('account'), 16))?.email : service === 'combined' ? session.google?.email : undefined;
+      const again = service === 'another' ? linkedMail.get(text(url.searchParams.get('account'), 16))?.email : service === 'combined' ? session.google?.email ?? (endings.get('google') || undefined) : undefined;
       session.oauth = { state, verifier, service, expires: Date.now() + 10 * minutes };
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       return redirect(res, authorizationUrl(origin, state, challenge, service, { email: again, choose: service === 'another' && !again }));
@@ -2241,6 +2261,7 @@ async function route(req, res, url, path) {
         const token = await exchangeCode(origin, code, pending.verifier, pending.service);
         if (['combined', 'another'].includes(pending.service)) return redirect(res, '/?google=' + await connectGoogle(session, token, pending.service === 'another'));
         session[pending.service] = { ...token, refresh: token.refresh ?? session[pending.service]?.refresh };
+        if (pending.service === 'drive') endings.clear('drive');
         vault.sync(session);
       }
       catch { return redirect(res, '/?google=error'); }
@@ -2264,9 +2285,11 @@ async function route(req, res, url, path) {
 async function connectGoogle(session, token, adding) {
   const email = adding ? await gmailAddress(token.value) : await gmailAddress(token.value).catch(() => undefined);
   const main = session.google;
+  const mainEmail = main?.email ?? endings.get('google') ?? undefined;
   const linked = email && linkedMail.list().find(account => account.email === email && account.provider !== outlookPc);
   const known = linked?.provider === 'google';
-  const beside = email && main?.email !== email && (adding ? known || main || session.mail || session.calendar : main?.email);
+  // An ended main account keeps its place, waiting to be connected again.
+  const beside = email && mainEmail !== email && (adding ? known || main || mainEmail || session.mail || session.calendar : mainEmail);
   if (beside) {
     const refresh = token.refresh ?? (known ? linked.secret.refresh : undefined);
     if (!refresh) throw new Error('Google did not allow Bob to stay connected.');
@@ -2276,6 +2299,7 @@ async function connectGoogle(session, token, adding) {
   if (known) { linkedMail.remove(linked.id); triage.forget(linked.id); }
   if (main?.email && email && main.email !== email) triage.forget('gmail');
   session.google = { ...token, refresh: token.refresh ?? main?.refresh, ...(email ? { email } : {}) };
+  endings.clear('google');
   vault.sync(session);
   return 'connected';
 }

@@ -26,7 +26,7 @@ const { helperAnswer, outlookPcBox } = await import('../outlook-pc.mjs');
 async function startBob(context) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-outlook-pc-'));
   // fetch refuses some ports, such as 6665; there are none in this range.
-  const port = 7000 + Math.floor(Math.random() * 1500);
+  const port = 12500 + Math.floor(Math.random() * 1500);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },

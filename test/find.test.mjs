@@ -87,7 +87,7 @@ test('reads, organizes, threads, and sends Gmail messages only through the expec
 
 test('demo mode finds files and email, opens a message, and stars it with undo', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-find-'));
-  const port = 3800 + Math.floor(Math.random() * 300);
+  const port = 11300 + Math.floor(Math.random() * 300);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },

@@ -43,7 +43,7 @@ test('Bob never keeps anything that looks like a secret', () => {
 
 test('the conversation and what Bob learns stay in each person’s database, across restarts', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-companion-'));
-  const port = 5800 + Math.floor(Math.random() * 400);
+  const port = 14900 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   let server;
   const start = async () => {

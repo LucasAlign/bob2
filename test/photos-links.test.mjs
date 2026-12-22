@@ -50,7 +50,7 @@ test('a bare link still opens in the browser helper when the person asks to open
 
 test('Bob looks at a photo and reads a shared link, and rejects bad photos', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-photos-'));
-  const port = 6600 + Math.floor(Math.random() * 400);
+  const port = 10100 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/openai-companion-mock.mjs', 'server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
