@@ -20,6 +20,7 @@ import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { sealer, tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
+import { helperAnswer, helperProblem, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage } from './outlook-pc.mjs';
 import { guessProvider, imapProviders, imapSettings, mailAccounts, mailbox, microsoftAuthorizationUrl, microsoftConfigured, microsoftExchange, parseLinkedId, planFromQuery, verifyImap } from './mail-accounts.mjs';
 import { accountStore } from './accounts.mjs';
 import { accessList, normalEmail, normalName } from './access.mjs';
@@ -100,14 +101,28 @@ const linkedMail = accounts.scoped('mail');
 
 // Non-Gmail mailboxes (Outlook, Yahoo, iCloud, AOL, other) for the current person. See mail-accounts.mjs.
 const saveLinked = account => linkedMail.save(account.provider, account.email, account.secret, account.id);
-const linkedBoxes = () => linkedMail.list().map(account => ({ account, box: mailbox(account, saveLinked) }));
+const boxFor = account => {
+  if (account.provider !== outlookPc) return mailbox(account, saveLinked);
+  const session = browser();
+  return outlookPcBox(account, (action, mail) => askHelper(session, action, mail));
+};
+// Mailboxes Bob can write from. Outlook on the person's computer is read only.
+const writableMail = () => linkedMail.list().filter(account => account.provider !== outlookPc);
+// What to tell the person about mailboxes Bob could not read (or not completely).
+const mailTrouble = (results, verb) => {
+  const failed = results.filter(result => result.failed).map(result => result.failed);
+  return [failed.length && verb(failed.join(' and ')), ...results.map(result => result.note)].filter(Boolean).join(' ');
+};
+const searchBox = ({ account, box }, plan) => box.search(plan).then(items => ({ items, note: items.note }),
+  error => ({ items: [], ...(error.plain ? { note: error.message } : { failed: account.email }) }));
+const linkedBoxes = () => linkedMail.list().map(account => ({ account, box: boxFor(account) }));
 function linkedBox(id) {
   const parsed = parseLinkedId(id);
   const account = parsed && linkedMail.get(parsed.account);
   if (!account) throw problem(404, 'That email account is no longer connected.');
-  return { ...parsed, account, box: mailbox(account, saveLinked) };
+  return { ...parsed, account, box: boxFor(account) };
 }
-const mailError = (error, fallback) => problem(error.status === 401 ? 401 : error.status === 409 ? 409 : 502,
+const mailError = (error, fallback) => error.plain ? error : problem(error.status === 401 ? 401 : error.status === 409 ? 409 : 502,
   error.status === 401 ? 'Your email account needs to be connected again in Connections.' : error.status === 409 ? error.message : fallback);
 setInterval(() => {
   for (const account of accounts.all()) {
@@ -225,7 +240,31 @@ const minutes = 60000;
 const recentModelRequests = [];
 let activeBrowserRuns = 0;
 const random = (bytes = 32) => randomBytes(bytes).toString('hex');
-const online = session => session.device && Date.now() - session.device.seen < 15000;
+// A helper busy with a job can't check in, so it still counts as connected until that job runs out of time.
+const online = session => session.device && (Date.now() - session.device.seen < 15000 ||
+  [...session.jobs.values()].some(job => job.taken && !job.result && job.deadline > Date.now()));
+
+// Asks the helper for something in Outlook on the computer and waits for the answer.
+// The job is dropped as soon as it is answered, so email text isn't kept here.
+async function askHelper(session, action, mail) {
+  if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed, so I couldn’t look in Outlook there.');
+  if (!(session.device.version >= outlookHelperVersion)) throw plainProblem(helperTooOld);
+  const id = randomUUID();
+  const wait = 75000;
+  let timer;
+  try {
+    const result = await new Promise(resolve => {
+      session.jobs.set(id, { id, action, mail, deadline: Date.now() + wait, finish: resolve });
+      timer = setTimeout(() => resolve({ error: helperProblem() }), wait);
+    });
+    if (result.error) throw plainProblem(result.error);
+    return result;
+  } finally {
+    clearTimeout(timer);
+    session.jobs.delete(id);
+  }
+}
+const helperTooOld = 'The Bob helper on your computer needs an update. Close its black window, then open “Bob helper setup” again.';
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const problem = (status, message) => Object.assign(new Error(message), { status });
@@ -334,7 +373,7 @@ async function findOnline(session, input) {
   const sources = {};
   const tasks = [];
   const linked = plan.source !== 'drive' ? linkedBoxes() : [];
-  const linkedResults = linked.map(({ account, box }) => box.search(plan).then(items => ({ items }), () => ({ error: account.email })));
+  const linkedResults = linked.map(row => searchBox(row, plan));
   if (plan.source !== 'drive') {
     tasks.push((async () => {
       if (activeToken(session.mail)) {
@@ -365,9 +404,9 @@ async function findOnline(session, input) {
   if (linked.length) {
     const results = await Promise.all(linkedResults);
     const gmail = sources.mail?.connected && !sources.mail.demo ? sources.mail.items ?? [] : [];
-    const items = [...gmail, ...results.flatMap(result => result.items ?? [])].sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, 10);
-    const failed = results.filter(result => result.error).map(result => result.error);
-    sources.mail = { connected: true, items, ...(failed.length ? { error: 'Bob could not read ' + failed.join(' and ') + ' just now.' } : {}) };
+    const items = [...gmail, ...results.flatMap(result => result.items)].sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, 10);
+    const error = [!sources.mail?.demo && sources.mail?.error, mailTrouble(results, names => 'Bob could not read ' + names + ' just now.')].filter(Boolean).join(' ');
+    sources.mail = { connected: true, items, ...(error ? { error } : {}) };
   }
   return { sources, query };
 }
@@ -454,10 +493,11 @@ function agentTools(session, { demo, timeZone }) {
         const others = linkedBoxes();
         if (demo && !activeToken(session.mail) && !others.length) return { items: demoMailSearch(session, query, inbox) };
         const gmail = activeToken(session.mail) ? guard(session.mail, 'Gmail', async token => ({ items: await searchMail(token, query, inbox) })) : null;
-        const linked = others.map(({ account, box }) => box.search(inbox ? { inbox } : planFromQuery(query)).then(items => items, () => [{ error: 'Could not read ' + account.email + '.' }]));
+        const linked = others.map(row => searchBox(row, inbox ? { inbox } : planFromQuery(query)));
         if (!gmail && !linked.length) return { error: 'Email is not connected.' };
         const [main, ...rest] = await Promise.all([gmail ?? { items: [] }, ...linked]);
-        return { items: [...(main.items ?? []), ...rest.flat()].slice(0, 12), ...(main.error ? { error: main.error } : {}) };
+        const error = [main.error, mailTrouble(rest, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
+        return { items: [...(main.items ?? []), ...rest.flatMap(result => result.items)].slice(0, 12), ...(error ? { error } : {}) };
       }
       case 'search_drive': return guard(session.drive, 'Google Drive', async token => ({ items: await searchDrive(token, text(args.query, 160)) }));
       case 'find_meeting_times': {
@@ -642,12 +682,17 @@ function redirect(res, location) {
   res.end();
 }
 
+function settle(job, result) {
+  job.result = result;
+  job.finish?.(result);
+}
+
 function removeDevice(session) {
   if (session.device) devices.delete(session.device.hash);
   session.account.db.prepare('DELETE FROM paired_devices WHERE session = ?').run(session.id);
   session.device = null;
   for (const job of session.jobs.values()) {
-    if (!job.result) job.result = { error: 'Windows disconnected. Pair again and retry.' };
+    if (!job.result) settle(job, { error: 'Windows disconnected. Pair again and retry.' });
   }
 }
 
@@ -692,7 +737,8 @@ function helperSetup(req, res) {
 
 async function deviceRoute(req, res, path) {
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
-  const input = await json(req);
+  // An email read from Outlook on the computer can be longer than other answers.
+  const input = await json(req, path === '/device/result' ? 200000 : undefined);
   if (path === '/device/pair') {
     const code = text(input.code, 48).toLowerCase().replace(/\s/g, '');
     const entry = codes.get(code);
@@ -721,16 +767,27 @@ async function deviceRoute(req, res, path) {
   if (!device) throw problem(401, 'Pair this computer again.');
   device.seen = Date.now();
   if (path === '/device/poll') {
+    // Reopening the helper updates it without pairing again, so note its new version here.
+    if (Number.isInteger(input.version) && input.version !== device.version) {
+      device.version = input.version;
+      device.session.account.db.prepare('UPDATE paired_devices SET version = ? WHERE token_hash = ?').run(device.version, device.hash);
+    }
     const next = [...device.session.jobs.values()].find(job => !job.result && job.deadline > Date.now());
+    if (next) next.taken = true;
     return send(res, 200, { job: next ? {
       id: next.id, keyword: next.keyword, action: next.action, recent: next.recent, fileId: next.fileId,
-      terms: next.terms, kinds: next.kinds, since: next.since, until: next.until,
+      terms: next.terms, kinds: next.kinds, since: next.since, until: next.until, mail: next.mail,
     } : null });
   }
   if (path === '/device/result') {
     const job = device.session.jobs.get(input.id);
     if (!job || job.deadline <= Date.now()) throw problem(404, 'This search expired.');
     if (!job.result) {
+      if (job.action?.startsWith('mail-')) {
+        const answer = helperAnswer(job.action, input);
+        settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses) : answer);
+        return send(res, 200, { received: true });
+      }
       if (job.action === 'open' || job.action === 'open-folder') {
         const error = job.action === 'open-folder' ? 'Windows could not open Bob’s folder. Check that it still exists.' :
           'Windows could not open that file. Search again if it moved.';
@@ -770,6 +827,17 @@ async function deviceRoute(req, res, path) {
     return send(res, 200, { received: true });
   }
   throw problem(404, 'Unknown companion request.');
+}
+
+// The person pressed Yes on their computer: remember which mailbox it is, in their own database.
+function connectOutlookPc(account, addresses) {
+  const email = addresses[0];
+  if (!email) return { error: helperProblem({ reason: 'outlook-empty' }) };
+  const accountsNow = account.mail.list();
+  if (accountsNow.some(row => row.email === email && row.provider !== outlookPc)) return { error: email + ' is already connected to Bob.' };
+  // One computer, one Outlook: connecting again replaces the earlier entry.
+  account.mail.save(outlookPc, email, {}, accountsNow.find(row => row.provider === outlookPc)?.id);
+  return { connected: addresses.join(' and ') };
 }
 
 function prepareWorkflow(input) {
@@ -1086,11 +1154,9 @@ async function apiRoutes(req, res, path, session) {
     }));
     const linked = sources.mail ? linkedBoxes() : [];
     if (linked.length) {
-      const results = await Promise.all(linked.map(({ account, box }) => box.search(inbox ? { inbox } : { terms: query.split(/\s+/).filter(word => !/^(?:the|an?|my|and|or|for|from|of|to|in|on|about|with)$/i.test(word)) })
-        .then(items => ({ items }), () => ({ items: [], error: account.email }))));
-      const failed = results.filter(result => result.error).map(result => result.error);
+      const results = await Promise.all(linked.map(row => searchBox(row, inbox ? { inbox } : { terms: query.split(/\s+/).filter(word => !/^(?:the|an?|my|and|or|for|from|of|to|in|on|about|with)$/i.test(word)) })));
       const items = [...(sources.mail.items ?? []), ...results.flatMap(result => result.items)].sort((a, b) => b.date - a.date).slice(0, 12);
-      const error = [sources.mail.error, failed.length && 'Could not read ' + failed.join(' and ') + '.'].filter(Boolean).join(' ');
+      const error = [sources.mail.error, mailTrouble(results, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
       sources.mail = { connected: true, items, ...(error ? { error } : {}) };
     }
     return send(res, 200, { sources });
@@ -1109,7 +1175,7 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/files') {
     if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
-    if (![2, 3, 4].includes(session.device.version)) throw problem(409, 'Restart and pair the updated Windows companion.');
+    if (!(session.device.version >= 2)) throw problem(409, 'Restart and pair the updated Windows companion.');
     const keyword = text(input.keyword, 120);
     if (!keyword && !input.recent) throw problem(400, 'What file should I look for?');
     return send(res, 202, { id: queue({ keyword, action: 'find', recent: input.recent === 'yesterday' ? 'yesterday' : null, device: session.device }) });
@@ -1117,6 +1183,12 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/find/files') return send(res, 200, findFiles(session, input, queue));
   if (path === '/api/find/online') return send(res, 200, await findOnline(session, input));
   if (path === '/api/mail/message') return send(res, 200, await mailMessage(session, input));
+  if (path === '/api/mail/open') {
+    const { ref, account, box } = linkedBox(input.id);
+    if (account.provider !== outlookPc) throw problem(400, 'That email can’t be opened on your computer.');
+    await box.open(ref);
+    return send(res, 200, { opened: true });
+  }
   if (path === '/api/mail/modify') return send(res, 200, await mailModify(session, input));
   if (path === '/api/open-file') {
     if (input.demo === true && /^00000000-0000-4000-8000-0000000000\d\d$/.test(text(input.fileId, 36))) {
@@ -1170,9 +1242,10 @@ async function apiRoutes(req, res, path, session) {
     if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');
     const demo = input.demo === true;
     // Which mailbox sends: the one the email being answered came from, else Gmail, else the first linked account.
-    const linked = demo ? [] : linkedMail.list();
+    const linked = demo ? [] : writableMail();
     let mailboxId = linked.find(account => account.id === input.mailbox)?.id;
     if (!demo && !mailboxId && !activeToken(session.google)) mailboxId = linked[0]?.id;
+    if (!demo && !mailboxId && !activeToken(session.google) && linkedMail.list().length) throw problem(409, readOnlyMessage);
     if (!demo && !mailboxId) googleToken(session);
     const replyTo = mailboxId && parseLinkedId(input.replyTo)?.account === mailboxId ? parseLinkedId(input.replyTo).ref : undefined;
     const from = mailboxId ? linked.find(account => account.id === mailboxId).email : undefined;
@@ -1196,8 +1269,22 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { connected: email });
   }
   if (path === '/api/mail-accounts/remove') {
+    const provider = linkedMail.get(text(input.id, 16))?.provider;
     if (!linkedMail.remove(text(input.id, 16))) throw problem(404, 'That email account is already disconnected.');
+    // Also withdraw the permission saved on the computer, when it is reachable. Without an account here, Bob never asks it for email anyway.
+    if (provider === outlookPc) askHelper(session, 'mail-forget').catch(() => {});
     return send(res, 200, { removed: true });
+  }
+  // Outlook on the person's computer: the helper asks them there, and the browser waits for the answer.
+  if (path === '/api/mail-accounts/outlook-pc') {
+    if (!online(session)) return send(res, 200, { needsHelper: true });
+    if (!(session.device.version >= outlookHelperVersion)) throw problem(409, helperTooOld);
+    const waiting = [...session.jobs.values()].find(job => job.action === 'mail-connect' && !job.result && job.deadline > Date.now());
+    if (waiting) return send(res, 202, { id: waiting.id, computer: session.device.name });
+    const { email, name, login } = profileOf(session.account);
+    const id = queue({ action: 'mail-connect', mail: { person: text(name || email || login, 100).replace(/\s+/g, ' ') || 'this browser' } });
+    session.jobs.get(id).deadline = Date.now() + 150000;
+    return send(res, 202, { id, computer: session.device.name });
   }
   // One ongoing conversation and what Bob has learned, kept in this person's database.
   if (path === '/api/companion/turn') { companion.addTurn(input.role, input.text); return send(res, 200, { saved: true }); }

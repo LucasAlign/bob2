@@ -310,8 +310,8 @@ export function whenLabel(time, now = new Date()) {
 
 const periods = { today: 'today', tomorrow: 'tomorrow', week: 'over the next seven days', next: 'coming up next' };
 
-export async function waitForWindows(api, id) {
-  const end = Date.now() + 65000;
+export async function waitForWindows(api, id, wait = 65000) {
+  const end = Date.now() + wait;
   while (Date.now() < end) {
     const { result } = await api('search?id=' + encodeURIComponent(id));
     if (result?.error) throw new Error(result.error);

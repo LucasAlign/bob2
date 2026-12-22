@@ -1,5 +1,7 @@
 // "Add an email account" for mail that isn't Gmail. Outlook/Hotmail uses a Microsoft sign-in button.
 // Yahoo, iCloud, AOL, and others need an app password, so the steps are spelled out in plain words.
+import { waitForWindows } from './everyday.js';
+
 const guides = {
   yahoo: {
     name: 'Yahoo', help: 'https://login.yahoo.com/account/security/app-passwords',
@@ -66,6 +68,30 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     show('form');
   }
 
+  // Outlook on this person's own PC, read through the Bob helper. They say Yes on the computer itself.
+  let afterHelper = false;
+  async function connectPc() {
+    const status = $('other-mail-status');
+    afterHelper = false;
+    $('outlook-pc').disabled = true;
+    status.textContent = 'Checking your computer…';
+    try {
+      const { id, computer, needsHelper } = await api('mail-accounts/outlook-pc', {});
+      if (needsHelper) {
+        afterHelper = true;
+        status.textContent = 'First, set up the Bob helper on the computer that has Outlook. Then Bob will ask about Outlook there.';
+        window.dispatchEvent(new Event('bob:helper'));
+        return;
+      }
+      status.textContent = 'Look at the screen of ' + computer + '. Bob is asking if it may read Outlook. Press Yes there.';
+      const { connected } = await waitForWindows(api, id, 155000);
+      status.textContent = '🎉 Bob can now read ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
+      await refresh();
+    } catch (error) { status.textContent = error.message; }
+    finally { $('outlook-pc').disabled = false; }
+  }
+  $('outlook-pc').addEventListener('click', connectPc);
+
   for (const button of document.querySelectorAll('.mail-provider')) button.addEventListener('click', () => choose(button.dataset.provider));
   $('mail-cancel').addEventListener('click', () => dialog.close());
   $('mail-back').addEventListener('click', () => show('pick'));
@@ -95,13 +121,15 @@ export function otherEmail({ api, $, refresh, onConnected }) {
 
   return {
     open,
+    // Carries on with Outlook once the helper they were asked to set up is connected.
+    helperReady() { if (afterHelper) return connectPc(); },
     render(state) {
       microsoftReady = Boolean(state.microsoftConfigured);
       admin = Boolean(state.account?.admin);
       $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
         const item = document.createElement('li');
         const label = document.createElement('span');
-        label.textContent = account.email;
+        label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer (Bob only reads it)' : '');
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'quiet';

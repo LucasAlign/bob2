@@ -57,7 +57,7 @@ export function mailAccounts(db, { seal, open }) {
     },
     save(provider, email, secret, id = randomBytes(8).toString('hex')) {
       db.prepare(`INSERT INTO mail_accounts VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET data = excluded.data, email = excluded.email`).run(id, provider, email, seal(secret), Date.now());
+        ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, data = excluded.data, email = excluded.email`).run(id, provider, email, seal(secret), Date.now());
       return id;
     },
     remove: id => db.prepare('DELETE FROM mail_accounts WHERE id = ?').run(id).changes > 0,

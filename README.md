@@ -226,6 +226,24 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 - **Yahoo, iCloud, AOL** use IMAP and SMTP with an *app password*. Bob shows the steps in plain words, plus a button that opens the provider's app-password page. **Something else** asks for the incoming and outgoing server names too. Bob checks the login before saving it.
 - Each linked account is stored in that person's own database, with the password or token sealed by the server secret. Find searches Gmail and every linked mailbox together. Opening, starring, marking read, archiving (with Undo), replying, and forwarding work the same way, and **sending still needs the reviewed Send and the "Send this email to … now?" confirmation**.
 
+### Outlook on a Windows PC, without a Microsoft key
+
+**Connections → Use Outlook on my computer** reads the mail already in the classic Outlook program (such as Outlook 2019) through the Bob helper. It needs no Microsoft setup.
+
+1. On the PC that has Outlook, sign in to Bob and press **Use Outlook on my computer**. If the helper isn't running yet, Bob walks through setting it up first.
+2. A question from Bob appears on that PC, naming the mailboxes and the Bob account. Press **Yes**. No answer within two minutes counts as No.
+3. Ask Bob something like "find the email from Dana about the roof."
+
+- **Read only:** Bob can search, read, and open an email in Outlook on the PC. It never sends, changes, moves, or deletes one. To answer an email, press **Open in Outlook to reply**.
+- **What is searched:** the person's own accounts in Outlook, in every mail folder except Deleted, Junk, and Drafts. Shared mailboxes and archive files are left out. Matching emails are sent to that person's Bob to show them, and to the AI provider when the AI answers. Bob doesn't store them.
+- **The PC has to be on** with the helper window open. Bob says so when it can't reach it.
+- **Not supported:** the "new Outlook" and Outlook in a web browser.
+- **If Outlook asks whether a program may access email information,** press **Allow**. Outlook normally only asks when it thinks the antivirus is off or out of date. Bob does not go around that question.
+- **To stop:** press **Disconnect** next to the account in Connections.
+- **Updating an older helper:** close its black window and open **Bob helper setup** again. There is no need to pair again.
+
+The helper code is tested against a pretend Outlook when PowerShell 7 is installed (`BOB_TEST_PWSH` can point to it); otherwise those two tests are skipped.
+
 ## Enable Gmail and Google Calendar
 
 The pilot operator does this once. Testers then use **Connect Google** and approve the account permissions.
