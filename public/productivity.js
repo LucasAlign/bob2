@@ -144,7 +144,7 @@ export function productivityTools({ $, api, openView, openGrant, openNote, findF
     try {
       const { events, demo } = await api('brief', { timeZone: zone(), period, demo: $('demo').checked });
       if (request !== agendaRequest) return [];
-      $('today-calendar-status').textContent = demo ? 'Demo calendar' : 'Google Calendar';
+      $('today-calendar-status').textContent = demo ? 'Demo calendar' : 'From your calendar';
       list('today-calendar', events.map(event => item(event.title, event.date ? dateText(event.date) + ' · All day' :
         new Date(event.dateTime).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }))),
       'No events in this period.');

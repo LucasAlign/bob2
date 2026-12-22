@@ -1,3 +1,4 @@
+import { withApproval } from './approvals.js';
 // "Find my stuff": one search across the PC, Gmail, and Google Drive, shown as a few big, plain cards.
 // Opening an email shows it with big buttons. Changes to email can be undone, and nothing is sent
 // without the person pressing Send and confirming.
@@ -217,6 +218,26 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     if (voice) say(message);
   }
 
+  // Star, archive, spam, move, or delete some emails. Deleting asks first and resolves null if the answer is no.
+  // `folder` is a folder's name, or { id } from the folder list.
+  async function changeMail(op, ids, folder) {
+    const demo = demoMode();
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const count = ids.length === 1 ? 'the email' : ids.length + ' emails';
+    if (op === 'delete') {
+      const result = await withApproval(api, await api('mail/trash', { ids, demo, timeZone: zone }));
+      if (!result) return null;
+      const items = result.items.map(({ id }) => ({ id, op: 'restore' }));
+      return { message: result.problem || 'Moved ' + count + ' to the Trash.', items: result.items, undo: items.length ? () => api('mail/organize', { items, demo }) : null };
+    }
+    const where = folder?.id ? { folder: folder.id } : folder ? { folderName: folder } : {};
+    const result = await api('mail/organize', { items: ids.map(id => ({ id, op, ...where })), demo });
+    const items = result.items.filter(item => item.id && item.undo).map(item => ({ id: item.id, ...item.undo }));
+    const done = { archive: 'Moved ' + count + ' out of your inbox.', spam: 'Reported ' + count + ' as spam.', move: 'Moved ' + count + ' to ' + (folder?.name ?? folder) + '.',
+      star: 'Starred ' + count + '.', unstar: 'Removed the star.', read: 'Marked ' + count + ' as read.', unread: 'Marked ' + count + ' as unread.' }[op];
+    return { message: result.problem || done, items: result.items, undo: items.length ? () => api('mail/organize', { items, demo }) : null };
+  }
+
   async function openEmail(id, plan, voice = false) {
     answer('Opening the email…');
     const message = await api('mail/message', { id, demo: demoMode() });
@@ -225,6 +246,17 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     const subject = make('h3', message.subject);
     const meta = make('p', 'From ' + message.from + ' · ' + when(message.date));
     meta.className = 'find-meta';
+    const people = make('p', [message.to && 'To ' + message.to, message.cc && 'Cc ' + message.cc].filter(Boolean).join(' · '));
+    people.className = 'find-meta';
+    const attached = make('div');
+    attached.className = 'email-files';
+    for (const file of message.attachments ?? []) {
+      const link = make('a', '📎 ' + file.name);
+      link.href = '/api/mail/attachment?id=' + encodeURIComponent(id) + '&file=' + encodeURIComponent(file.ref);
+      link.setAttribute('download', file.name);
+      link.className = 'quiet button-link';
+      attached.append(link);
+    }
     const body = make('div', message.body || message.snippet || '(This email has no text.)');
     body.className = 'email-body';
     const actions = make('div');
@@ -260,22 +292,57 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       try { await api('mail/open', { id }); status.textContent = 'It’s open in Outlook on your computer. You can reply there.'; }
       catch (error) { showError(error); }
     };
-    const reply = () => email({ recipient: message.address, subject: /^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject, body: '',
+    const reply = (cc = []) => email({ recipient: message.address, cc, subject: /^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject, body: '',
       thread: { threadId: message.demo ? undefined : message.threadId, inReplyTo: message.messageId || undefined, references: message.references || undefined,
         mailbox: message.account, replyTo: message.account ? id : undefined } });
+    // Everyone else on the email, without the person's own address where Bob knows it.
+    const others = [...new Set(((message.to ?? '') + ' ' + (message.cc ?? '')).toLowerCase().match(/[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])]
+      .filter(address => address !== message.address?.toLowerCase() && address !== message.mailbox?.toLowerCase() && address !== message.me?.toLowerCase());
+    const replyAll = () => reply(others);
     const forward = () => email({ recipient: '', subject: 'Fwd: ' + message.subject,
       body: '\n\n---------- Forwarded message ----------\nFrom: ' + message.from + '\nSubject: ' + message.subject + '\n\n' + message.body, forward: true });
     const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], message.mailbox ? 'Starred.' : 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
     const read = () => state.unread ? change([], ['UNREAD'], 'Marked as read.', 'Marked as unread again.') : change(['UNREAD'], [], 'Marked as unread.', 'Marked as read again.');
+    // After these the email is somewhere else, so the buttons make way for Undo.
+    async function away(op, folder) {
+      try {
+        const done = await changeMail(op, [id], folder);
+        if (!done) { status.textContent = 'Okay, I left it where it is.'; return; }
+        actions.hidden = true;
+        attached.hidden = true;
+        status.textContent = done.message;
+        undo.replaceChildren(...(done.undo ? [button('Undo', async () => {
+          try {
+            const { items } = await done.undo();
+            if (items[0]?.id) id = items[0].id;
+            actions.hidden = false;
+            status.textContent = 'Okay, I put it back.';
+            undo.replaceChildren();
+          } catch (error) { showError(error); }
+        })] : []));
+      } catch (error) { showError(error); }
+    }
+    async function chooseFolder() {
+      try {
+        const { folders } = await api('mail/folders', { id, demo: demoMode() });
+        if (!folders.length) { status.textContent = 'That mailbox has no folders of its own yet.'; return; }
+        const select = make('select');
+        select.setAttribute('aria-label', 'Folder');
+        select.append(...folders.map(folder => new Option(folder.name, folder.id)));
+        undo.replaceChildren(select, big('Move it', () => away('move', folders.find(folder => folder.id === select.value)), true));
+        select.focus();
+      } catch (error) { showError(error); }
+    }
     const archive = () => change([], ['INBOX'], 'Moved out of your inbox. It’s still in All Mail.', 'Moved back to your inbox.');
 
     function draw() {
       if (message.readOnly) { actions.replaceChildren(big('Open in Outlook to reply', openThere, true)); return; }
       actions.replaceChildren(
-        big('Reply', reply, true), big('Forward', forward),
+        big('Reply', () => reply(), true), ...(others.length ? [big('Reply to everyone', replyAll)] : []), big('Forward', forward),
         big(state.starred ? '★ Starred' : '☆ Star', star),
         big(state.unread ? 'Mark as read' : 'Mark as unread', read),
         ...(state.inInbox ? [big('Move out of inbox', archive)] : []),
+        big('Move to a folder', chooseFolder), big('Spam', () => away('spam')), big('Delete', () => away('delete')),
       );
     }
     draw();
@@ -285,7 +352,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     gmail.target = '_blank';
     gmail.rel = 'noopener noreferrer';
     gmail.className = 'quiet button-link';
-    view.append(subject, meta, body, actions, undo, ...(back ? [back] : []), ...(message.demo || !message.url ? [] : [gmail]));
+    view.append(subject, meta, ...(people.textContent ? [people] : []), body, ...(attached.childElementCount ? [attached] : []), actions, undo, ...(back ? [back] : []), ...(message.demo || !message.url ? [] : [gmail]));
     answer('Here’s the email. What would you like to do?', view);
     if (voice) say('Here’s the email from ' + sender(message.from) + '. ' + (message.readOnly ? 'Say “open in Outlook” to answer it on your computer.' : 'You can say reply, forward, star it, or mark it as read.'));
     // Lets the person say "reply", "star it", or "mark it as read" while the email is open.
@@ -293,10 +360,13 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       const words = spoken.toLowerCase();
       const keep = async action => { await action(); return 'keep'; };
       if (message.readOnly) return /\b(?:outlook|reply|answer|respond|write back|forward|star|flag|archive|mark)\b/.test(words) ? keep(openThere) : false;
+      if (/\breply (?:to )?(?:all|everyone|everybody)\b/.test(words)) { replyAll(); return true; }
       if (/\b(?:reply|answer|respond|write back)\b/.test(words)) { reply(); return true; }
       if (/\bforward\b/.test(words)) { forward(); return true; }
       if (/\b(?:unstar|remove (?:the )?star)\b/.test(words)) return keep(() => state.starred ? star() : null);
       if (/\b(?:star|flag|important)\b/.test(words)) return keep(() => state.starred ? null : star());
+      if (/^(?:please )?(?:delete|trash|throw (?:it|this|that) (?:away|out)|get rid of)\b/.test(words)) return keep(() => away('delete'));
+      if (/\b(?:spam|junk)\b/.test(words)) return keep(() => away('spam'));
       if (/\bunread\b/.test(words)) return keep(() => state.unread ? null : read());
       if (/\bread\b/.test(words)) return keep(() => state.unread ? read() : null);
       if (/\b(?:archive|out of (?:my |the )?inbox|put it away|file it)\b/.test(words)) return keep(archive);
@@ -304,7 +374,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     });
   }
 
-  return { find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail, pick, summary: () => { const text = lastSummary; lastSummary = undefined; return text; } };
+  return { find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail, changeMail, pick, summary: () => { const text = lastSummary; lastSummary = undefined; return text; } };
 }
 
 export { kindOf };

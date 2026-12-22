@@ -128,7 +128,7 @@ test('Outlook links per person, shows up in Find, opens, stars, and only sends a
   const restored = await post('mail/modify', { id: archived.body.id, add: ['INBOX'] });
   assert.equal(restored.body.inInbox, true);
 
-  // Reply: a draft first, then Send only with the explicit send flag.
+  // Reply: a draft first, then Send only after a separate yes.
   const prepared = await post('prepare-email', { recipient: 'joe@roofs.example', mailbox: opened.body.account, replyTo: restored.body.id });
   assert.equal(prepared.status, 200);
   const draft = await post('commit', { id: prepared.body.id, subject: 'Re: Roof repair estimate', body: 'Thanks, Joe. That works.' });
@@ -136,7 +136,49 @@ test('Outlook links per person, shows up in Find, opens, stars, and only sends a
   assert.equal(draft.body.from, 'ann@outlook.example');
   const prepared2 = await post('prepare-email', { recipient: 'joe@roofs.example', mailbox: opened.body.account, replyTo: restored.body.id });
   const sent = await post('commit', { id: prepared2.body.id, subject: 'Re: Roof repair estimate', body: 'Thanks, Joe. That works.', send: true });
-  assert.equal(sent.body.sent, true);
+  assert.equal(sent.body.sent, undefined, 'asking to send does not send');
+  assert.match(sent.body.approval.title, /Send this email to joe@roofs\.example now\?/);
+  assert.equal((await post('approvals/approve', { id: sent.body.approval.id }, other)).status, 404, 'another person cannot answer for them');
+  assert.equal((await post('approvals/approve', { id: sent.body.approval.id })).body.sent, true);
+
+  // Folders, spam, and the Trash.
+  const folders = await post('mail/folders', { id: restored.body.id });
+  assert.deepEqual(folders.body.folders.map(folder => folder.name), ['Recipes']);
+  const [filed] = (await post('mail/organize', { items: [{ id: restored.body.id, op: 'move', folderName: 'recipes' }] })).body.items;
+  const [undone] = (await post('mail/organize', { items: [{ id: filed.id, ...filed.undo }] })).body.items;
+  assert.equal((await post('mail/message', { id: undone.id })).body.inInbox, true, 'Undo puts it back where it was');
+  const asked = await post('mail/trash', { ids: [undone.id] });
+  assert.match(asked.body.approval.lines[0], /Roof repair estimate.*Joe Roofer/);
+  assert.equal((await post('mail/message', { id: undone.id })).status, 200, 'still there until the Yes');
+  const trashed = await post('approvals/approve', { id: asked.body.approval.id });
+  assert.equal(trashed.body.trashed, 1);
+  const [saved] = (await post('mail/organize', { items: [{ id: trashed.body.items[0].id, op: 'restore' }] })).body.items;
+  assert.equal((await post('mail/message', { id: saved.id })).body.inInbox, true);
+
+  // The Outlook calendar.
+  const week = { period: 'home', timeZone: 'America/New_York', anchor: '2026-12-27', length: 7 };
+  const events = async () => (await post('brief', week)).body.events;
+  const find = async title => (await events()).find(event => event.title === title);
+  const [call, lunch, review, trip] = await Promise.all(['Roof call', 'Team lunch', 'Yearly review', 'Trip'].map(find));
+  assert.deepEqual([trip.date, trip.endDate, call.dateTime], ['2026-12-29', '2026-12-31', '2026-12-28T17:00:00.000Z']);
+  assert.deepEqual([call.editable, review.editable, review.invited, lunch.guests[0].response], [true, false, true, 'accepted']);
+  const zone = { timeZone: 'America/New_York' };
+  const moved = await post('calendar/save', { ...zone, ...call, dateTime: '2026-12-28T19:00:00Z', endDateTime: '2026-12-28T20:00:00Z' });
+  assert.equal(moved.body.event.dateTime, '2026-12-28T19:00:00.000Z');
+  assert.match(moved.body.event.notes, /meet\.example/, 'untouched notes keep the meeting link');
+  assert.equal((await post('calendar/save', { ...zone, ...call, title: 'Late change' })).status, 409, 'an older copy cannot overwrite a newer one');
+  const cancel = await post('calendar/delete', { ...zone, id: lunch.id });
+  assert.match(cancel.body.approval.lines.join(' '), /joe@roofs\.example.*cancelled/);
+  assert.ok(await find('Team lunch'));
+  assert.equal((await post('approvals/approve', { id: cancel.body.approval.id })).body.deleted, true);
+  assert.equal(await find('Team lunch'), undefined);
+  const decline = await post('calendar/respond', { ...zone, id: review.id, answer: 'declined' });
+  await post('approvals/approve', { id: decline.body.approval.id });
+  assert.equal(await find('Yearly review'), undefined);
+  const added = await post('calendar/save', { ...zone, title: 'Book club', dateTime: '2026-12-30T19:00:00Z', endDateTime: '2026-12-30T20:00:00Z', guests: ['lily@friends.example'] });
+  assert.match(added.body.approval.title, /invite the guests/);
+  assert.equal(await find('Book club'), undefined);
+  assert.equal((await post('approvals/approve', { id: added.body.approval.id })).body.event.guests[0].email, 'lily@friends.example');
 
   assert.equal((await post('mail-accounts/remove', { id: opened.body.account })).status, 200);
   assert.deepEqual((await (await fetch(origin + '/api/status', { headers: { cookie } })).json()).otherMail, []);

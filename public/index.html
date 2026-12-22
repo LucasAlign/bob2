@@ -545,18 +545,18 @@
       </div>
       <label class="check"><input id="demo" type="checkbox"> Demo mode <span>Keeps calendar events and drafts on this computer.</span></label>
       <p id="model-status" class="muted"></p>
-      <h3>Gmail &amp; Calendar</h3>
+      <h3>Google: email and calendar</h3>
       <p id="google-status" class="muted"></p>
-      <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect Google Calendar</a>
-      <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Gmail and Calendar</a>
+      <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Google email and calendar</a>
+      <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect only Google Calendar</a>
       <button id="disconnect-google" class="quiet" type="button" hidden>Disconnect Google</button>
-      <h3>Connected search</h3>
+      <h3>Google Drive</h3>
       <p id="connected-search-status" class="muted"></p>
-      <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect Gmail search</a>
+      <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect only Gmail</a>
       <a id="connect-drive-search" class="action-link" href="/auth/drive" hidden>Connect Google Drive search</a>
-      <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect search accounts</button>
-      <h3 id="other-mail-title">Outlook and other email</h3>
-      <p class="muted">Outlook, Hotmail, Yahoo, iCloud, AOL, or another email account. Bob finds and organizes these emails too, and still asks before sending anything.</p>
+      <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect Drive and Gmail search</button>
+      <h3 id="other-mail-title">Outlook and other accounts</h3>
+      <p class="muted">Outlook, Hotmail, Yahoo, iCloud, AOL, or another email account. Bob can read, organize, and write these emails, and with Outlook the calendar too. Bob always asks before sending or deleting anything.</p>
       <ul class="other-mail-list" id="other-mail-list"></ul>
       <button id="outlook-connect" class="primary" type="button">Connect Outlook</button>
       <button id="outlook-pc" class="primary" type="button">Use Outlook on my computer</button>
@@ -617,10 +617,23 @@
               <label>Location<input id="event-location" maxlength="300"></label>
               <label>Color<select id="event-color"><option value="grape">Steel</option><option value="mint">Mint</option><option value="sky">Blue</option><option value="amber">Amber</option><option value="rose">Rose</option></select></label>
             </div>
+ <label>Guests<input id="event-guests" maxlength="4000" placeholder="name@example.com, name@example.com"></label>
+            <p id="event-answers" class="muted" hidden></p>
+            <label id="event-calendar-row" hidden>Calendar<select id="event-calendar"></select></label>
             <label>Notes<textarea id="event-notes" rows="3" maxlength="4000"></textarea></label>
           </fieldset>
+          <div id="event-invitation" hidden>
+            <p id="event-invitation-text"></p>
+            <div class="event-actions" id="event-responses">
+              <button class="quiet" type="button" data-answer="accepted">Yes, I’m going</button>
+              <button class="quiet" type="button" data-answer="tentative">Maybe</button>
+              <button class="quiet" type="button" data-answer="declined">No</button>
+            </div>
+          </div>
           <p id="event-error" role="status"></p>
           <div class="event-actions">
+            <button id="event-delete" class="quiet" type="button" hidden>Delete event</button>
+            <button id="event-delete-all" class="quiet" type="button" hidden>Delete every date</button>
             <button id="event-close" class="quiet" type="button">Cancel</button>
             <button id="event-save" class="primary" type="submit">Save event</button>
           </div>

@@ -1,3 +1,5 @@
+import { withApproval } from './approvals.js';
+
 const defaults = [
   { name: 'Email', url: 'https://mail.google.com/' },
   { name: 'Calendar', url: 'https://calendar.google.com/' },
@@ -175,6 +177,7 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
   let saving = false;
   let loading = false;
   let timelineScroll;
+  let calendars = [];
   const demo = () => $('demo').checked;
   const canWrite = () => connected || demo();
   const today = () => dateKey.format(new Date());
@@ -185,10 +188,10 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     load();
   }
 
-  function showDialog(event, day, minute = 9 * 60, title = '', before = event) {
+  function showDialog(event, day, minute = 9 * 60, title = '', before = event, guests = []) {
     if (saving) return;
     if (!canWrite()) {
-      status.textContent = $('demo').closest('label').hidden ? 'Connect Google to add events.' : 'Connect Google or turn on demo mode to add events.';
+      status.textContent = $('demo').closest('label').hidden ? 'Connect a Google or Outlook calendar to add events.' : 'Connect a calendar or turn on demo mode to add events.';
       return;
     }
     editing = event;
@@ -198,7 +201,25 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     $('event-fields').disabled = !writable;
     $('event-save').hidden = !writable;
     $('event-close').textContent = writable ? 'Cancel' : 'Close';
-    $('event-error').textContent = writable ? '' : 'Open Google Calendar to manage this event.';
+    $('event-error').textContent = writable || event.invited ? '' : 'This event can’t be changed from Bob.';
+    const removable = Boolean(event && (event.removable ?? event.editable));
+    $('event-delete').hidden = !removable;
+    $('event-delete').textContent = event?.series ? 'Delete this date' : 'Delete event';
+    $('event-delete-all').hidden = !removable || !event.series;
+    $('event-guests').value = (event?.guests ?? []).map(guest => guest.email).join(', ') || guests.join(', ');
+    const replies = (event?.guests ?? []).filter(guest => said[guest.response]);
+    $('event-answers').hidden = !replies.length;
+    $('event-answers').textContent = replies.map(guest => (guest.name || guest.email) + ': ' + said[guest.response]).join(' · ');
+    $('event-invitation').hidden = !event?.invited;
+    $('event-invitation-text').textContent = event?.invited ? (event.organizer || 'Someone') + ' invited you. ' + (said[event.response] ? 'You answered: ' + said[event.response] + '.' : 'Are you going?') : '';
+    // Which calendar a new event goes on, when there is more than one.
+    const several = !event && !demo() && calendars.length > 1;
+    $('event-calendar-row').hidden = !several;
+    if (several) {
+      const chosen = $('event-calendar').value;
+      $('event-calendar').replaceChildren(...calendars.map(row => new Option(row.name, row.id)));
+      if (calendars.some(row => row.id === chosen)) $('event-calendar').value = chosen;
+    }
     $('event-title').value = event?.title ?? title;
     $('event-notes').value = event?.notes ?? '';
     $('event-location').value = event?.location ?? '';
@@ -211,6 +232,32 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     $('event-start').value = event?.date || localInput(start);
     $('event-end').value = event?.date ? shiftDay(event.endDate, -1) : localInput(end);
     dialog.showModal();
+  }
+
+  const said = { accepted: 'yes', declined: 'no', tentative: 'maybe' };
+
+  // Deleting and answering an invitation: the server asks first, then this runs.
+  async function change(path, body, done) {
+    if (saving) return;
+    saving = true;
+    try {
+      const result = await withApproval(api, await api(path, { ...body, demo: demo(), timeZone: zone() }));
+      if (!result) return;
+      if (dialog.open) dialog.close();
+      onChange(done);
+      await load(done);
+      return true;
+    } catch (error) {
+      if (dialog.open) $('event-error').textContent = error.message;
+      else throw error;
+    } finally { saving = false; }
+  }
+  const removeEvent = (event, id = event.id) => change('calendar/delete', { id }, 'Deleted ' + event.title + '.');
+  const dialogButton = (id, run) => $(id).addEventListener('click', () => { if (editing) run(editing); });
+  dialogButton('event-delete', event => removeEvent(event));
+  dialogButton('event-delete-all', event => removeEvent(event, event.series));
+  for (const button of $('event-responses').querySelectorAll('button')) {
+    button.addEventListener('click', () => { if (editing) change('calendar/respond', { id: editing.id, answer: button.dataset.answer }, 'Answered ' + editing.title + '.'); });
   }
 
   $('event-all-day').addEventListener('change', () => {
@@ -229,7 +276,12 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     saving = true;
     $('event-save').disabled = true;
     try {
-      const { event: saved } = await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move });
+      const result = await withApproval(api, await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move }));
+      if (!result) {
+        if (!dialog.open) status.textContent = 'Okay, nothing was changed.';
+        return false;
+      }
+      const { event: saved } = result;
       if (before && timeKey(before) !== timeKey(saved)) {
         const { date, endDate, dateTime, endDateTime, ...details } = saved;
         lastMove = { mode, event: { ...details, ...eventTimes(before) } };
@@ -261,10 +313,11 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     const end = $('event-end').value;
     const times = allDay ? { date: start, endDate: shiftDay(end, 1) } :
       { dateTime: new Date(start).toISOString(), endDateTime: new Date(end).toISOString() };
+    const guests = $('event-guests').value.split(/[\s,;]+/).filter(Boolean);
     const result = await save({
       id: editing?.id, version: editing?.version, title: $('event-title').value, notes: $('event-notes').value,
       location: $('event-location').value, color: editing?.color === $('event-color').value && !demo() ? undefined : $('event-color').value,
-      ...times,
+      ...times, guests, ...(editing || demo() || $('event-calendar-row').hidden ? {} : { calendar: $('event-calendar').value }),
     }, false, original);
     if (result) $('calendar-title').focus({ preventScroll: true });
   });
@@ -440,7 +493,7 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     if (!connected && !mode) {
       loading = false;
       $('calendar-refresh').disabled = false;
-      status.textContent = 'Connect Google in Connections to see your calendar.';
+      status.textContent = 'Connect a Google or Outlook calendar in Connections to see it here.';
       return;
     }
     $('calendar-refresh').disabled = true;
@@ -448,8 +501,9 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
     try {
       const result = await api('brief', { period: 'home', demo: mode, timeZone: zone(), anchor: days[0], length: days.length });
       if (id !== request) return;
-      status.textContent = (message ? message + ' ' : '') + (mode ? 'Demo calendar' : 'Google Calendar');
+      status.textContent = (message ? message + ' ' : '') + (mode ? 'Demo calendar' : result.trouble || 'Your calendar is up to date.');
       render(days, result.events);
+      if (!mode) calendars = (await api('calendars').catch(() => ({ calendars }))).calendars;
     } catch (error) {
       if (id === request) status.textContent = error.message;
     } finally {
@@ -466,9 +520,9 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
   $('calendar-week-view').addEventListener('click', () => { view = 'week'; load(); });
   $('calendar-month-view').addEventListener('click', () => { view = 'month'; load(); });
   $('calendar-refresh').addEventListener('click', () => load());
-  $('demo').addEventListener('change', () => update({ googleConnected: connected }));
+  $('demo').addEventListener('change', () => update({ calendarConnected: connected }));
   function update(state) {
-    connected = state.googleConnected;
+    connected = state.calendarConnected;
     const current = String(connected) + ':' + demo() + ':' + today();
     if (previous === current) return;
     previous = current;
@@ -485,18 +539,19 @@ export function homeCalendar({ $, api, onChange = () => {} }) {
       const { event, mode } = lastMove;
       saving = true;
       try {
-        await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move: true });
+        if (!await withApproval(api, await api('calendar/save', { ...event, demo: mode, timeZone: zone(), move: true }))) return 'Okay, nothing was changed.';
         lastMove = undefined;
         onChange('Undid calendar move · ' + event.title);
         if (!$('calendar').hidden) await load('Move undone.');
         return 'Restored the earlier time for ' + event.title + '.';
       } finally { saving = false; }
     },
-    openEditor({ title, day, minute, event }) {
+    removeEvent,
+    openEditor({ title, day, minute, event, guests }) {
       const key = day || event?.date || (event?.dateTime && dateKey.format(new Date(event.dateTime))) || today();
       if (key !== anchor) switchDate(key);
       const details = event?.editable && (day || minute !== undefined) ? moveEvent(event, key, minute) : event;
-      showDialog(details, key, minute, title, event);
+      showDialog(details, key, minute, title, event, guests);
     },
   };
 }

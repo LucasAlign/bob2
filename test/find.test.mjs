@@ -113,6 +113,7 @@ test('demo mode finds files and email, opens a message, and stars it with undo',
   assert.equal((await post('mail/modify', { id: message.id, remove: ['STARRED'], demo: true })).starred, false);
 
   const { id } = await post('prepare-email', { recipient: message.address, demo: true, threadId: 'bad id!', inReplyTo: '<ok@mail>' });
-  const sent = await post('commit', { id, subject: 'Re: Roof estimate', body: 'Sounds good.', send: true });
+  const { approval } = await post('commit', { id, subject: 'Re: Roof estimate', body: 'Sounds good.', send: true });
+  const sent = await post('approvals/approve', { id: approval.id });
   assert.deepEqual([sent.sent, sent.title], [true, 'Sent email to mark@example.com']);
 });

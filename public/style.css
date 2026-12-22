@@ -169,8 +169,8 @@ button, .action-link { border: 0; padding: .55rem .9rem; border-radius: .55rem; 
 .week-track { position: relative; cursor: crosshair; background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 48px); }
 .week-event { position: absolute; overflow: hidden; min-height: 15px; }
 .week-event strong { display: block; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#event-dialog, #work-editor, #packet-editor, #helper-dialog, #mail-dialog { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
-#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop, #helper-dialog::backdrop, #mail-dialog::backdrop { background: #2b211a80; }
+#event-dialog, #work-editor, #packet-editor, #helper-dialog, #mail-dialog, .approval-dialog { width: min(36rem, calc(100% - 2rem)); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: var(--surface); color: var(--text); }
+#event-dialog::backdrop, #work-editor::backdrop, #packet-editor::backdrop, #helper-dialog::backdrop, #mail-dialog::backdrop, .approval-dialog::backdrop { background: #2b211a80; }
 #queue-schedule-form { margin-top: .75rem; }
 #queue-result { border-top: 1px solid var(--line); padding-top: .75rem; }
 #queue-result-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -468,3 +468,11 @@ body[data-screen=home].side-open .side { display: flex; }
 .mail-field input { font-size: 1.15rem; padding: .7rem .8rem; }
 .other-mail-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
 .other-mail-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
+
+/* The yes-or-no question before sending, deleting, or telling guests. */
+.approval-dialog h2 { font-size: 1.4rem; margin-top: 0; overflow-wrap: anywhere; }
+.approval-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; max-height: 45vh; overflow: auto; overflow-wrap: anywhere; }
+.email-files { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.email-extra[hidden] { display: none; }
+#event-responses { justify-content: flex-start; margin-bottom: 1rem; }
+#event-delete, #event-delete-all { margin-right: auto; }
