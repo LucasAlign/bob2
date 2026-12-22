@@ -4,6 +4,7 @@ import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
 import { createFinder } from './find.js';
 import { withApproval } from './approvals.js';
+import { attachments, mentionsAttachment } from './attach.js';
 import { parseFind } from './find-query.js';
 import { byTopic } from './topics.js';
 import { turnOnNotifications } from './push.js';
@@ -792,6 +793,14 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const addresses = input => input.value.split(/[\s,;]+/).filter(Boolean);
     const subject = field(form, 'Subject', { value: topic || (intent.body ? 'Quick note' : ''), maxLength: 160 });
     const body = field(form, 'Message', { multiline: true, value: polish && intent.body ? tidy(intent.body) : intent.body, maxLength: 8000 });
+    const files = attachments({ api, showError, forwarded: demo ? [] : intent.files });
+    form.append(files.node);
+    form.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault(); });
+    form.addEventListener('drop', event => {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault();
+      files.take([...event.dataTransfer.files]);
+    });
     summary = 'I drafted an email for review.' + (subject.value ? '\nSubject: ' + subject.value : '') +
       (body.value ? '\n' + body.value : '');
     const buttons = make('div');
@@ -809,15 +818,17 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     form.append(buttons, confirmRow);
     let id;
     let lockedRecipient;
+    let editing;
     const inputs = [to, cc, bcc, subject, body];
-    const lock = on => { for (const input of inputs) input.readOnly = on; };
+    const lock = on => { for (const input of inputs) input.readOnly = on; files.lock(on); };
     async function commit(sending) {
+      const attached = await files.ids();
       const recipient = to.value.trim().toLowerCase();
       if (!id || lockedRecipient !== recipient) {
         ({ id } = await api('prepare-email', { recipient, demo, ...(intent.thread ?? {}) }));
         lockedRecipient = recipient;
       }
-      return api('commit', { id, subject: subject.value, body: body.value, cc: addresses(cc), bcc: addresses(bcc), send: sending });
+      return api('commit', { id, subject: subject.value, body: body.value, cc: addresses(cc), bcc: addresses(bcc), files: attached, send: sending });
     }
     function finished(result, sending) {
       status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + lockedRecipient + (result.from ? ' from ' + result.from : '') + '.' + (result.note ? ' ' + result.note : '')) :
@@ -847,11 +858,13 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       const no = make('button', 'Not yet');
       no.type = 'button';
       no.className = 'quiet big-button';
-      confirmRow.replaceChildren(make('p', approval.title), yes, no);
+      const forgot = !files.count() && mentionsAttachment(body.value) ? 'You mention an attachment, but no file is attached.' : '';
+      confirmRow.replaceChildren(...(forgot ? [make('p', forgot)] : []), make('p', approval.title), yes, no);
       confirmRow.hidden = false;
       buttons.hidden = true;
       yes.focus();
-      const back = () => { confirmRow.hidden = true; buttons.hidden = false; lock(false); sendButton.focus(); };
+      // Once the question is answered, what the person says is about the email again.
+      const back = () => { followUp = editing; confirmRow.hidden = true; buttons.hidden = false; lock(false); sendButton.focus(); };
       no.addEventListener('click', () => { api('approvals/decline', { id: approval.id }).catch(() => {}); back(); });
       yes.addEventListener('click', async () => {
         yes.disabled = no.disabled = true;
@@ -859,12 +872,12 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         // Each yes works once, so trying again asks again.
         catch (error) { back(); showError(error); }
       });
-      if (voice) say(approval.title + ' Say yes to send it.');
-      followUp = async reply => {
+      if (voice) say((forgot ? forgot + ' ' : '') + approval.title + ' Say yes to send it.');
+      followUp = async (reply, spoken) => {
         if (/^(?:yes|yeah|yep|send(?: it)?|go ahead|ok(?:ay)?)\b/i.test(reply.trim())) { yes.click(); return true; }
         if (/^(?:no|nope|not yet|wait|hold on|don'?t)\b/i.test(reply.trim())) { no.click(); return true; }
         no.click();
-        return false;
+        return editing(reply, spoken);
       };
     });
     form.addEventListener('submit', async event => {
@@ -881,6 +894,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         !body.value.trim() ? 'What should the email say?' : 'Read it over. Press Send when it looks right, or save it as a draft.';
       status.textContent = question;
       followUp = !to.validity.valid || !body.value.trim() ? async (reply, spoken) => {
+        // They filled it in by hand meanwhile, so this isn't the answer to that question.
+        if (to.validity.valid && body.value.trim()) { updatePrompt(); return followUp(reply, spoken); }
         if (!to.validity.valid) {
           const address = emailFrom(reply) || resolveContact(reply);
           // A question or a new request is not a name: let Bob handle it instead of trapping it here.
@@ -902,12 +917,20 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
           if (!subject.value.trim()) subject.value = draft?.subject || 'Quick note';
         }
         updatePrompt(spoken);
-      } : async reply => {
+      } : async (reply, spoken) => {
         // "Send it" and "save it" press the buttons. Sending still asks the yes-or-no question that names who it goes to.
         if (/^(?:ok(?:ay)?,?\s+)?(?:send(?: it| the email| that)?|yes,? send(?: it)?|go ahead and send(?: it)?)(?: please| now)?[.!]*$/i.test(reply.trim())) { sendButton.click(); return true; }
+        // Browsers only open the file picker from a press, so Bob points at the button.
+        if (/^(?:please |can you |could you )?(?:attach|add|include)\b.*\b(?:files?|attachments?|documents?|photos?|pictures?|pdf|it|that)\b/i.test(reply.trim())) {
+          status.textContent = 'Press “Attach a file” and pick it. Then press Send when it looks right.';
+          files.focus();
+          if (spoken) say(status.textContent);
+          return 'keep';
+        }
         if (/^(?:save(?: it)?(?: as a draft| for later)?|keep it as a draft)[.!]*$/i.test(reply.trim())) { save.click(); return true; }
         return false;
       };
+      editing = followUp;
       if (voice && (!to.validity.valid || !body.value.trim())) say(question);
     }
     answer('', form);
