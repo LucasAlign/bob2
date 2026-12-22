@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('someone on the internet who isn’t signed in gets nothing but the sign-in page', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-privacy-'));
-  const port = 7300 + Math.floor(Math.random() * 400);
+  const port = await new Promise(resolve => {
+    const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+  });
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',
