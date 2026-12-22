@@ -29,11 +29,26 @@ export function followConversation($, scroller) {
   let following = true;
   let frame = 0;
   const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-  const conversing = () => ['transcript', 'request-turn', 'answer', 'proposal-panel'].some(id => !$(id).hidden);
+  let main = false;
+  const hasChat = () => ['transcript', 'request-turn', 'answer', 'proposal-panel'].some(id => !$(id).hidden);
+  const conversing = () => !main && hasChat();
+
+  // On a chat, the arrow leads to the main screen. On Bob's other screens, it leads to the one before.
+  function arrows() {
+    const onHome = document.body.dataset.screen === 'home';
+    $('go-back').hidden = onHome && !conversing();
+    $('go-back-label').textContent = onHome ? 'Home' : 'Back';
+    $('go-home').hidden = onHome;
+    $('go-chat').hidden = !(main && hasChat());
+    document.body.classList.toggle('can-go-back', !$('go-back').hidden);
+  }
 
   function settle() {
     frame = 0;
+    arrows();
     home.classList.toggle('conversing', conversing());
+    home.classList.toggle('at-main', main);
+    if (main) { scroller.scrollTop = 0; return; }
     if (!following || document.body.dataset.screen !== 'home') return;
     const turn = $('request-turn');
     const answer = $('answer');
@@ -52,7 +67,10 @@ export function followConversation($, scroller) {
   soon();
   return {
     // Called when the person sends something: jump to the bottom and follow Bob's answer.
-    sent() { following = true; soon(); },
+    sent() { main = false; following = true; soon(); },
+    // The main screen, with the chat put aside but not cleared; false brings the chat back.
+    showMain(show) { main = show; following = !show; settle(); },
+    arrows,
   };
 }
 

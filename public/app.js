@@ -64,7 +64,8 @@ async function api(path, data) {
   return result;
 }
 
-function openView(name, { navigate = true, focus = true } = {}) {
+// `main` opens home on its main screen instead of in the middle of the chat.
+function openView(name, { navigate = true, focus = true, main = false } = {}) {
   if (!$(name)?.hasAttribute('data-view')) name = 'home';
   const calendarWasHidden = $('calendar').hidden;
   currentView = name;
@@ -78,12 +79,17 @@ function openView(name, { navigate = true, focus = true } = {}) {
   });
   $('tools-menu').open = false;
   if (navigate && location.hash !== (name === 'home' ? '' : '#' + name)) {
-    history.pushState(null, '', name === 'home' ? '/' : '#' + name);
+    // Counts the screens opened inside Bob, so Back never leaves Bob for another website.
+    history.pushState({ screens: (history.state?.screens ?? 0) + 1 }, '', name === 'home' ? '/' : '#' + name);
   }
+  // The browser's own Back button returns to home the way the person left it.
+  if (name === 'home' && navigate) follow.showMain(main);
+  follow.arrows();
   if (calendarWasHidden && !$('calendar').hidden && !firstStatus) calendar.show();
   if (focus) {
     window.scrollTo(0, 0);
-    const heading = name === 'home' ? $('request') : $(name).querySelector('h2');
+    // On a phone, the main screen stays in full view instead of opening the keyboard.
+    const heading = name === 'home' ? $(main && matchMedia('(pointer: coarse)').matches ? 'greeting' : 'request') : $(name).querySelector('h2');
     if (name !== 'home') heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
@@ -107,8 +113,14 @@ const calendar = homeCalendar({ $, api, onChange(label) {
 } });
 document.querySelectorAll('[data-open-view]').forEach(link => link.addEventListener('click', event => {
   event.preventDefault();
-  openView(link.dataset.openView);
+  openView(link.dataset.openView, { main: true });
 }));
+$('go-home').addEventListener('click', () => openView('home', { main: true }));
+$('go-chat').addEventListener('click', () => openView('home'));
+$('go-back').addEventListener('click', () => {
+  if (currentView !== 'home' && history.state?.screens) history.back();
+  else openView('home', { main: true });
+});
 window.addEventListener('popstate', () => openView(location.hash.slice(1), { navigate: false }));
 
 async function openFolder() {
@@ -444,8 +456,8 @@ document.querySelectorAll('.prompt-suggestions button[data-request]').forEach(bu
     $('request-form').requestSubmit();
   });
 });
-$('suggest-reminder').addEventListener('click', () => { if (!$('ask').disabled) handle.reminderPrompt(); });
-$('suggest-letter').addEventListener('click', () => { if (!$('ask').disabled) handle.letterPrompt(); });
+$('suggest-reminder').addEventListener('click', () => { if (!$('ask').disabled) { follow.sent(); handle.reminderPrompt(); } });
+$('suggest-letter').addEventListener('click', () => { if (!$('ask').disabled) { follow.sent(); handle.letterPrompt(); } });
 $('request').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
