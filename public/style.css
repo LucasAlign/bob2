@@ -330,6 +330,20 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .tools-menu summary { min-height: 2.75rem; display: flex; align-items: center; }
 .side, .dock, .side-backdrop { display: none; }
 
+/* The way back: always at the top left, even far down a long screen. */
+.top-left, .go { display: flex; align-items: center; gap: .5rem; }
+.top-left { gap: .9rem; }
+.go:not(:has(> :not([hidden]))) { display: none; }
+.go-button { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; border: 1px solid var(--line); font-size: 1rem; white-space: nowrap; }
+.go-button svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.go-chat { margin: .35rem auto 0; }
+#greeting:focus { outline: none; }
+html { scroll-padding-top: 5.5rem; }
+body:not([data-screen=home]) .top { position: sticky; top: 0; z-index: 5; background: var(--page); }
+.tools-menu nav { max-height: calc(100dvh - 5.5rem); overflow-y: auto; }
+#home.at-main > :is(#transcript, #request-turn, #answer, #proposal-panel) { display: none; }
+@media (max-width: 40rem) { body.can-go-back .brand { display: none; } }
+
 body[data-screen=home] {
   position: fixed; left: 0; right: 0; top: var(--app-top, 0);
   height: var(--app-height, 100dvh);

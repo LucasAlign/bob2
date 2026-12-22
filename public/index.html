@@ -17,7 +17,13 @@
 </head>
 <body data-screen="home">
   <header class="top">
+    <div class="top-left">
+    <nav class="go" aria-label="Go back">
+      <button class="quiet go-button" id="go-back" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M12 5l-7 7 7 7"/></svg><span id="go-back-label">Back</span></button>
+      <button class="quiet go-button" id="go-home" type="button" hidden><span aria-hidden="true">🏠</span> Home</button>
+    </nav>
     <a class="brand" href="#home" data-open-view="home"><span class="mark" aria-hidden="true">B</span> Bob <span class="version">2.0</span></a>
+    </div>
     <div class="top-actions">
     <button class="quiet side-toggle" id="side-toggle" type="button" aria-controls="side" aria-expanded="false"><span aria-hidden="true">📂</span> Recent</button>
     <details class="tools-menu" id="tools-menu">
@@ -51,7 +57,8 @@
     <div id="home" data-view>
     <section class="voice" aria-labelledby="greeting">
       <div id="orb" class="orb" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-      <h1 id="greeting">What can I help with?</h1>
+      <h1 id="greeting" tabindex="-1">What can I help with?</h1>
+      <button class="quiet go-button go-chat" id="go-chat" type="button" hidden>Back to our chat <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M12 5l7 7-7 7"/></svg></button>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
         <button class="quiet" type="button" data-request="What’s new in my email?">✉️ What’s new in my email?</button>
