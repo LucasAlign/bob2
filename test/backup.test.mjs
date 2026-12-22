@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { backupTarget, databaseFiles, folderTarget, missingProductionSecrets, restoreIfEmpty, snapshotter } from '../backup.mjs';
+import { backupTarget, databaseFiles, folderTarget, missingProductionSecrets, openBackup, restoreIfEmpty, sealBackup, snapshotter } from '../backup.mjs';
 import { tokenVault } from '../token-vault.mjs';
 
 const quiet = { error() {} };
@@ -74,6 +74,36 @@ test('a snapshot comes back into an empty data folder, keys and all', async cont
 
   // A folder that already has databases is left alone.
   assert.equal((await restoreIfEmpty({ dataDir: fresh, target })).restored, false);
+});
+
+test('with BOB_SECRET, nothing readable reaches the bucket, and only the same secret opens it', async context => {
+  const root = await mkdtemp(join(tmpdir(), 'bob-backup-'));
+  const before = process.env.BOB_SECRET;
+  context.after(() => { if (before === undefined) delete process.env.BOB_SECRET; else process.env.BOB_SECRET = before; return rm(root, { recursive: true, force: true }); });
+  const dataDir = join(root, 'data');
+  const bucket = join(root, 'bucket');
+  const target = folderTarget(bucket);
+  makeDatabase(dataDir, 'access.sqlite', ['call Mom at 5']).close();
+  const stored = folder => readFileSync(join(bucket, 'bob', ...folder, 'files', 'access.sqlite'));
+
+  // A snapshot from before encryption still comes back.
+  delete process.env.BOB_SECRET;
+  await snapshotter({ dataDir, target, DatabaseSync, log: quiet }).run();
+  assert.match(stored(['latest']).toString('latin1'), /call Mom at 5/);
+  process.env.BOB_SECRET = 'the real secret';
+  assert.equal((await restoreIfEmpty({ dataDir: join(root, 'old'), target })).restored, true);
+
+  // The first run of the new version replaces the readable copies, today's daily one included.
+  await snapshotter({ dataDir, target, DatabaseSync, log: quiet }).run();
+  for (const folder of [['latest'], ['daily', new Date().toISOString().slice(0, 10)]]) assert.doesNotMatch(stored(folder).toString('latin1'), /call Mom|SQLite/);
+  assert.equal((await restoreIfEmpty({ dataDir: join(root, 'fresh'), target })).restored, true);
+  assert.deepEqual(notes(join(root, 'fresh', 'access.sqlite')), ['call Mom at 5']);
+
+  process.env.BOB_SECRET = 'another secret';
+  await assert.rejects(restoreIfEmpty({ dataDir: join(root, 'wrong'), target }), /BOB_SECRET is not the one/);
+  assert.deepEqual(databaseFiles(join(root, 'wrong')), []);
+  const env = { BOB_SECRET: 'x' };
+  assert.throws(() => openBackup('users/b/bob.sqlite', sealBackup('users/a/bob.sqlite', Buffer.from('hi'), env), env), /could not be unlocked/, 'files can’t be swapped');
 });
 
 test('a damaged snapshot stops the restore instead of starting with half the data', async context => {

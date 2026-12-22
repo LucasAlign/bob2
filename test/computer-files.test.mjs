@@ -60,6 +60,52 @@ test('the AI can only propose moving or deleting files', () => {
   [{ type: 'file', op: 'move', ids: [id], folder: 'Taxes' }, { type: 'file', op: 'delete', ids: [id] }]);
 });
 
+test('the AI answers from a file it found, and its move waits for the person', async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-files-ai-'));
+  const port = 9900 + Math.floor(Math.random() * 90);
+  const origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['--import', './test/fixtures/openai-files-mock.mjs', 'server.mjs'], {
+    env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
+  });
+  let running = true;
+  context.after(() => { running = false; server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+  const cookie = (await fetch(origin + '/api/status')).headers.get('set-cookie').split(';')[0];
+  const send = (path, body, headers) => fetch(origin + path, { method: 'POST', headers: { origin, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const post = async (path, body = {}) => (await send('/api/' + path, body, { cookie })).json();
+  const { token } = await (await send('/device/pair', { code: (await post('pair')).code, name: 'GARY-PC', version: 9 })).json();
+  const device = (path, body) => send('/device/' + path, body, { authorization: 'Bearer ' + token });
+  const id = '12345678-1234-1234-1234-123456789012';
+  const jobs = [];
+  let files = 'all';
+  (async () => {
+    while (running) {
+      const { job } = await (await device('poll', { version: 9, files })).json().catch(() => ({}));
+      if (job) {
+        jobs.push(job.action);
+        await device('result', { id: job.id, ...(job.action === 'search' ? { files: [{ id, name: 'Roof letter.txt', folder: 'Documents', modified: '2026-12-01T00:00:00.1234567Z', size: 4 }] } :
+          { data: Buffer.from('The roof costs $4,000. ' + 'x'.repeat(400000)).toString('base64') }) });
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  })().catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 200));
+
+  const result = await post('agent', { request: 'What does the roof letter say? Then move it to Taxes', history: [], facts: [] });
+  assert.match(result.reply, /The roof costs \$4,000/);
+  assert.deepEqual(result.actions, [{ type: 'file', op: 'move', ids: [id, 'f'.repeat(36)], folder: 'Taxes', items: [{ id, title: 'Roof letter.txt', detail: 'Documents' }] }]);
+  assert.deepEqual(jobs, ['search', 'file-read'], 'nothing is moved by the AI');
+  assert.equal((await device('result', { id, data: 'x'.repeat(300000) })).status, 413, 'long answers are only taken for a file Bob asked for');
+
+  files = 'usual';
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match((await post('agent', { request: 'What does the roof letter say?', history: [], facts: [] })).reply, /needs your OK on the computer/);
+  assert.deepEqual(jobs, ['search', 'file-read', 'search']);
+});
+
 const pwsh = process.env.BOB_TEST_PWSH || 'pwsh';
 const noPwsh = spawnSync(pwsh, ['-NoProfile', '-Command', '1']).status !== 0 && 'PowerShell is not installed';
 

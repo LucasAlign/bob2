@@ -36,9 +36,12 @@ export function roundupAlert({ now, later, skip }) {
   return { title: '☀️ Your email: ' + parts.join(', '), body: [...now, ...later].slice(0, 3).map(line).join('\n'), tag: 'bob-roundup', url: '/#sorted' };
 }
 
+// Timed events on calendars the person can change, so a holiday list or a coworker's shared calendar stays quiet.
+export const worthAlerting = event => Boolean(event.dateTime) && !event.free && event.removable !== false && event.response !== 'declined';
+
 export function eventAlert(event, timeZone) {
   let time;
-  try { time = new Intl.DateTimeFormat('en-US', { timeZone: timeZone || 'UTC', hour: 'numeric', minute: '2-digit' }).format(new Date(event.start)); } catch { time = 'soon'; }
+  try { time = new Intl.DateTimeFormat('en-US', { timeZone: timeZone || 'UTC', hour: 'numeric', minute: '2-digit' }).format(new Date(event.dateTime)); } catch { time = 'soon'; }
   return { title: '📅 ' + short(event.title, 80), body: 'Starts at ' + time + (event.location ? ' · ' + short(event.location, 100) : ''), tag: 'bob-event-' + event.id.slice(-40), url: '/#calendar' };
 }
 
@@ -77,8 +80,8 @@ export function alertStore(db, clock = Date.now) {
     // Events that start within the next quarter hour, once each. A moved event counts as new.
     async calendar(events, send) {
       for (const event of events) {
-        const left = Date.parse(event.start) - clock();
-        const key = 'event:' + event.id + ':' + event.start;
+        const left = Date.parse(event.dateTime) - clock();
+        const key = 'event:' + (event.uid || event.id) + ':' + Date.parse(event.dateTime);
         if (!(left > 0 && left <= eventLead + 2 * minute) || sent(key)) continue;
         if (await send(eventAlert(event, this.timeZone()), { ttl: Math.max(60, Math.round(left / 1000)) })) mark(key);
       }

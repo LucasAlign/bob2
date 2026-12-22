@@ -31,7 +31,8 @@ const line = (value, limit) => typeof value === 'string' ? value.replace(/\s+/g,
 const uuid = /^[a-f0-9-]{36}$/;
 
 export const filesProblem = reason => Object.hasOwn(reasons, reason ?? '') ? reasons[reason] : 'Something went wrong with that on your computer. Please try again.';
-export const lateAnswer = action => unsure[action] ?? 'Your computer took too long to answer. Please try again.';
+// A change that was never picked up didn't happen. Once picked up, it may have.
+export const lateAnswer = (action, taken) => taken && unsure[action] || 'Your computer took too long to answer. Please try again.';
 
 // One file as the helper describes it, or nothing if it isn't well formed.
 export function cleanFile(item) {

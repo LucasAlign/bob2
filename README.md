@@ -44,7 +44,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log(e.getPrivateKey('base64url'))"
 ```
 
-The first line makes a `BOB_SECRET`, the second a `BOB_VAPID_PRIVATE_KEY`. The key files in `data/` are never copied to the bucket, so the bucket alone can't unlock anyone's Google sign-ins. `BOB_BACKUP=off` turns snapshots off. `BOB_BACKUP_DIR` uses a local folder instead of Object Storage, for testing.
+The first line makes a `BOB_SECRET`, the second a `BOB_VAPID_PRIVATE_KEY`. The key files in `data/` are never copied to the bucket, and every database is encrypted with `BOB_SECRET` before it is copied, so the bucket alone shows nothing. Keep a copy of `BOB_SECRET` somewhere safe, such as a password manager: without it the backups can't be opened. (Copies made before encryption was added are still readable and are gone from the bucket after 14 days of use.) `BOB_BACKUP=off` turns snapshots off. `BOB_BACKUP_DIR` uses a local folder instead of Object Storage, for testing.
 
 ## Try browser use
 
@@ -113,7 +113,7 @@ Bob can tell you about:
 - **Reminders** you asked for (always on), retried if the notification service is down and never sent twice.
 - **Important email**, with a one-line summary. Tapping it opens the email.
 - **A morning roundup** after 8 am of what needs you and what can wait. Email that arrives between 9 pm and 8 am waits for it.
-- **Calendar events** on your main Google calendar, about 15 minutes before they start.
+- **Calendar events** on your Google and Outlook calendars, about 15 minutes before they start. Calendars you can't change, events marked free, and invitations you declined stay quiet.
 - **Bob's check-ins**, such as "How did the dentist go?"
 
 **Tools → Sorted email** (or "Sort my email") lists new email under Needs you, Can wait, and You can skip these. *Skip this sender* and *This sender matters* teach Bob about a sender. Likely scams are flagged and never sent as important. Sorting only reads: it never sends, moves, deletes, or marks an email. While notifications are on, Bob checks every two minutes and sends the text of new unread email to the configured AI to sort it; turn off both email switches to stop that. One-line summaries are kept in your own database for 14 days. Without an AI key, Bob only separates obvious mass mail. Outlook read from your own Windows PC isn't sorted yet.
@@ -214,6 +214,21 @@ To pair by hand instead:
 4. Tap **Talk to Bob**, or type a request and press Enter. Try “Open my Acme Proposal,” “What’s on my calendar tomorrow?”, “Draft an email to Alex at example dot com about Friday saying I can make it,” or “Find the latest proposal and follow up with Alex at example dot com.”
 5. For a file request, choose **Open on Windows** next to the result. For an email, edit and save the draft. Bob may ask for an email address or what the message should say. You can answer with **Talk to Bob** again. Saved drafts and follow-ups appear under **Saved work**. Expand a demo draft to reopen it.
 
+
+## Privacy and security
+
+**What goes to the AI.** Only what is listed under "Turn on Bob's AI", plus, while notifications are on or someone opens Sorted email, the sender, subject, and first 1,800 characters of new email. It goes from Bob's server straight to one AI company over an encrypted connection. The contents of files on a paired computer are not sent.
+
+**Training.** Bob uses the paid business API, not a consumer chat app. [Anthropic](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training) and [OpenAI](https://developers.openai.com/api/docs/guides/your-data) both say they don't train on API data unless the account owner opts in. That isn't the same as never keeping it: [Anthropic deletes API inputs and outputs within 30 days](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), and keeps ones flagged for breaking its rules for up to 2 years. Zero retention needs an agreement with their sales team.
+
+**Voice.** The microphone button uses the browser's own speech recognition. [In some browsers](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition) that means the audio goes to a web service, usually the browser maker's (Google, for Chrome), to be turned into text. Bob only receives the text.
+
+**What the internet can reach.** The sign-in page and Bob's own program files, which hold nobody's data. Everything else needs a login or a paired computer's token. Bob asks search engines not to list it.
+
+**What is stored.** One database per person. Email and calendar sign-ins are encrypted inside it, passwords are kept only as salted hashes, and backups are encrypted as a whole. The live database file itself is not, so whoever controls the Replit account can read it, and anyone who controls the Replit, GitHub, or domain account can change what Bob does. Turn on two-step sign-in for all of them.
+
+**Tricky emails.** Email text is treated as information, not orders. The AI has no tool that sends, deletes, or changes anything, risky actions wait for the person's Yes, and when Bob has read something this turn it only saves a new "fact" if it is in the person's own words. No AI is immune to being fooled, so read what an approval says before pressing Yes.
+
 ## Everyone gets their own Bob
 
 When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people sign in with a big **Sign in with Google** button and stay signed in on that device for 30 days. Each person gets their own SQLite file at `data/users/<key>/bob.sqlite`. Their Google connections, paired computer, tasks, memory backups, and the agent's self-tuning all live there, and nothing is shared. The key is derived from the Google account with the server secret, so the folder name doesn't reveal the email address.
@@ -259,13 +274,17 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 
 ### Outlook on a Windows PC, without a Microsoft key
 
-**Connections → Use Outlook on my computer** reads the mail already in the classic Outlook program (such as Outlook 2019) through the Bob helper. It needs no Microsoft setup.
+**Connections → Use Outlook on my computer** uses the mail and calendar already in the classic Outlook program (such as Outlook 2019) through the Bob helper. It needs no Microsoft setup.
 
 1. On the PC that has Outlook, sign in to Bob and press **Use Outlook on my computer**. If the helper isn't running yet, Bob walks through setting it up first.
 2. A question from Bob appears on that PC, naming the mailboxes and the Bob account. Press **Yes**. No answer within two minutes counts as No.
 3. Ask Bob something like "find the email from Dana about the roof."
 
-- **Read only:** Bob can search, read, and open an email in Outlook on the PC. It never sends, changes, moves, or deletes one. To answer an email, press **Open in Outlook to reply**.
+- **Email:** Bob can search, read, star, archive, move, reply, save drafts, send, and move an email to Deleted Items. It never empties Deleted Items.
+- **Calendar:** the helper can list, add, change, move, and delete events in each account's main calendar, and answer invitations. Events other people organize can only be answered or removed. Guests on a repeating event have to be changed in Outlook. So does taking a guest off an event.
+- **A Yes given before Bob could make changes** still covers reading only. Press **Use Outlook on my computer** again to see the new question. The helper itself checks this, not just the server.
+- **Undoing a delete** puts the email back in its old folder, or in the Inbox if the helper has restarted since.
+- **If the helper stops halfway through a change,** Bob says it isn't sure whether the change happened. It never tries it a second time by itself.
 - **What is searched:** the person's own accounts in Outlook, in every mail folder except Deleted, Junk, and Drafts. Shared mailboxes and archive files are left out. Matching emails are sent to that person's Bob to show them, and to the AI provider when the AI answers. Bob doesn't store them.
 - **The PC has to be on** with the helper running (the **B** by the clock). Bob says so when it can't reach it.
 - **Not supported:** the "new Outlook" and Outlook in a web browser.
@@ -274,7 +293,7 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 - **To stop:** press **Disconnect** next to the account in Connections.
 - **Updating an older helper:** press **Set up my computer** and open the new file. After that it updates itself each time Windows starts.
 
-The helper code is tested against a pretend Outlook when PowerShell 7 is installed (`BOB_TEST_PWSH` can point to it); otherwise those two tests are skipped.
+The helper code is tested against a pretend Outlook when PowerShell 7 is installed (`BOB_TEST_PWSH` can point to it); otherwise those tests are skipped.
 
 ## Enable Gmail and Google Calendar
 

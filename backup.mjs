@@ -13,14 +13,48 @@
 // The key files (secret.key, vapid.key) are never copied: in production they come from the
 // BOB_SECRET and BOB_VAPID_PRIVATE_KEY secrets, and keeping them next to the encrypted Google
 // sign-ins would defeat the encryption.
+//
+// With BOB_SECRET set (always, in production) every database is encrypted before it leaves this
+// computer, so the bucket on its own shows nobody's email summaries, memories, or tasks. Only the
+// same BOB_SECRET opens it again. Snapshots from before this are still read, and age out.
 
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 const accountPattern = /^[a-f0-9]{32}$/;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const day = time => new Date(time).toISOString().slice(0, 10);
+
+// Layout of an encrypted file: marker, 12-byte IV, 16-byte tag, then the AES-256-GCM body. The file's name
+// is authenticated too, so one person's file can't be swapped for another's.
+const marker = Buffer.from('BOBSEAL1');
+const backupKey = env => {
+  const secret = env.BOB_SECRET?.trim();
+  return secret ? Buffer.from(hkdfSync('sha256', secret, '', 'bob backup v1', 32)) : null;
+};
+
+export function sealBackup(name, bytes, env = process.env) {
+  const key = backupKey(env);
+  if (!key) return bytes;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.from(name));
+  const body = Buffer.concat([cipher.update(bytes), cipher.final()]);
+  return Buffer.concat([marker, iv, cipher.getAuthTag(), body]);
+}
+
+export function openBackup(name, bytes, env = process.env) {
+  if (!bytes.subarray(0, marker.length).equals(marker)) return bytes; // From before backups were encrypted.
+  const key = backupKey(env);
+  const start = marker.length;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(start, start + 12), { authTagLength: 16 })
+      .setAAD(Buffer.from(name)).setAuthTag(bytes.subarray(start + 12, start + 28));
+    return Buffer.concat([decipher.update(bytes.subarray(start + 28)), decipher.final()]);
+  } catch {
+    throw new Error('Snapshot file could not be unlocked: ' + name + '. It is damaged, or BOB_SECRET is not the one it was saved with.');
+  }
+}
 
 // Where the snapshots go. A folder (BOB_BACKUP_DIR) for tests and local runs; Replit Object Storage
 // when published on Replit (or BOB_BACKUP=replit); nothing when neither applies.
@@ -121,7 +155,8 @@ export async function restoreIfEmpty({ dataDir, target, prefix = 'bob/' }) {
   rmSync(staging, { recursive: true, force: true });
   for (const file of manifest.files) {
     if (!isDatabaseName(file.name)) throw new Error('Unexpected file in snapshot: ' + file.name);
-    const bytes = await target.get(prefix + 'latest/files/' + file.name);
+    const stored = await target.get(prefix + 'latest/files/' + file.name);
+    const bytes = stored && openBackup(file.name, stored);
     if (!bytes || sha256(bytes) !== file.sha256) throw new Error('Snapshot file is missing or damaged: ' + file.name);
     const path = join(staging, ...file.name.split('/'));
     mkdirSync(dirname(path), { recursive: true });
@@ -165,7 +200,7 @@ export function snapshotter({ dataDir, target, DatabaseSync, prefix = 'bob/', ke
       let changed = 0;
       for (const file of files) {
         if (uploaded.get(file.name) === file.sha256) continue;
-        await target.put(prefix + 'latest/files/' + file.name, file.bytes);
+        await target.put(prefix + 'latest/files/' + file.name, sealBackup(file.name, file.bytes));
         uploaded.set(file.name, file.sha256);
         changed++;
       }
@@ -177,7 +212,7 @@ export function snapshotter({ dataDir, target, DatabaseSync, prefix = 'bob/', ke
         lastManifest = JSON.stringify(listing);
       }
       if (lastDaily !== daily) {
-        for (const file of files) await target.put(prefix + 'daily/' + daily + '/files/' + file.name, file.bytes);
+        for (const file of files) await target.put(prefix + 'daily/' + daily + '/files/' + file.name, sealBackup(file.name, file.bytes));
         await target.put(prefix + 'daily/' + daily + '/manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)));
         lastDaily = daily;
         await prune(time);
