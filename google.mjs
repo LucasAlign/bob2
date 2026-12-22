@@ -1,4 +1,7 @@
 // Read and change events on every calendar the person can use, see which calendars those are, and see when people are free.
+
+import { randomBytes } from 'node:crypto';
+
 export const calendarScope = 'https://www.googleapis.com/auth/calendar.events';
 const calendarListScope = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
 const calendarScopes = ['https://www.googleapis.com/auth/calendar.events.freebusy', calendarListScope, calendarScope];
@@ -28,8 +31,8 @@ export function authorizationUrl(origin, state, challenge, service) {
   return url.href;
 }
 
-async function googleRequest(url, options) {
-  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(12000) });
+async function googleRequest(url, { timeout = 12000, ...options }) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeout) });
   if (!response.ok) {
     const error = new Error('Google returned HTTP ' + response.status + '.');
     error.status = response.status;
@@ -134,7 +137,11 @@ export async function availability({ token, recipient, timeZone, demo, busy: oth
   return { slots: findSlots({ now, end, timeZone, busy }), kind };
 }
 
-export function draftMessage({ recipient, cc = [], bcc = [], subject, body, inReplyTo, references }) {
+const base64Lines = data => Buffer.from(data).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
+const encodedName = name => encodeURIComponent(name).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16).toUpperCase());
+
+// The whole email as it travels, with any attached files ({ name, type, content }).
+export function emailSource({ recipient, cc = [], bcc = [], subject, body, inReplyTo, references, files = [] }) {
   const words = [];
   let chunk = '';
   for (const character of subject) {
@@ -146,16 +153,37 @@ export function draftMessage({ recipient, cc = [], bcc = [], subject, body, inRe
   }
   if (chunk) words.push(chunk);
   const encodedSubject = words.map(word => '=?UTF-8?B?' + Buffer.from(word).toString('base64') + '?=').join('\r\n ');
-  const encodedBody = Buffer.from(body.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
-  return Buffer.from([
+  const message = ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', base64Lines(body.replace(/\r?\n/g, '\r\n'))];
+  const boundary = 'bob-' + randomBytes(18).toString('hex');
+  const content = !files.length ? message : ['Content-Type: multipart/mixed; boundary="' + boundary + '"', '',
+    '--' + boundary, ...message,
+    ...files.flatMap(file => ['--' + boundary, 'Content-Type: ' + file.type, "Content-Disposition: attachment; filename*=UTF-8''" + encodedName(file.name),
+      'Content-Transfer-Encoding: base64', '', base64Lines(file.content)]),
+    '--' + boundary + '--', ''];
+  return [
     'To: ' + recipient, ...(cc.length ? ['Cc: ' + cc.join(', ')] : []), ...(bcc.length ? ['Bcc: ' + bcc.join(', ')] : []), 'Subject: ' + encodedSubject,
     ...(inReplyTo ? ['In-Reply-To: ' + inReplyTo, 'References: ' + (references ? references + ' ' : '') + inReplyTo] : []), 'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', encodedBody,
-  ].join('\r\n')).toString('base64url');
+    ...content,
+  ].join('\r\n');
+}
+
+export const draftMessage = message => Buffer.from(emailSource(message)).toString('base64url');
+
+// With files the email is too big for the ordinary request, so it goes to Gmail's upload address: the
+// conversation it belongs to first, then the email itself.
+function uploadDraft(token, message) {
+  const boundary = 'bob-upload-' + randomBytes(18).toString('hex');
+  return googleRequest('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart', {
+    method: 'POST', timeout: 120000,
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary="' + boundary + '"' },
+    body: Buffer.from(['--' + boundary, 'Content-Type: application/json; charset=UTF-8', '',
+      JSON.stringify({ message: message.threadId ? { threadId: message.threadId } : {} }),
+      '--' + boundary, 'Content-Type: message/rfc822', '', emailSource(message), '--' + boundary + '--', ''].join('\r\n')),
+  });
 }
 
 export async function saveDraft(token, message) {
-  const draft = await post('https://gmail.googleapis.com/gmail/v1/users/me/drafts', token, {
+  const draft = message.files?.length ? await uploadDraft(token, message) : await post('https://gmail.googleapis.com/gmail/v1/users/me/drafts', token, {
     message: { raw: draftMessage(message), ...(message.threadId ? { threadId: message.threadId } : {}) },
   });
   if (!draft.id) throw new Error('Gmail returned no draft ID.');
@@ -243,8 +271,8 @@ export async function readAttachment(token, id, ref) {
   // Google gives attachments a new id on every read, so it is looked up here.
   const file = attachedFiles((await googleRequest(url, { headers })).payload).find(row => row.ref === ref);
   if (!file) throw Object.assign(new Error('That file is no longer there.'), { status: 404 });
-  const { data } = await googleRequest(messageBase + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(file.fetch), { headers });
-  return { name: file.name, content: Buffer.from(data ?? '', 'base64url') };
+  const { data } = await googleRequest(messageBase + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(file.fetch), { headers, timeout: 60000 });
+  return { name: file.name, type: file.type, content: Buffer.from(data ?? '', 'base64url') };
 }
 
 // Subject, sender, and date only: enough to name an email in a question.
@@ -368,16 +396,6 @@ const eventEnd = (event, timeZone) => event.date ? calendarWindow('home', timeZo
 export function eventsIn({ start, end, timeZone, events, limit = Infinity }) {
   return events.map(event => ({ event, start: eventStart(event, timeZone), end: eventEnd(event, timeZone) }))
     .filter(row => row.start < end && row.end > start).sort((a, b) => a.start - b.start).slice(0, limit).map(row => row.event);
-}
-
-// Timed events on the main calendar that start between two moments, for "starting soon" alerts.
-export async function eventsStarting(token, from, to) {
-  const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
-  url.search = new URLSearchParams({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(),
-    singleEvents: 'true', orderBy: 'startTime', maxResults: '20', fields: 'items(id,summary,start,location,attendees(self,responseStatus))' });
-  const { items = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
-  return items.filter(item => item.start?.dateTime && !item.attendees?.some(guest => guest.self && guest.responseStatus === 'declined'))
-    .map(item => ({ id: item.id, title: item.summary || 'Untitled event', start: item.start.dateTime, location: item.location || '' }));
 }
 
 const eventColors = { grape: '3', mint: '2', sky: '9', amber: '6', rose: '4' };

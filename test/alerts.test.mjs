@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { alertStore } from '../alerts.mjs';
-import { eventsStarting, unreadMail } from '../google.mjs';
+import { alertStore, worthAlerting } from '../alerts.mjs';
+import { unreadMail } from '../google.mjs';
 import { intentFor } from '../public/everyday.js';
 import { simpleSort, sortWithModel, triageStore } from '../triage.mjs';
 
@@ -93,10 +93,17 @@ test('a mailbox that can’t be read is reported and doesn’t stop the others',
 
 test('calendar events are alerted once, shortly before they start', async () => {
   const { state, alerts, send } = setup();
-  const events = [{ id: 'soon', title: 'Dentist', start: new Date(noon + 14 * 60000).toISOString(), location: '12 Oak St' }, { id: 'far', title: 'Lunch', start: new Date(noon + 50 * 60000).toISOString() }];
+  const events = [{ id: 'soon', title: 'Dentist', dateTime: new Date(noon + 14 * 60000).toISOString(), location: '12 Oak St' }, { id: 'far', title: 'Lunch', dateTime: new Date(noon + 50 * 60000).toISOString() }];
   await alerts.calendar(events, send);
   await alerts.calendar(events, send);
   assert.deepEqual(state.sent.map(row => [row.title, row.body, row.url]), [['📅 Dentist', 'Starts at 12:14 PM · 12 Oak St', '/#calendar']]);
+});
+
+test('all-day, free, declined, and other people’s events stay quiet', () => {
+  const event = { dateTime: '2026-12-22T12:10:00Z', removable: true };
+  assert.equal(worthAlerting(event), true);
+  assert.equal(worthAlerting({ ...event, response: 'accepted' }), true);
+  for (const change of [{ dateTime: undefined, date: '2026-12-22' }, { free: true }, { removable: false }, { response: 'declined' }]) assert.equal(worthAlerting({ ...event, ...change }), false);
 });
 
 test('without the AI, mass mail is skipped and nothing is called urgent', () => {
@@ -122,20 +129,17 @@ test('the AI gets the emails as data, no tools, and a missing or odd answer fall
   assert.equal(body.output_config.format.type, 'json_schema');
 });
 
-test('Gmail and Google Calendar are only read, and only what is new', async context => {
+test('Gmail is only read, and only what is new', async context => {
   const calls = [];
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push([options.method ?? 'GET', String(url)]);
     const path = new URL(url).pathname;
-    const answer = path.endsWith('/events') ? { items: [{ id: 'e', summary: 'Call', start: { dateTime: '2026-12-22T12:10:00Z' } }, { id: 'd', start: { date: '2026-12-22' } },
-      { id: 'n', start: { dateTime: '2026-12-22T12:10:00Z' }, attendees: [{ self: true, responseStatus: 'declined' }] }] } :
-      path.endsWith('/messages') ? { messages: [{ id: 'a' }, { id: 'b' }] } : { id: 'b', internalDate: '5', labelIds: ['UNREAD', 'INBOX'], payload: { headers: [{ name: 'From', value: 'Jo <jo@example.com>' }] } };
+    const answer = path.endsWith('/messages') ? { messages: [{ id: 'a' }, { id: 'b' }] } : { id: 'b', internalDate: '5', labelIds: ['UNREAD', 'INBOX'], payload: { headers: [{ name: 'From', value: 'Jo <jo@example.com>' }] } };
     return Response.json(answer);
   });
   const found = await unreadMail('token', id => id === 'a', 8);
   assert.deepEqual(found.map(row => row.id), ['b']);
-  assert.deepEqual((await eventsStarting('token', noon, noon + hour)).map(row => row.title), ['Call']);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 2);
   assert.ok(calls.every(([method]) => method === 'GET'));
 });
 

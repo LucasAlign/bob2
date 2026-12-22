@@ -286,7 +286,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       } catch (error) { showError(error); }
     }
 
-    // Outlook on the person's computer is read only in Bob, so the one thing to do is open it there.
+    // Shows an email from Outlook on the person's computer there. When Bob may only read, it is the one thing to do.
     const openThere = async () => {
       status.textContent = 'Opening it on your computer…';
       try { await api('mail/open', { id }); status.textContent = 'It’s open in Outlook on your computer. You can reply there.'; }
@@ -300,7 +300,8 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       .filter(address => address !== message.address?.toLowerCase() && address !== message.mailbox?.toLowerCase() && address !== message.me?.toLowerCase());
     const replyAll = () => reply(others);
     const forward = () => email({ recipient: '', subject: 'Fwd: ' + message.subject,
-      body: '\n\n---------- Forwarded message ----------\nFrom: ' + message.from + '\nSubject: ' + message.subject + '\n\n' + message.body, forward: true });
+      body: '\n\n---------- Forwarded message ----------\nFrom: ' + message.from + '\nSubject: ' + message.subject + '\n\n' + message.body, forward: true,
+      files: (message.attachments ?? []).map(file => ({ id, file: file.ref, name: file.name, size: file.size })) });
     const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], message.mailbox ? 'Starred.' : 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
     const read = () => state.unread ? change([], ['UNREAD'], 'Marked as read.', 'Marked as unread again.') : change(['UNREAD'], [], 'Marked as unread.', 'Marked as read again.');
     // After these the email is somewhere else, so the buttons make way for Undo.
@@ -343,6 +344,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
         big(state.unread ? 'Mark as read' : 'Mark as unread', read),
         ...(state.inInbox ? [big('Move out of inbox', archive)] : []),
         big('Move to a folder', chooseFolder), big('Spam', () => away('spam')), big('Delete', () => away('delete')),
+        ...(message.onComputer ? [big('Open in Outlook', openThere)] : []),
       );
     }
     draw();

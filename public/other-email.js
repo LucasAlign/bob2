@@ -86,7 +86,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
       }
       status.textContent = 'Look at the screen of ' + computer + '. A small window called “Bob” should appear there within a few seconds. Press Yes in it. If you don’t see it, look behind your other windows.';
       const { connected } = await waitForWindows(api, id, 155000);
-      status.textContent = '🎉 Bob can now read ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
+      status.textContent = '🎉 Bob can now use ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
       await refresh();
     } catch (error) { status.textContent = error.message; }
     finally { $('outlook-pc').disabled = false; }
@@ -133,7 +133,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     helperReady() { if (afterHelper) return connectPc(); },
     render(state) {
       microsoftReady = Boolean(state.microsoftConfigured);
-      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc');
+      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc' && !account.readOnly);
       admin = Boolean(state.account?.admin);
       $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
         const item = document.createElement('li');

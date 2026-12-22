@@ -8,8 +8,9 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, eventsStarting, unreadMail } from './google.mjs';
+import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, unreadMail } from './google.mjs';
 import { approvalStore } from './approvals.mjs';
+import { emailFiles, fileSize, largestEmail, tooBig } from './email-files.mjs';
 import { outlookCalendar } from './outlook-calendar.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { aiProvider } from './ai.mjs';
@@ -22,7 +23,7 @@ import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { sealer, tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
-import { helperAnswer, helperProblem, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage } from './outlook-pc.mjs';
+import { helperAnswer, helperProblem, outlookBasics, outlookChanges, outlookFullVersion, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage, unsureProblem } from './outlook-pc.mjs';
 import { guessProvider, hasOutlookCalendar, imapProviders, imapSettings, mailAccounts, mailbox, microsoftAuthorizationUrl, microsoftConfigured, microsoftExchange, parseLinkedId, planFromQuery, verifyImap } from './mail-accounts.mjs';
 import { accountStore } from './accounts.mjs';
 import { accessList, normalEmail, normalName } from './access.mjs';
@@ -30,7 +31,7 @@ import { easyPassword, guessLimit, hashPassword, longestPassword, passwordMatche
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
-import { alertStore, eventLead } from './alerts.mjs';
+import { alertStore, eventLead, worthAlerting } from './alerts.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -167,8 +168,9 @@ setTimeout(deliverReminders, 1000).unref();
 // Mailboxes Bob can sort without a computer being on. Outlook on the person's own PC isn't included.
 function mailSources(session, demo = false) {
   const sources = [];
-  if (activeToken(session.mail)) {
-    const token = session.mail.value;
+  const gmail = gmailToken(session);
+  if (gmail) {
+    const token = gmail.value;
     sources.push({ source: 'gmail', label: 'Gmail', unread: (known, limit) => unreadMail(token, known, limit).catch(error => {
       if (error.status === 401) clearToken(session, token);
       throw error;
@@ -194,6 +196,8 @@ function sortMail(session, demo) {
 }
 
 // Every couple of minutes, for people with notifications on: sort new email, then send what matters.
+// Like email, calendars that need the person's own computer aren't checked in the background.
+const alertCalendars = session => calendarSources(session).filter(({ key }) => linkedMail.get(key)?.provider !== outlookPc);
 const googleSignins = session => ['google', 'mail', 'calendar'].filter(service => session[service]?.refresh);
 async function checkAlerts(account) {
   if (!account.delivery.devices().length) return;
@@ -210,8 +214,11 @@ async function checkAlerts(account) {
       await sortMail(session);
       await alerts.email(triage, send);
     }
-    const calendar = activeToken(session.calendar) ? session.calendar : activeToken(session.google) ? session.google : null;
-    if (calendar && alerts.on('calendar')) await alerts.calendar(await eventsStarting(calendar.value, Date.now(), Date.now() + eventLead + 2 * 60000), send);
+    const calendars = alertCalendars(session);
+    if (calendars.length && alerts.on('calendar')) {
+      const { events } = await readEvents(session, { start: Date.now(), end: Date.now() + eventLead + 2 * 60000 }, calendars);
+      await alerts.calendar(events.filter(worthAlerting), send);
+    }
   } finally { vault.sync(session); }
 }
 let checkingAlerts = false;
@@ -290,6 +297,7 @@ const files = new Map([
   ['/grant-jobs-ui.js', ['public/grant-jobs-ui.js', 'text/javascript; charset=utf-8']],
   ['/memory.js', ['public/memory.js', 'text/javascript; charset=utf-8']],
   ['/find-query.js', ['public/find-query.js', 'text/javascript; charset=utf-8']],
+  ['/attach.js', ['public/attach.js', 'text/javascript; charset=utf-8']],
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
@@ -322,14 +330,18 @@ const online = session => session.device && (Date.now() - session.device.seen < 
 // The job is dropped as soon as it is answered, so email text isn't kept here.
 async function askHelper(session, action, mail) {
   if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed, so I couldn’t look in Outlook there.');
-  if (!(session.device.version >= outlookHelperVersion)) throw plainProblem(helperTooOld);
+  const changes = outlookChanges.has(action);
+  if (!(session.device.version >= (outlookBasics.has(action) ? outlookHelperVersion : outlookFullVersion))) throw plainProblem(helperTooOld);
   const id = randomUUID();
   const wait = 75000;
   let timer;
   try {
     const result = await new Promise(resolve => {
       session.jobs.set(id, { id, action, mail, deadline: Date.now() + wait, finish: resolve });
-      timer = setTimeout(() => resolve({ error: helperProblem() }), wait);
+      timer = setTimeout(() => {
+        // Never picked up means nothing happened. Once picked up, a change may have gone through.
+        resolve(changes && session.jobs.get(id)?.taken ? { error: unsureProblem.message } : { error: helperProblem() });
+      }, wait);
     });
     if (result.error) throw plainProblem(result.error);
     return result;
@@ -692,8 +704,7 @@ function calendarError(session, source, error, fallback) {
 }
 
 // Events from every connected calendar. `trouble` says which ones could not be read.
-async function readEvents(session, { start, end }) {
-  const sources = calendarSources(session);
+async function readEvents(session, { start, end }, sources = calendarSources(session)) {
   if (!sources.length) throw problem(401, noCalendar);
   const results = await Promise.allSettled(sources.map(source => source.box.events({ start, end })));
   const failed = [];
@@ -985,17 +996,22 @@ function send(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-async function json(req, limit = 24000) {
-  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw problem(415, 'Expected JSON.');
-  if (Number(req.headers['content-length']) > limit) throw problem(413, 'Request is too large.');
+async function received(req, limit, message = 'Request is too large.') {
+  if (Number(req.headers['content-length']) > limit) throw problem(413, message);
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw problem(413, 'Request is too large.');
+    if (size > limit) throw problem(413, message);
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks)) ?? {}; }
+  return Buffer.concat(chunks);
+}
+
+async function json(req, limit = 24000) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw problem(415, 'Expected JSON.');
+  const body = await received(req, limit);
+  try { return JSON.parse(body) ?? {}; }
   catch { throw problem(400, 'Invalid JSON.'); }
 }
 
@@ -1198,7 +1214,7 @@ async function deviceRoute(req, res, path) {
     if (!job.result) {
       if (job.action?.startsWith('mail-')) {
         const answer = helperAnswer(job.action, input);
-        settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses) : answer);
+        settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses, device.version >= outlookFullVersion) : answer);
         return send(res, 200, { received: true });
       }
       if (job.action === 'open' || job.action === 'open-folder') {
@@ -1243,13 +1259,13 @@ async function deviceRoute(req, res, path) {
 }
 
 // The person pressed Yes on their computer: remember which mailbox it is, in their own database.
-function connectOutlookPc(account, addresses) {
+function connectOutlookPc(account, addresses, full) {
   const email = addresses[0];
   if (!email) return { error: helperProblem({ reason: 'outlook-empty' }) };
   const accountsNow = account.mail.list();
   if (accountsNow.some(row => row.email === email && row.provider !== outlookPc)) return { error: email + ' is already connected to Bob.' };
   // One computer, one Outlook: connecting again replaces the earlier entry.
-  account.mail.save(outlookPc, email, {}, accountsNow.find(row => row.provider === outlookPc)?.id);
+  account.mail.save(outlookPc, email, { write: full }, accountsNow.find(row => row.provider === outlookPc)?.id);
   return { connected: addresses.join(' and ') };
 }
 
@@ -1277,6 +1293,20 @@ function buildPreview(job, file, calendar) {
   return { file, times, calendar: calendar.kind, recipient: job.recipient, subject: 'Following up on the proposal', body, demo: job.demo };
 }
 
+const filesOf = session => session.files ??= emailFiles();
+async function attachedFile(session, id, ref) {
+  if (parseLinkedId(id)) {
+    const place = linkedBox(id);
+    if (!place.box.attachment) throw plainProblem('Bob can’t open files from that mailbox. Open the email there.');
+    try { return await place.box.attachment(place.ref, ref); }
+    catch (error) { throw mailError(error, 'Bob could not get that file. Try again.'); }
+  }
+  const gmail = gmailToken(session);
+  if (!gmail || !/^[\w-]{1,64}$/.test(id)) throw problem(404, 'That file is no longer there.');
+  try { return await readAttachment(gmail.value, id, ref); }
+  catch (error) { throw gmailError(session, gmail, error, 'Bob could not get that file. Try again.'); }
+}
+
 // Saves a reviewed email as a draft, or asks before sending it. Sending only happens from the approval.
 async function commit(session, input) {
   const prior = db.prepare('SELECT id, title, mode, status, draftId FROM tasks WHERE id = ? AND owner = ?').get(text(input.id, 36), session.id);
@@ -1290,13 +1320,17 @@ async function commit(session, input) {
   const cc = addressList(input.cc, 'Cc');
   const bcc = addressList(input.bcc, 'Bcc');
   const { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo } = job;
-  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name };
+  const files = filesOf(session).get(input.files);
+  if (files.length && mailboxId && !boxFor(linkedMail.get(mailboxId)).canAttach) throw plainProblem('Bob can’t attach files in that mailbox yet. Attach them in the email program there.');
+  // Only the ids travel with the approval. A file never changes under its id.
+  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name, files: files.map(file => file.id) };
   if (input.send !== true) return deliverEmail(session, email, false);
   if (!demo && !mailboxId) sendingFrom(session);
   const from = mailboxId ? linkedMail.get(mailboxId)?.email : demo ? '' : 'your Gmail';
   return approvals.ask('send-email', email, {
-    title: 'Send this email to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
-    lines: [from && 'From: ' + from, 'To: ' + recipient, cc.length && 'Cc: ' + cc.join(', '), bcc.length && 'Bcc: ' + bcc.join(', '), 'Subject: ' + subject], yes: 'Yes, send it',
+    title: 'Send this email ' + (files.length === 1 ? 'with ' + files[0].name + ' ' : files.length ? 'with ' + files.length + ' files ' : '') + 'to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
+    lines: [from && 'From: ' + from, 'To: ' + recipient, cc.length && 'Cc: ' + cc.join(', '), bcc.length && 'Bcc: ' + bcc.join(', '), 'Subject: ' + subject,
+      ...files.map(file => 'Attached: ' + file.name + ' (' + fileSize(file.content.length) + ')')], yes: 'Yes, send it',
   });
 }
 
@@ -1312,6 +1346,13 @@ async function deliverEmail(session, email, sending) {
   // The same email never goes out twice, even if it was asked about in two tabs.
   const prior = db.prepare('SELECT status FROM tasks WHERE id = ?').get(email.id);
   if (prior) throw problem(409, 'That email was already saved or sent.');
+  const { files: ids = [] } = email;
+  const result = await deliver(session, { ...email, files: filesOf(session).get(ids) }, sending);
+  filesOf(session).forget(ids);
+  return result;
+}
+
+async function deliver(session, email, sending) {
   if (email.mailboxId && !email.demo) return deliverLinked(session, email, sending);
   const token = email.demo ? null : sendingFrom(session);
   const title = sending ? 'Sent email to ' + email.recipient : email.file ? 'Follow up with ' + email.recipient + ' about ' + email.file :
@@ -1321,9 +1362,10 @@ async function deliverEmail(session, email, sending) {
   let draftId;
   try { draftId = email.demo ? 'demo-' + email.id : await saveDraft(token.value, email); }
   catch (error) {
-    if ([400, 401, 403, 404, 429].includes(error.status)) {
+    if ([400, 401, 403, 404, 413, 429].includes(error.status)) {
       db.prepare('DELETE FROM tasks WHERE id = ?').run(email.id);
       if (error.status === 401) clearToken(session, token.value);
+      if (error.status === 413) throw problem(413, tooBig);
       throw problem(502, 'Gmail declined the draft. Check the Google connection and try again.');
     }
     throw problem(502, 'Gmail did not confirm the draft. Check Gmail Drafts before starting another follow-up.');
@@ -1427,7 +1469,7 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { due: checkins.due().map(withDelivery), upcoming: checkins.upcoming().map(withDelivery), devices: delivery.devices().length });
   }
   if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
-    alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: Boolean(activeToken(session.calendar) || activeToken(session.google)) } });
+    alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 } });
   if (path === '/api/sorted' && req.method === 'GET') return send(res, 200, { emails: triage.list(), ai: modelConfigured() });
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
@@ -1497,18 +1539,7 @@ async function apiRoutes(req, res, path, session) {
     const query = new URL(req.url, origin).searchParams;
     const id = text(query.get('id'), 1500);
     const ref = text(query.get('file'), 1400);
-    let file;
-    if (parseLinkedId(id)) {
-      const place = linkedBox(id);
-      if (!place.box.attachment) throw plainProblem('Bob can’t open files from that mailbox. Open the email there.');
-      try { file = await place.box.attachment(place.ref, ref); }
-      catch (error) { throw mailError(error, 'Bob could not get that file. Try again.'); }
-    } else {
-      const gmail = gmailToken(session);
-      if (!gmail || !/^[\w-]{1,64}$/.test(id)) throw problem(404, 'That file is no longer there.');
-      try { file = await readAttachment(gmail.value, id, ref); }
-      catch (error) { throw gmailError(session, gmail, error, 'Bob could not get that file. Try again.'); }
-    }
+    const file = await attachedFile(session, id, ref);
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length,
       'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name.replace(/[\/\\\0-\x1f]/g, '_').toWellFormed()).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16)) });
     return res.end(file.content);
@@ -1524,6 +1555,12 @@ async function apiRoutes(req, res, path, session) {
   }
   if (req.method === 'GET' && path === '/api/approvals') return send(res, 200, { approvals: approvals.recent() });
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  // A file the person picked for an email, sent as it is with its name in the address.
+  if (path === '/api/mail/files') {
+    if (req.headers['content-type'] !== 'application/octet-stream') throw problem(415, 'Expected a file.');
+    const query = new URL(req.url, origin).searchParams;
+    return send(res, 200, filesOf(session).add({ name: query.get('name'), type: query.get('type'), content: await received(req, largestEmail, tooBig) }));
+  }
   const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/agent' ? 4_200_000 : path === '/api/interpret' ? 64000 : undefined);
   // Sample emails, events and files are only for trying Bob without an account. Once people sign in with
   // Google, Bob never answers from them, whatever the page asks for.
@@ -1635,7 +1672,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/disconnect-search') {
     session.mail = null;
     session.drive = null;
-    triage.forget('gmail');
+    if (!gmailToken(session)) triage.forget('gmail');
     return send(res, 200, { disconnected: true });
   }
   function queue(fields) {
@@ -1708,6 +1745,8 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { events, tasks, demo, period, ...(trouble ? { trouble } : {}) });
   }
   if (path === '/api/calendar/save') return send(res, 200, await saveEvent(session, input));
+  // A file from an email being forwarded, so it goes along without a trip through the browser.
+  if (path === '/api/mail/files/from-email') return send(res, 200, filesOf(session).add(await attachedFile(session, text(input.id, 1500), text(input.file, 1400))));
   if (path === '/api/prepare-email') {
     const recipient = text(input.recipient, 254).toLowerCase();
     if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');
@@ -1750,7 +1789,7 @@ async function apiRoutes(req, res, path, session) {
   // Outlook on the person's computer: the helper asks them there, and the browser waits for the answer.
   if (path === '/api/mail-accounts/outlook-pc') {
     if (!online(session)) return send(res, 200, { needsHelper: true });
-    if (!(session.device.version >= outlookHelperVersion)) throw problem(409, helperTooOld);
+    if (!(session.device.version >= outlookFullVersion)) throw problem(409, helperTooOld);
     const waiting = [...session.jobs.values()].find(job => job.action === 'mail-connect' && !job.result && job.deadline > Date.now());
     if (waiting) return send(res, 202, { id: waiting.id, computer: session.device.name });
     const { email, name, login } = profileOf(session.account);
@@ -1831,6 +1870,7 @@ async function apiRoutes(req, res, path, session) {
     session.google = null;
     session.calendar = null;
     session.oauth = null;
+    if (!gmailToken(session)) triage.forget('gmail');
     return send(res, 200, { disconnected: true });
   }
   if (path === '/api/start') {

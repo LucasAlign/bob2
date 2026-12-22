@@ -190,7 +190,7 @@ export function notificationsScreen({ $, openView }) {
       label.append(box, words);
       return label;
     }));
-    const missing = [!data.available?.email && 'email', !data.available?.calendar && 'Google Calendar'].filter(Boolean);
+    const missing = [!data.available?.email && 'email', !data.available?.calendar && 'calendar'].filter(Boolean);
     $('push-missing').replaceChildren(...(missing.length ? [element('span', 'Bob can’t watch your ' + missing.join(' or ') + ' until you connect ' + (missing.length > 1 ? 'them' : 'it') + '. '),
       button('Open Connections', 'quiet', () => openView('connections'), say)] : []));
     $('push-devices').replaceChildren(...devices.map(device => {
