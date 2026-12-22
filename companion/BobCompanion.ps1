@@ -12,7 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep this file plain ASCII: Windows PowerShell misreads other characters in a downloaded script.
-$helperVersion = 7
+$helperVersion = 9
 $arrow = ' ' + [char]0x203A + ' '
 $Server = $Server.TrimEnd('/')
 $uri = [Uri]$Server
@@ -20,10 +20,15 @@ if (!$uri.IsAbsoluteUri -or $uri.AbsolutePath -ne '/' -or $uri.Query -or $uri.Fr
     ($uri.Scheme -ne 'https' -and ($uri.Scheme -ne 'http' -or !$uri.IsLoopback))) {
     throw 'Use an HTTPS Bob address or a localhost HTTP address.'
 }
+# OneDrive marks the person's own files the same way Windows marks links, so look at what kind of link it is.
+function Test-Link($Item) {
+    if (!($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    try { return @('SymbolicLink', 'Junction') -contains [string]$Item.LinkType } catch { return $true }
+}
+
 function Get-SafeFolder([string]$Path) {
     $item = Get-Item -LiteralPath $Path
-    if (!$item.PSIsContainer -or $item.PSProvider.Name -ne 'FileSystem' -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if (!$item.PSIsContainer -or $item.PSProvider.Name -ne 'FileSystem' -or (Test-Link $item)) {
         throw ('Choose an existing local folder that is not a shortcut or junction: ' + $Path)
     }
     return $item
@@ -47,9 +52,9 @@ if ($Folder) {
 }
 $root = $roots[0]
 
-function Invoke-Bob([string]$Path, [hashtable]$Data, [hashtable]$Headers = @{}) {
+function Invoke-Bob([string]$Path, [hashtable]$Data, [hashtable]$Headers = @{}, [int]$Seconds = 8) {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress -Depth 5))
-    Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 8 -MaximumRedirection 0
+    Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec $Seconds -MaximumRedirection 0
 }
 
 $extensions = @('.pdf', '.docx', '.doc', '.txt', '.md', '.rtf', '.pptx', '.odt', '.xlsx', '.xls', '.csv', '.ods', '.png', '.jpg', '.jpeg', '.webp')
@@ -76,7 +81,7 @@ function Find-LocalFiles([string]$Keyword, [string]$Recent, [bool]$Proposal) {
     while ($folders.Count -gt 0) {
         foreach ($item in Get-ChildItem -LiteralPath ($folders.Pop()) -ErrorAction Stop) {
             if ($clock.Elapsed.TotalSeconds -gt 35) { throw 'Search exceeded 35 seconds.' }
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if (Test-Link $item) { continue }
             if ($item.PSIsContainer) {
                 $folders.Push($item.FullName)
                 continue
@@ -95,16 +100,91 @@ function Find-LocalFiles([string]$Keyword, [string]$Recent, [bool]$Proposal) {
     return $newest | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 8
 }
 
+# ---------- Which folders Bob may use ----------
+# The usual folders ($roots) are for searching. After the person at this computer answers Yes in Connect-Files,
+# Bob may use every drive in it, except the places left out in Test-Searchable.
+
+$slash = [string][IO.Path]::DirectorySeparatorChar
+
+function Test-FileAccess {
+    if (!$token -or !(Test-Path -LiteralPath $filesConsentPath)) { return $false }
+    $saved = @(Get-Content -LiteralPath $filesConsentPath)
+    return $saved.Count -eq 2 -and $saved[0] -eq $token.Split('.')[0] -and $saved[1] -eq 'files=all'
+}
+
+# Drives inside the computer. Not USB sticks, discs, or network drives.
+function Get-FixedDrives {
+    return @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName })
+}
+
+# In the order Bob looks: the usual folders, the rest of the person's own folder, then everything else.
+function Get-SearchRoots {
+    $roots
+    if (!(Test-FileAccess)) { return }
+    foreach ($path in @($env:USERPROFILE, $env:PUBLIC) + @(Get-FixedDrives)) {
+        if ($path -and (Test-Path -LiteralPath $path)) { try { Get-SafeFolder $path } catch { } }
+    }
+}
+
+function Get-PlainPath([string]$Path) { return $Path.TrimEnd($slash) }
+
+# Left out everywhere: links, hidden folders, and where programs and browsers keep their own data and passwords.
+# Left out on each drive: Windows itself, installed programs, and other people's folders.
+function Test-Searchable([IO.DirectoryInfo]$Folder, [string[]]$Drives) {
+    if ($Folder.Name -match '^[.$]' -or @('AppData', 'node_modules') -contains $Folder.Name) { return $false }
+    if (($Folder.Attributes -band [IO.FileAttributes]::Hidden) -or (Test-Link $Folder)) { return $false }
+    $parent = $Folder.Parent
+    if (!$parent) { return $true }
+    $drivePaths = @($Drives | ForEach-Object { Get-PlainPath $_ })
+    $own = @('Public')
+    $people = ''
+    if ($env:USERPROFILE) { $own += Split-Path -Leaf $env:USERPROFILE; $people = Get-PlainPath (Split-Path -Parent $env:USERPROFILE) }
+    if ($drivePaths -contains (Get-PlainPath $parent.FullName) -and
+        @('Windows', 'Windows.old', 'Program Files', 'Program Files (x86)', 'ProgramData', 'PerfLogs', 'Recovery', 'MSOCache', 'System Volume Information') -contains $Folder.Name) { return $false }
+    $isPeople = (Get-PlainPath $parent.FullName) -eq $people -or
+        ($parent.Name -eq 'Users' -and $parent.Parent -and $drivePaths -contains (Get-PlainPath $parent.Parent.FullName))
+    return !$isPeople -or $own -contains $Folder.Name
+}
+
 function Get-RootFor([IO.FileSystemInfo]$Item) {
-    foreach ($candidate in $roots) {
-        if ($Item.FullName.StartsWith($candidate.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $candidate }
+    foreach ($candidate in Get-SearchRoots) {
+        if (($Item.FullName + $slash).StartsWith((Get-PlainPath $candidate.FullName) + $slash, [StringComparison]::OrdinalIgnoreCase)) { return $candidate }
     }
     return $null
 }
 
+# Checked again right before Bob opens, reads, moves, or deletes something, because folders can change after a search.
+function Test-InReach([IO.FileSystemInfo]$Item) {
+    $allowedRoot = Get-RootFor $Item
+    if (!$allowedRoot -or (Test-Link $Item)) { return $false }
+    $drives = @(Get-FixedDrives)
+    $folder = if ($Item -is [IO.DirectoryInfo]) { $Item } else { $Item.Directory }
+    while ($folder) {
+        if ((Get-PlainPath $folder.FullName) -eq (Get-PlainPath $allowedRoot.FullName)) { return $true }
+        if (!(Test-Searchable $folder $drives)) { return $false }
+        $folder = $folder.Parent
+    }
+    return $false
+}
+
+# Where something is, in words: "Documents > Money" or "D: drive > Photos".
+function Get-Place([IO.DirectoryInfo]$Folder) {
+    $base = Get-RootFor $Folder
+    $name = if ($base.Parent) { $base.Name } else { (Get-PlainPath $base.FullName) + ' drive' }
+    $relative = $Folder.FullName.Substring((Get-PlainPath $base.FullName).Length).Trim($slash)
+    return $name + $(if ($relative) { $arrow + $relative.Replace($slash, $arrow) } else { '' })
+}
+
+# Bob can find these by name, but never looks inside or sends any of what they say.
+function Test-PrivateName([string]$Name) {
+    return $Name -match 'passwor|passcode|passphrase|passkey|recovery.?(?:key|code)|seed.?phrase|private.?key|\bpins?\b'
+}
+
 function Get-Preview([IO.FileInfo]$File) {
     try {
-        if ($File.Length -gt 5MB) { return '' }
+        if ($File.Length -gt 5MB -or (Test-PrivateName $File.Name)) { return '' }
+        # Looking inside a file that is only in OneDrive's cloud would download it.
+        if ([int]$File.Attributes -band 0x441000) { return '' }
         if (@('.txt', '.md', '.csv') -contains $File.Extension) {
             $reader = [IO.StreamReader]::new($File.FullName)
             try {
@@ -134,7 +214,7 @@ function Get-Preview([IO.FileInfo]$File) {
 }
 
 # Searches every folder Bob may use. Matches words in the name, then in the text of documents.
-function Search-LocalFiles([string[]]$Terms, [string[]]$Kinds, [string]$Since, [string]$Until) {
+function Search-LocalFiles([string[]]$Terms, [string[]]$Kinds, [string]$Since, [string]$Until, [int]$Seconds = 40) {
     $allowed = $extensions
     if ($Kinds -and $Kinds.Count -gt 0) {
         $allowed = @(foreach ($kind in $Kinds) { if ($categories.ContainsKey($kind)) { $categories[$kind] } })
@@ -144,22 +224,30 @@ function Search-LocalFiles([string[]]$Terms, [string[]]$Kinds, [string]$Since, [
     $words = @($Terms | Where-Object { $_ })
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $found = [Collections.Generic.List[object]]::new()
-    $reads = 0
-    foreach ($start in $roots) {
-        $folders = [Collections.Generic.Stack[string]]::new()
-        $folders.Push($start.FullName)
+    $partial = $false
+    $drives = @(Get-FixedDrives)
+    $starts = @(Get-SearchRoots)
+    # A folder that is also a starting point of its own is searched once.
+    $done = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($start in $starts) {
+        if (!$done.Add((Get-PlainPath $start.FullName))) { continue }
+        $reads = 0
+        $folders = [Collections.Generic.Queue[IO.DirectoryInfo]]::new()
+        $folders.Enqueue($start)
         while ($folders.Count -gt 0) {
-            if ($clock.Elapsed.TotalSeconds -gt 40) { break }
+            if ($clock.Elapsed.TotalSeconds -gt $Seconds) { $partial = $true; break }
             $items = @()
-            try { $items = Get-ChildItem -LiteralPath ($folders.Pop()) -Force:$false -ErrorAction Stop } catch { continue }
+            # Folders this person can't open are passed over.
+            try { $items = $folders.Dequeue().GetFileSystemInfos() } catch { continue }
             foreach ($item in $items) {
-                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-                if ($item.Attributes -band [IO.FileAttributes]::Hidden) { continue }
-                if ($item.PSIsContainer) {
-                    if (@('node_modules', '.git', 'AppData') -notcontains $item.Name) { $folders.Push($item.FullName) }
+                if ($clock.Elapsed.TotalSeconds -gt $Seconds) { $partial = $true; break }
+                if ($item -is [IO.DirectoryInfo]) {
+                    if ((Test-Searchable $item $drives) -and !($starts | Where-Object { (Get-PlainPath $_.FullName) -eq $item.FullName })) { $folders.Enqueue($item) }
                     continue
                 }
+                if ($item.Attributes -band [IO.FileAttributes]::Hidden) { continue }
                 if ($allowed -notcontains $item.Extension.ToLowerInvariant() -or $item.Name.StartsWith('~$')) { continue }
+                if (Test-Link $item) { continue }
                 $modified = $item.LastWriteTimeUtc
                 if ($modified -lt $after -or $modified -ge $before) { continue }
                 $score = 0
@@ -186,28 +274,178 @@ function Search-LocalFiles([string[]]$Terms, [string[]]$Kinds, [string]$Since, [
             }
         }
     }
-    return @($found | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = { $_.File.LastWriteTimeUtc }; Descending = $true } | Select-Object -First 12)
+    $best = @($found | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = { $_.File.LastWriteTimeUtc }; Descending = $true } | Select-Object -First 12)
+    return [pscustomobject]@{ Rows = $best; Partial = $partial }
 }
 
-function Open-SelectedFile([string]$Id) {
+function Get-SelectedFile([string]$Id) {
     $entry = $selections[$Id]
-    if (!$entry -or $entry.expires -lt [DateTime]::UtcNow) { throw 'Search for that file again.' }
-    $current = Get-Item -LiteralPath $entry.path
-    if ($current.PSIsContainer -or $extensions -notcontains $current.Extension) { throw 'File is no longer supported.' }
-    $target = $current.FullName
-    $allowedRoot = Get-RootFor $current
-    if (!$allowedRoot) { throw 'File is outside the folders Bob can search.' }
-    while ($current) {
-        if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Folder links cannot be opened.' }
-        if ($current.FullName -eq $allowedRoot.FullName) {
-            Invoke-Item -LiteralPath $target
-            return
+    if (!$entry -or $entry.expires -lt [DateTime]::UtcNow -or !(Test-Path -LiteralPath $entry.path -PathType Leaf)) { throw 'files-gone' }
+    $file = Get-Item -LiteralPath $entry.path
+    if ($extensions -notcontains $file.Extension -or !(Test-InReach $file)) { throw 'files-gone' }
+    return $file
+}
+
+function Open-SelectedFile([string]$Id) { Invoke-Item -LiteralPath (Get-SelectedFile $Id).FullName }
+
+# ---------- Reading, moving, and deleting files ----------
+# Only files that came up in a search, and only after Connect-Files. Nothing is ever replaced or erased for good.
+
+# The answer is saved for this Windows user and this Bob account only.
+function Connect-Files([string]$Person) {
+    $question = "Let Bob use the files on this computer?`n`n" +
+        "This is for the Bob account: $Person`n`n" +
+        "Bob can search every drive in this computer, read documents, and move files to other folders. " +
+        "Bob asks for your OK, in Bob, before it deletes anything, and deleted files go to the Recycle Bin.`n`n" +
+        "Bob stays out of Windows and program folders, passwords saved in your browser, and other people's folders.`n`n" +
+        "What Bob finds is sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
+        "You can stop this any time in Bob, under Connections."
+    Write-Host 'Bob is asking to use your files. A small window called "Bob" should be on this screen. Press Yes in it.' -ForegroundColor Yellow
+    # The same Yes/No window as for Outlook.
+    if (!(Confirm-Outlook $question)) { throw 'files-declined' }
+    New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
+    Set-Content -LiteralPath $filesConsentPath -Value @($token.Split('.')[0], 'files=all')
+}
+
+function Remove-FileAccess { Remove-Item -LiteralPath $filesConsentPath -ErrorAction SilentlyContinue }
+
+function Get-FileReason($Failure) {
+    if ($Failure.Exception.Message -match '^files-[a-z]+$') { return $Failure.Exception.Message }
+    $cause = $Failure.Exception.GetBaseException()
+    if ($cause -is [UnauthorizedAccessException]) { return 'files-blocked' }
+    if ($cause -is [IO.IOException]) { return 'files-busy' }
+    return 'files-error'
+}
+
+function Get-FileData([string]$Id) {
+    $file = Get-SelectedFile $Id
+    if (Test-PrivateName $file.Name) { throw 'files-private' }
+    if ($file.Length -gt 6MB) { throw 'files-big' }
+    # Works while the file is open in Word or Excel too.
+    $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
+    try {
+        $copy = [IO.MemoryStream]::new()
+        $stream.CopyTo($copy)
+        return [Convert]::ToBase64String($copy.ToArray())
+    } finally { $stream.Dispose() }
+}
+
+# Folders the person can choose from when moving a file.
+$folderChoices = @{}
+function Get-FolderChoices {
+    $folderChoices.Clear()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $drives = @(Get-FixedDrives)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $waiting = [Collections.Generic.Queue[object]]::new()
+    foreach ($start in Get-SearchRoots) { $waiting.Enqueue(@($start, 0)) }
+    while ($waiting.Count -gt 0 -and $folderChoices.Count -lt 400 -and $clock.Elapsed.TotalSeconds -lt 15) {
+        $folder, $depth = $waiting.Dequeue()
+        if (!$seen.Add((Get-PlainPath $folder.FullName))) { continue }
+        # Windows doesn't let normal programs save straight onto the main drive.
+        if ($folder.Parent) {
+            $ref = [Guid]::NewGuid().ToString()
+            $folderChoices[$ref] = $folder.FullName
+            @{ ref = $ref; name = (Get-Place $folder) }
         }
-        $parent = Split-Path -LiteralPath $current.FullName
-        if (!$parent -or $parent -eq $current.FullName) { break }
-        $current = Get-Item -LiteralPath $parent
+        if ($depth -ge 3) { continue }
+        try { $inside = $folder.GetDirectories() } catch { continue }
+        foreach ($next in $inside) { if (Test-Searchable $next $drives) { $waiting.Enqueue(@($next, ($depth + 1))) } }
     }
-    throw 'File is outside the folders Bob can search.'
+}
+
+# Never replaces a file: a second "Letter.docx" becomes "Letter (2).docx".
+function Move-FileTo([IO.FileInfo]$File, [string]$Folder, [string]$Name) {
+    $target = [IO.Path]::Combine($Folder, $Name)
+    for ($number = 2; Test-Path -LiteralPath $target; $number++) {
+        $target = [IO.Path]::Combine($Folder, [IO.Path]::GetFileNameWithoutExtension($Name) + " ($number)" + [IO.Path]::GetExtension($Name))
+    }
+    # If a file with that name turns up right now, this stops with an error instead of replacing it.
+    [IO.File]::Move($File.FullName, $target)
+    return $target
+}
+
+# Where each moved file was, so Undo can put it back. Forgotten when the helper restarts.
+$filesMovedFrom = @{}
+
+function Get-MovedFile([string]$Id, [string]$Path) {
+    $selections[$Id] = @{ path = $Path; expires = [DateTime]::UtcNow.AddMinutes(30) }
+    $file = Get-Item -LiteralPath $Path
+    return @{ id = $Id; name = $file.Name; folder = (Get-Place $file.Directory); modified = $file.LastWriteTimeUtc.ToString('o'); size = [int64]$file.Length }
+}
+
+function Move-SelectedFile([string]$Id, [string]$FolderRef) {
+    $file = Get-SelectedFile $Id
+    $path = $folderChoices[$FolderRef]
+    if (!$path -or !(Test-Path -LiteralPath $path -PathType Container)) { throw 'files-folder' }
+    $folder = Get-Item -LiteralPath $path
+    if (!(Test-InReach $folder)) { throw 'files-folder' }
+    if ((Get-PlainPath $folder.FullName) -eq (Get-PlainPath $file.DirectoryName)) { throw 'files-same' }
+    $from = $file.FullName
+    $target = Move-FileTo $file $folder.FullName $file.Name
+    $filesMovedFrom[$Id] = $from
+    return Get-MovedFile $Id $target
+}
+
+function Undo-FileMove([string]$Id) {
+    $from = $filesMovedFrom[$Id]
+    if (!$from) { throw 'files-undo' }
+    # Undo works for as long as the helper runs, not just as long as a search result does.
+    if ($selections[$Id]) { $selections[$Id].expires = [DateTime]::UtcNow.AddMinutes(30) }
+    $file = Get-SelectedFile $Id
+    $folder = Split-Path -Parent $from
+    if (!(Test-Path -LiteralPath $folder -PathType Container) -or !(Test-InReach (Get-Item -LiteralPath $folder))) { throw 'files-undo' }
+    $target = Move-FileTo $file $folder (Split-Path -Leaf $from)
+    $filesMovedFrom.Remove($Id)
+    return Get-MovedFile $Id $target
+}
+
+# Windows erases a file for good when the Recycle Bin is turned off, missing on that drive, or too small for it.
+function Test-RecycleBin([IO.FileInfo]$File) {
+    try {
+        if ([IO.DriveInfo]::new($File.Directory.Root.FullName).DriveType -ne 'Fixed') { return $false }
+        foreach ($hive in 'HKCU:', 'HKLM:') {
+            $policy = Get-ItemProperty -LiteralPath "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" -ErrorAction SilentlyContinue
+            if ($policy -and $policy.NoRecycleFiles -eq 1) { return $false }
+        }
+        foreach ($bin in @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume' -ErrorAction SilentlyContinue)) {
+            $setting = Get-ItemProperty -LiteralPath $bin.PSPath
+            if ($setting.NukeOnDelete -eq 1 -or ($null -ne $setting.MaxCapacity -and $File.Length -ge [int64]$setting.MaxCapacity * 1MB)) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Send-ToRecycleBin([IO.FileInfo]$File) {
+    if (!(Test-RecycleBin $File)) { throw 'files-bin' }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($File.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
+}
+
+# Bob's server asks the person first and sends this only after their Yes, with the file exactly as they saw it.
+function Remove-SelectedFile($Request) {
+    $file = Get-SelectedFile ([string]$Request.id)
+    if ([DateTimeOffset]::new($file.LastWriteTimeUtc).ToUnixTimeMilliseconds() -ne [int64]$Request.modified -or $file.Length -ne [int64]$Request.size -or
+        $file.Name -cne [string]$Request.name -or (Get-Place $file.Directory) -cne [string]$Request.folder) { throw 'files-changed' }
+    # A file that is open somewhere stops here.
+    [IO.File]::Open($file.FullName, 'Open', 'ReadWrite', 'None').Dispose()
+    Send-ToRecycleBin $file
+    if (Test-Path -LiteralPath $file.FullName) { throw 'files-error' }
+    $selections.Remove([string]$Request.id)
+}
+
+function Invoke-FileJob($Job, [hashtable]$Result) {
+    if ($Job.action -eq 'files-connect') { Connect-Files ([string]$Job.file.person); $Result.allowed = $true; return }
+    if ($Job.action -eq 'files-forget') { Remove-FileAccess; return }
+    if (!(Test-FileAccess)) { throw 'files-consent' }
+    switch ($Job.action) {
+        'file-read' { $Result.data = Get-FileData ([string]$Job.file.id) }
+        'file-folders' { $Result.folders = @(Get-FolderChoices) }
+        'file-move' { $Result.file = Move-SelectedFile ([string]$Job.file.id) ([string]$Job.file.folder) }
+        'file-undo' { $Result.file = Undo-FileMove ([string]$Job.file.id) }
+        'file-delete' { Remove-SelectedFile $Job.file; $Result.deleted = $true }
+        default { throw 'files-error' }
+    }
 }
 
 # ---------- Outlook on this computer (the classic desktop program) ----------
@@ -467,6 +705,7 @@ function Show-OutlookMail([string]$Ref) {
 # Remember the connection (encrypted for this Windows user) so reopening the helper reconnects without a new code.
 $saveDir = Join-Path $env:LOCALAPPDATA 'Bob'
 $savePath = Join-Path $saveDir ('connection-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
+$filesConsentPath = Join-Path $saveDir ('files-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 $consentPath = Join-Path $saveDir ('outlook-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 
 # ---------- Running in the background ----------
@@ -608,6 +847,7 @@ if (Test-Path -LiteralPath $savePath) {
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
             Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
+            Remove-FileAccess
             $token = $null
         }
     }
@@ -654,7 +894,7 @@ Write-Host 'Leave this window open. Press Ctrl+C to stop.'
 $lastResult = $null
 while ($true) {
     try {
-        $response = Invoke-Bob '/device/poll' @{ version = $helperVersion } $headers
+        $response = Invoke-Bob '/device/poll' @{ version = $helperVersion; files = $(if (Test-FileAccess) { 'all' } else { 'usual' }) } $headers
         $tray.text = 'Bob helper: connected'
         if ($response.job) {
             $job = $response.job
@@ -663,7 +903,7 @@ while ($true) {
                 try {
                     if ($job.action -eq 'open-folder') {
                         $sharedFolder = Get-Item -LiteralPath $root.FullName
-                        if (!$sharedFolder.PSIsContainer -or ($sharedFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                        if (!$sharedFolder.PSIsContainer -or (Test-Link $sharedFolder)) {
                             throw 'The shared folder no longer exists or is now a folder link.'
                         }
                         Invoke-Item -LiteralPath $sharedFolder.FullName
@@ -675,19 +915,21 @@ while ($true) {
                         foreach ($id in @($selections.Keys)) {
                             if ($selections[$id].expires -lt [DateTime]::UtcNow) { $selections.Remove($id) }
                         }
-                        $lastResult.files = @(foreach ($row in Search-LocalFiles @($job.terms) @($job.kinds) $job.since $job.until) {
+                        $seconds = if ($job.seconds) { [int]$job.seconds } else { 40 }
+                        $search = Search-LocalFiles @($job.terms) @($job.kinds) $job.since $job.until $seconds
+                        $lastResult.partial = $search.Partial
+                        $lastResult.files = @(foreach ($row in $search.Rows) {
                             $file = $row.File
                             $id = [Guid]::NewGuid().ToString()
                             $selections[$id] = @{ path = $file.FullName; expires = [DateTime]::UtcNow.AddMinutes(30) }
-                            $baseFolder = Get-RootFor $file
-                            $relative = $file.DirectoryName.Substring($baseFolder.FullName.Length).TrimStart('\')
-                            $place = $baseFolder.Name + $(if ($relative) { $arrow + ($relative -replace '\\', $arrow) } else { '' })
                             $preview = $row.Preview
                             if (!$preview -and @('.txt', '.md', '.docx') -contains $file.Extension.ToLowerInvariant()) { $preview = Get-Preview $file }
                             $preview = ($preview -replace '\s+', ' ').Trim()
                             if ($preview.Length -gt 300) { $preview = $preview.Substring(0, 300) }
-                            @{ id = $id; name = $file.Name; folder = $place; modified = $file.LastWriteTimeUtc.ToString('o'); preview = $preview; size = [int64]$file.Length }
+                            @{ id = $id; name = $file.Name; folder = (Get-Place $file.Directory); modified = $file.LastWriteTimeUtc.ToString('o'); preview = $preview; size = [int64]$file.Length }
                         })
+                    } elseif ($job.action -match '^files?-') {
+                        Invoke-FileJob $job $lastResult
                     } elseif ($job.action -eq 'mail-connect') {
                         $lastResult.addresses = @(Connect-Outlook ([string]$job.mail.person))
                     } elseif ($job.action -eq 'mail-search') {
@@ -719,6 +961,7 @@ while ($true) {
                 } catch {
                     Write-Problem $_.Exception.Message
                     $lastResult.error = $true
+                    if ($job.action -match '^files?-') { $lastResult.reason = Get-FileReason $_ }
                     if ($job.action -like 'mail-*') {
                         $lastResult.reason = Get-OutlookReason $_
                         if ($lastResult.reason -ne $_.Exception.Message) {
@@ -733,11 +976,12 @@ while ($true) {
                     [GC]::WaitForPendingFinalizers()
                 }
             }
-            Invoke-Bob '/device/result' $lastResult $headers | Out-Null
+            Invoke-Bob '/device/result' $lastResult $headers $(if ($lastResult.data) { 60 } else { 8 }) | Out-Null
         }
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
             Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
+            Remove-FileAccess
             Write-Problem 'Bob disconnected this companion. Run the script again to pair it.'
             if ($Background) {
                 Remove-Startup

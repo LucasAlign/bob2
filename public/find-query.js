@@ -71,7 +71,9 @@ function holidayWindow(name, now) {
 export function parseFind(request, now = new Date()) {
   let text = ' ' + request.replace(/[’']/g, "'").replace(/[“”"]/g, '"') + ' ';
   const quoted = [...text.matchAll(/"([^"]{2,80})"/g)].map(match => match[1].trim());
-  text = text.replace(/"[^"]*"/g, ' ');
+  text = text.replace(/"[^"]*"/g, ' ')
+    // "My whole hard drive" is a place to look, not Google Drive and not words to match.
+    .replace(/\b(?:(?:in|on|through|all of)\s+)*(?:my |the |this )?(?:(?:whole|entire)\s+(?:computer|pc|laptop|(?:hard )?drive|machine)|hard ?(?:drive|disk))\b/gi, ' ');
   const source = emailWords.test(text) ? 'email' : driveWords.test(text) ? 'drive' : 'any';
   const found = new Set();
   for (const [kind, pattern] of kinds) {

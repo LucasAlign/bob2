@@ -93,7 +93,7 @@ test('the agent looks around with read-only tools, then proposes actions for rev
   assert.equal(bodies[0].model, 'gpt-5.4');
   assert.equal(bodies[0].store, false);
   assert.equal(bodies[0].tool_choice, 'required');
-  assert.ok(bodies[0].tools.every(tool => ['get_calendar', 'search_email', 'read_email', 'check_inbox', 'search_drive', 'find_meeting_times', 'respond'].includes(tool.name)));
+  assert.ok(bodies[0].tools.every(tool => ['get_calendar', 'search_email', 'read_email', 'check_inbox', 'search_computer', 'read_file', 'search_drive', 'find_meeting_times', 'respond'].includes(tool.name)));
   assert.match(bodies[0].input[0].content, /My name is Bryant/);
   assert.match(bodies[0].input[0].content, /Budget \(due 2026-12-10\)/);
   assert.equal(bodies[1].input.filter(item => item.type === 'function_call_output').length, 2);

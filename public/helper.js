@@ -5,7 +5,7 @@ const laterDays = 7;
 const pollEvery = 2000;
 const giveUpAfter = 15 * 60000;
 
-export function helperSetup({ api, $, onConnected, ask }) {
+export function helperSetup({ api, $, onConnected, onAllFiles, ask }) {
   const dialog = $('helper-dialog');
   const status = $('helper-status');
   let timer = null;
@@ -86,6 +86,10 @@ export function helperSetup({ api, $, onConnected, ask }) {
   $('helper-try').addEventListener('click', () => {
     close();
     ask?.('Find the article I wrote last week');
+  });
+  $('helper-all-files').addEventListener('click', () => {
+    close();
+    onAllFiles?.();
   });
   dialog.addEventListener('close', stop);
   $('helper-open').addEventListener('click', open);
