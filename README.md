@@ -113,7 +113,7 @@ Bob can tell you about:
 - **Reminders** you asked for (always on), retried if the notification service is down and never sent twice.
 - **Important email**, with a one-line summary. Tapping it opens the email.
 - **A morning roundup** after 8 am of what needs you and what can wait. Email that arrives between 9 pm and 8 am waits for it.
-- **Calendar events** on your main Google calendar, about 15 minutes before they start.
+- **Calendar events** on your Google and Outlook calendars, about 15 minutes before they start. Calendars you can't change, events marked free, and invitations you declined stay quiet.
 - **Bob's check-ins**, such as "How did the dentist go?"
 
 **Tools → Sorted email** (or "Sort my email") lists new email under Needs you, Can wait, and You can skip these. *Skip this sender* and *This sender matters* teach Bob about a sender. Likely scams are flagged and never sent as important. Sorting only reads: it never sends, moves, deletes, or marks an email. While notifications are on, Bob checks every two minutes and sends the text of new unread email to the configured AI to sort it; turn off both email switches to stop that. One-line summaries are kept in your own database for 14 days. Without an AI key, Bob only separates obvious mass mail. Outlook read from your own Windows PC isn't sorted yet.
