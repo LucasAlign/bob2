@@ -153,10 +153,11 @@ async function refresh() {
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';
   $('unpair').hidden = !state.device;
-  $('account-row').hidden = !state.account?.email;
+  $('account-row').hidden = !(state.account?.email || state.account?.login);
   $('admin-link').hidden = $('admin-nav').hidden = !state.account?.admin;
   $('account-name').textContent = state.account?.email
-    ? 'Signed in as ' + (state.account.name ? state.account.name + ' (' + state.account.email + ')' : state.account.email) : '';
+    ? 'Signed in as ' + (state.account.name ? state.account.name + ' (' + state.account.email + ')' : state.account.email)
+    : state.account?.login ? 'Signed in as ' + state.account.name : '';
   if (!state.pairingPending && pairingTimer) {
     clearInterval(pairingTimer);
     pairingTimer = null;

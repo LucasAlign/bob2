@@ -7,16 +7,18 @@ h2 { font-size: 1.4rem; margin: 0 0 1rem; }
 .lead { color: #d6d0c7; margin: 0 0 1.5rem; }
 .card { background: #1a1c1d; border: 1px solid #34383a; border-radius: 1rem; padding: 1.4rem; margin-bottom: 1.25rem; }
 label { display: block; font-weight: 600; margin-bottom: .4rem; }
-input[type=email] { box-sizing: border-box; width: 100%; min-height: 3.4rem; padding: 0 1rem; border-radius: .7rem; border: 2px solid #4a4f52; background: #0f1011; color: inherit; font-size: 1.2rem; }
-input[type=email]:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 4px solid #8ab4f8; outline-offset: 3px; }
+input[type=email], input[type=text] { box-sizing: border-box; width: 100%; min-height: 3.4rem; padding: 0 1rem; border-radius: .7rem; border: 2px solid #4a4f52; background: #0f1011; color: inherit; font-size: 1.2rem; }
+input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 4px solid #8ab4f8; outline-offset: 3px; }
 .check { display: flex; gap: .7rem; align-items: center; font-weight: 400; margin: 1rem 0; }
 .check input { width: 1.5rem; height: 1.5rem; }
 button { min-height: 3.2rem; padding: 0 1.4rem; border-radius: 999px; font-size: 1.1rem; font-weight: 600; cursor: pointer; border: 2px solid #5b6164; background: transparent; color: inherit; }
 button.primary { background: #e6c79c; border-color: #e6c79c; color: #1b1712; min-width: 9rem; }
 button.danger { border-color: #a35b4a; color: #ffc1b1; }
 button:disabled { opacity: .6; cursor: default; }
-#message { min-height: 1.5rem; margin: 1rem 0 0; }
-#message.error { color: #ffc1b1; }
+#login-form button, #invite-form button { margin-top: 1rem; }
+#login-form label:not(:first-child) { margin-top: 1rem; }
+[role=status] { min-height: 1.5rem; margin: 1rem 0 0; }
+[role=status].error { color: #ffc1b1; }
 .next-step { margin-top: .5rem; padding: 1rem; border-radius: .7rem; background: #23282a; }
 .next-step p { margin: 0 0 .7rem; }
 .note-text { white-space: pre-line; color: #f2eee8; background: #111314; padding: .8rem 1rem; border-radius: .5rem; }
