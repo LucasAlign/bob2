@@ -5,7 +5,7 @@
 import { linkedId } from './mail-accounts.mjs';
 
 export const outlookPc = 'outlook-pc';
-export const outlookHelperVersion = 5;
+export const outlookHelperVersion = 6;
 export const readOnlyMessage = 'Bob can only read Outlook on your computer. To reply or make changes, open the email in Outlook.';
 
 const reasons = {
@@ -15,13 +15,25 @@ const reasons = {
   'outlook-missing': 'Bob couldn’t find the Outlook program on that computer. The “new Outlook” and Outlook in a web browser don’t work this way.',
   'outlook-closed': 'Bob couldn’t reach Outlook on your computer. Open Outlook there, then try again.',
   'outlook-empty': 'Outlook on that computer has no email account set up yet.',
-  'outlook-blocked': 'Outlook on your computer didn’t let Bob read the email. If Outlook asks for permission there, press Allow, then try again.',
+  'outlook-blocked': 'Outlook on your computer refused to let Bob read the email. Try again, and if Outlook asks about a program accessing email, press Allow.',
+  'outlook-unreachable': 'Windows couldn’t connect Bob to Outlook on that computer. Outlook may be stuck, or was opened with “Run as administrator”. Close Outlook, restart the computer, open Outlook the normal way, then try again.',
+  'outlook-elevated': 'Outlook on that computer is running as administrator, so Windows keeps Bob out. Close Outlook. Right-click its icon, choose Properties, then Compatibility, and untick “Run this program as an administrator”. Open Outlook again, then try again.',
+  'outlook-admin': 'The Bob helper is running as administrator, and Outlook won’t talk to it that way. Close its black window, press “Set up my computer” in Bob, and open the new file with a normal double-click.',
+  'outlook-repair': 'Outlook isn’t fully set up in Windows on that computer. Open Outlook, then try again. If that doesn’t help, repair Office: Windows Settings, Apps, Microsoft Office, Modify, Quick Repair.',
+  'outlook-busy': 'Outlook on your computer is busy, or a window in it is waiting for an answer. Click Outlook there, close any small windows, then try again.',
+  'outlook-error': 'Something went wrong reading Outlook on your computer. No question is waiting there.',
 };
-const noAnswer = 'Outlook on your computer didn’t answer in time. If a message is showing there, answer it, then try again.';
+const noAnswer = 'Outlook on your computer didn’t answer in time. On that computer, click Outlook in the taskbar and look for a small window waiting for an answer, then try again.';
 
 // Errors marked `plain` are already in words for the person, so they are shown as they are.
 export const plainProblem = message => Object.assign(new Error(message), { status: 409, plain: true });
-export const helperProblem = input => reasons[input?.reason] ?? (input ? reasons['outlook-blocked'] : noAnswer);
+// An unexpected failure includes what Windows said, so whoever helps the person can tell what happened.
+export function helperProblem(input) {
+  if (!input) return noAnswer;
+  if (reasons[input.reason] && input.reason !== 'outlook-error') return reasons[input.reason];
+  const detail = typeof input.detail === 'string' ? input.detail.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  return reasons['outlook-error'] + (detail ? ' Windows said: ' + detail : '');
+}
 
 const words = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const refPattern = /^[A-Fa-f0-9]{16,1200}-[a-f0-9]{12}$/;

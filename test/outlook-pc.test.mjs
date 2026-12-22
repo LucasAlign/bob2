@@ -1,13 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+const { intentFor } = await import('../public/everyday.js');
+
+test('asking for Outlook in the conversation starts connecting it', () => {
+  for (const words of ['connect to outlook', 'can you connect to my outlook?', 'Connect Bob to Outlook', 'I want you to connect to my work Outlook email']) {
+    assert.deepEqual(intentFor(words), { kind: 'outlook', computer: false }, words);
+  }
+  for (const words of ['connect to outlook on my computer', 'use Gary’s Outlook on this PC', 'link outlook 2019', "access gary's outlook on his laptop"]) {
+    assert.deepEqual(intentFor(words), { kind: 'outlook', computer: true }, words);
+  }
+  assert.deepEqual(intentFor('connect my yahoo mail'), { kind: 'view', view: 'connections' });
+  assert.notEqual(intentFor('check my outlook').kind, 'outlook');
+  assert.notEqual(intentFor('add the outlook for sales to my notes').kind, 'outlook');
+});
+
 async function startBob(context) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-outlook-pc-'));
-  const port = 6400 + Math.floor(Math.random() * 1500);
+  // fetch refuses some ports, such as 6665; there are none in this range.
+  const port = 7000 + Math.floor(Math.random() * 1500);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
@@ -62,7 +78,7 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
   context.after(() => { running = false; });
   const helper = (async () => {
     while (running) {
-      const { job } = await device('poll', { version: 5 }, token).catch(() => ({}));
+      const { job } = await device('poll', { version: 6 }, token).catch(() => ({}));
       if (job) { jobs.push(job); await device('result', { id: job.id, ...answers[job.action]() }, token); }
       await new Promise(resolve => setTimeout(resolve, 30));
     }
@@ -121,17 +137,19 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
 
 test('the helper only uses Outlook calls that read', () => {
   const script = readFileSync(new URL('../companion/BobCompanion.ps1', import.meta.url), 'utf8');
-  assert.doesNotMatch(script, /\.(?:Send|Save|SaveAs|Delete|Move|Copy|Reply|ReplyAll|Forward|CreateItem|SetProperty)\s*\(/);
-  assert.doesNotMatch(script, /\.(?:UnRead|FlagStatus)\s*=[^=]/);
+  const outlook = script.slice(script.indexOf('# ---------- Outlook'), script.indexOf('# Remember the connection'));
+  assert.ok(outlook.includes('function Show-OutlookMail'));
+  assert.doesNotMatch(outlook, /\.(?:Send|Save|SaveAs|Delete|Move|Copy|Reply|ReplyAll|Forward|CreateItem|SetProperty)\s*\(/);
+  assert.doesNotMatch(outlook, /\.(?:UnRead|FlagStatus)\s*=[^=]/);
   // Windows PowerShell reads a downloaded script without a byte-order mark as ANSI.
   assert.match(script, /^[\x00-\x7F]*$/, 'plain ASCII');
 });
 
 const pwsh = process.env.BOB_TEST_PWSH || 'pwsh';
 const noPwsh = spawnSync(pwsh, ['-NoProfile', '-Command', '1']).status !== 0 && 'PowerShell is not installed';
-const fakeOutlook = (context, dir, origin, code, answer) => {
+const fakeOutlook = (context, dir, origin, code, answer, fail = '') => {
   const env = { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_FILTERS: join(dir, 'filters'), FAKE_OPENED: join(dir, 'opened'), FAKE_QUESTION: join(dir, 'question') };
-  const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Answer', answer], { env });
+  const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Answer', answer, ...(fail ? ['-Fail', fail] : [])], { env });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
   context.after(() => { child.kill(); if (process.env.BOB_TEST_VERBOSE) console.log(output); });
@@ -170,4 +188,49 @@ test('the real helper script reads nothing when the person says No', { skip: noP
   await untilOnline(status);
   assert.match((await result((await post('mail-accounts/outlook-pc')).body.id)).error, /Nobody pressed Yes/);
   assert.equal(existsSync(env.FAKE_FILTERS), false);
+});
+
+test('the real helper script says what really went wrong instead of asking for a permission nobody can see', { skip: noPwsh, concurrency: true }, async context => {
+  await Promise.all([['80080005', /Run as administrator/], ['80040154', /Quick Repair/], ['80004004', /press Allow/], ['80070057', /No question is waiting there\. Windows said: Pretend failure \(80070057, line \d+\)/], ['80010001', null]].map(async ([fail, message]) => {
+    const { dir, origin, post, status, result } = await startBob(context);
+    fakeOutlook(context, dir, origin, (await post('pair')).body.code, 'Yes', fail);
+    await untilOnline(status);
+    const answer = await result((await post('mail-accounts/outlook-pc')).body.id);
+    if (message) assert.match(answer.error, message);
+    else assert.deepEqual(answer, { connected: 'gary@sbra.example' }, 'a busy Outlook is asked again');
+  }));
+});
+
+test('setup hands over to a background helper that reconnects, updates itself, and stops when disconnected', { skip: noPwsh }, async context => {
+  const { dir, origin, post, status } = await startBob(context);
+  const steps = join(dir, 'steps');
+  let printed = '';
+  const run = (mode, code = 'none') => {
+    printed = '';
+    const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Mode', mode],
+      { env: { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_STEPS: steps }, stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.on('data', chunk => { printed += chunk; });
+    context.after(() => child.kill());
+    return new Promise(resolve => child.on('exit', resolve));
+  };
+  const seen = () => existsSync(steps) ? readFileSync(steps, 'utf8').trim().split(/\r?\n/) : [];
+
+  assert.equal(await run('Install', (await post('pair')).body.code), 0);
+  assert.deepEqual(seen(), ['install', 'Start-BackgroundCopy']);
+  // An older copy on disk: the background helper replaces it and starts again.
+  const script = join(dir, 'Bob', 'BobCompanion.ps1');
+  writeFileSync(script, 'old');
+  assert.equal(await run('Background'), 0);
+  assert.match(readFileSync(script, 'utf8'), /\$helperVersion = \d+/);
+  assert.deepEqual(seen().slice(2), ['Start-BackgroundCopy']);
+
+  const helper = run('Background');
+  for (let tries = 0; tries < 150 && !printed.includes('All set!'); tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(seen().at(-1), 'Start-TrayIcon');
+  assert.equal((await status()).device.online, true);
+  await post('unpair');
+  assert.equal(await helper, 0);
+  assert.equal(seen().at(-1), 'Remove-Startup', 'it no longer starts by itself');
+  assert.equal(await run('Background'), 0);
+  assert.equal(seen().at(-1), 'Show-Notice', 'it says why instead of waiting for a code nobody can see');
 });

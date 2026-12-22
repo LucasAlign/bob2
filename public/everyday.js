@@ -180,7 +180,10 @@ export function intentFor(request, now = new Date()) {
   const command = phrase.replace(/^(?:(?:can|could|would) you |please |hey bob[, ]+)+/i, '').replace(/[?!.]+$/, '');
   if (/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(?:bob(?:’s|'s) )?(?:file manager|file explorer|windows explorer|shared folder|files folder|bob folder)$/i.test(command)) return { kind: 'folder' };
   const tools = { calendar: 'calendar', 'quick links': 'shortcuts', shortcuts: 'shortcuts', 'saved work': 'saved', 'saved drafts': 'saved', connections: 'connections', settings: 'connections' };
-  // "Connect my Outlook", "link my email", "add my Hotmail account".
+  // "Connect to Outlook", "use Gary's Outlook on this computer": starts connecting it, so the question really appears.
+  const outlook = command.match(/^(?:i (?:want|need|would like)(?: you)? to |help me )?(?:connect|link|hook up|add|set up|use|access)\s+(?:bob |you |yourself )?(?:up )?(?:to |with )?(?:(?:my|the|an?|his|her|their|\w+['’]?s)\s+)?(?:work )?(?:microsoft )?outlook((?:\s+(?:office|2019|e-?mails?|account|mail|inbox|program|app))*(?:\s+(?:on|from)\s+(?:my|this|the|his|her|their|\w+['’]?s)\s+(?:computer|pc|laptop|desktop|machine))?)$/i);
+  if (outlook) return { kind: 'outlook', computer: /2019|program|computer|pc|laptop|desktop|machine/i.test(outlook[1]) };
+  // "Connect my Yahoo", "link my email", "add my Hotmail account".
   if (/^(?:i (?:want|need|would like) to |help me )?(?:connect|link|hook up|add|set up)\s+(?:to\s+)?(?:my |an? |the )?(?:other |work )?(?:outlook|hotmail|gmail|yahoo|icloud|aol|e-?mail)(?:\s+(?:e-?mail|account|mail|inbox))*$/i.test(command)) return { kind: 'view', view: 'connections' };
   const openTool = command.match(/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(.+)$/i)?.[1]?.toLowerCase();
   if (openTool && Object.hasOwn(tools, openTool)) return { kind: 'view', view: tools[openTool] };
@@ -1281,7 +1284,12 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       else if (intent.kind === 'brief') await brief(intent, voice);
       else if (intent.kind === 'email') email(intent, voice, !assisted);
       else if (intent.kind === 'view') { $('answer').hidden = true; summary = 'Opened ' + intent.view + '.'; openView(intent.view); }
-      else if (intent.kind === 'folder') {
+      else if (intent.kind === 'outlook') {
+        $('answer').hidden = true;
+        summary = 'Opened Connections to connect Outlook.';
+        openView('connections');
+        window.dispatchEvent(new CustomEvent('bob:outlook', { detail: { computer: intent.computer } }));
+      } else if (intent.kind === 'folder') {
         answer('Opening Bob’s folder on Windows…');
         await openFolder();
         answer('Opened Bob’s folder in Windows Explorer.');
