@@ -118,6 +118,25 @@ test('one person uses two Google accounts side by side', async context => {
   assert.equal((await json('/api/status')).otherMail[0].reconnect, true);
   const fix = new URL((await get('/auth/google/add?account=' + work)).headers.get('location'));
   assert.equal(fix.searchParams.get('login_hint'), 'ann.work@gmail.example');
+  await google('second/allow');
+  assert.equal((await connect('second')).to, '/?google=added');
+  assert.equal((await json('/api/status')).otherMail[0].reconnect, undefined);
+
+  // The same for the main account. It keeps its place, even when another account is connected meanwhile.
+  await google('end');
+  const rest = (await post('connected-search', { inbox: true })).body.sources.mail;
+  assert.deepEqual(rest.items.map(row => row.title), ['Budget review']);
+  assert.match(rest.error, /ann@gmail\.example needs to be connected again/);
+  const without = (await post('brief', { period: 'home', anchor: '2026-12-27', length: 7 })).body;
+  assert.match(without.trouble, /ann@gmail\.example needs to be connected again/);
+  assert.ok(without.events.some(event => event.title === 'Work catch-up'));
+  assert.deepEqual([(await json('/api/status')).googleConnected, (await json('/api/status')).googleEnded], [false, 'ann@gmail.example']);
+  assert.equal((await connect('second', '/auth/google')).to, '/?google=added');
+  assert.equal((await json('/api/status')).googleEnded, 'ann@gmail.example');
+  await google('allow');
+  const back = await connect('full', '/auth/google');
+  assert.equal(back.url.searchParams.get('login_hint'), 'ann@gmail.example');
+  assert.deepEqual([(await json('/api/status')).googleConnected, (await json('/api/status')).googleEnded], [true, null]);
   assert.equal((await post('mail-accounts/remove', { id: work })).body.removed, true);
   assert.equal((await json('/api/status')).googleConnected, true);
 });

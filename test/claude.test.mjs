@@ -31,7 +31,7 @@ test('Claude is preferred when its key is set, and model overrides must match th
 test('Bob runs its agent, photos, and request reader on Claude', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-claude-'));
   const log = join(dir, 'requests.jsonl');
-  const port = 7000 + Math.floor(Math.random() * 400);
+  const port = 12100 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['--import', './test/fixtures/claude-mock.mjs', 'server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, ANTHROPIC_API_KEY: 'sk-ant-test',

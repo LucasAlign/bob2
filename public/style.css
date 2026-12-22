@@ -483,3 +483,4 @@ body[data-screen=home].side-open .side { display: flex; }
 .email-attached li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem .35rem .35rem .8rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
 .email-attached span { min-width: 0; overflow-wrap: anywhere; }
 .other-mail-list span { flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }
+.heads-up p:not(:first-child) { margin-top: .9rem; }

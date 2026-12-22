@@ -166,23 +166,30 @@ async function refresh() {
     ? 'Model assistance is on. Bob picks a quick or a deeper ' + (state.modelProvider ?? 'AI') + ' model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, photos you share, and a summary of open tasks to ' + (state.modelProvider === 'Claude' ? 'Anthropic' : state.modelProvider ?? 'the AI provider') + '. Every email, event, and task still waits for your approval.'
     : 'Bob is using built-in request matching and drafting.';
   const full = state.googleConnected && !state.googleNeedsReconnect;
+  const ended = typeof state.googleEnded === 'string';
+  showEnded(state);
   $('google-status').textContent = full ? 'Connected. Bob can read, write, and organize your Gmail and your Google calendars. Bob always asks before sending or deleting anything.' :
+    ended ? 'Google ended Bob’s connection to ' + (state.googleEnded || 'your account') + '. Press Reconnect Google and pick the same account. Nothing was lost.' :
     state.googleNeedsReconnect ? 'Bob can do more now, such as deleting email and using all of your calendars. Press the button below and tick every box Google shows.' :
     state.googleCalendarConnected ? 'Google Calendar is connected. Connect Google email too if you want Bob to help with it.' :
     state.googleConfigured ? 'Connect Google so Bob can help with your Gmail and your calendar.' :
     state.signInRequired ? 'Google isn’t set up on this Bob yet.' : 'The pilot operator needs to configure Google. You can try demo mode now.';
   $('connect-google').hidden = full || !state.googleConfigured;
-  $('connect-google').textContent = state.googleNeedsReconnect ? 'Reconnect Google' : 'Connect Google email and calendar';
-  $('connect-calendar').hidden = state.googleConnected || state.googleCalendarConnected || !state.googleConfigured;
-  $('connect-mail-search').hidden = !state.googleConfigured || state.googleConnected || state.mailSearchConnected;
+  $('connect-google').textContent = state.googleNeedsReconnect || ended ? 'Reconnect Google' : 'Connect Google email and calendar';
+  $('connect-calendar').hidden = ended || state.googleConnected || state.googleCalendarConnected || !state.googleConfigured;
+  $('connect-mail-search').hidden = ended || !state.googleConfigured || state.googleConnected || state.mailSearchConnected;
   // Several Google accounts are listed one by one. The first is the one Bob sends from unless told otherwise.
   const moreGoogle = (state.otherMail ?? []).filter(account => account.provider === 'google');
   const mainGoogle = state.googleConnected || state.googleCalendarConnected || state.mailSearchConnected;
   $('add-google').hidden = !state.googleConfigured || !(mainGoogle || moreGoogle.length);
+  $('google-blocked').hidden = !state.googleConfigured;
+  $('google-blocked-help').textContent = state.account?.admin ?
+    'Google only lets in the addresses on its test list while Bob’s Google app is in Testing. In Google Cloud, open Google Auth Platform, then Audience. Under Test users, press Add users, type the exact Gmail address, and save. Then come back and try again. In Testing, Google also ends every connection after 7 days.' :
+    'Google doesn’t know this address is allowed to use Bob yet. Tell the person who runs Bob the exact Gmail address you picked, and ask them to add it as a test user. Then try again.';
   $('google-list').hidden = !moreGoogle.length;
   $('google-list').replaceChildren(...(state.googleConnected && moreGoogle.length ? [accountRow(state.googleEmail ?? 'Your first Google account', 'main account', disconnectGoogle)] : []),
     ...moreGoogle.map(account => accountRow(account.email, account.reconnect ? 'needs to be connected again' : 'email and calendars', () => removeAccount(account), account.reconnect && '/auth/google/add?account=' + account.id)));
-  if (!mainGoogle && moreGoogle.length) {
+  if (!mainGoogle && !ended && moreGoogle.length) {
     $('google-status').textContent = 'Bob is using the Google accounts below.';
     $('connect-google').hidden = $('connect-calendar').hidden = $('connect-mail-search').hidden = true;
   }
@@ -190,7 +197,7 @@ async function refresh() {
   $('connect-drive-search').hidden = !state.googleConfigured || state.driveSearchConnected;
   $('disconnect-search').hidden = !state.separateSearch;
   $('connected-search-status').textContent = state.googleConfigured ?
-    (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : 'Connect Google Drive so Bob can find your files there.') :
+    (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : state.driveEnded ? 'Google ended Bob’s connection to Google Drive. Connect it again below.' : 'Connect Google Drive so Bob can find your files there.') :
     'Google Drive needs Google setup on this Bob.';
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
@@ -214,7 +221,7 @@ async function refresh() {
     // Google never sees them: until they connect Google, Bob asks them to connect instead.
     $('demo').checked = !state.signInRequired && !state.calendarConnected;
     $('demo').closest('label').hidden = Boolean(state.signInRequired);
-    const needsGoogle = Boolean(state.signInRequired) && !state.googleConnected && !state.calendarConnected && !state.otherMail?.length;
+    const needsGoogle = Boolean(state.signInRequired) && !state.googleConnected && !state.calendarConnected && !state.otherMail?.length && !ended;
     handle.headsUp({ needsGoogle, outlook: state.microsoftConfigured });
     // First time here: Bob introduces itself and asks a few friendly questions.
     if (!facts().length && !thread().length && !localStorage.getItem('bob-intro-done') && currentView === 'home') handle.introduce();
@@ -296,6 +303,26 @@ $('unpair').addEventListener('click', async () => {
   try { await api('unpair', {}); await refresh(); }
   catch (error) { report(error); }
 });
+// On the main screen, because this can happen weekly and nothing else would show it.
+function showEnded(state) {
+  const lost = [...(typeof state.googleEnded === 'string' ? [[state.googleEnded || 'your Google account', '/auth/google']] : []),
+    ...(state.otherMail ?? []).filter(account => account.provider === 'google' && account.reconnect).map(account => [account.email, '/auth/google/add?account=' + account.id]),
+    ...(state.driveEnded ? [['Google Drive', '/auth/drive']] : [])];
+  const box = $('google-ended');
+  const key = JSON.stringify(lost);
+  if (box.dataset.shown === key) return;
+  box.dataset.shown = key;
+  box.hidden = !lost.length;
+  box.replaceChildren(...lost.flatMap(([name, href]) => {
+    const text = document.createElement('p');
+    text.textContent = '🔌 Google ended my connection to ' + name + ', so I can’t look there until you connect it again. Nothing was lost.';
+    const link = document.createElement('a');
+    link.className = 'button-link big-button primary';
+    link.href = href;
+    link.textContent = 'Reconnect ' + name;
+    return [text, link];
+  }));
+}
 function accountRow(email, note, disconnect, again) {
   const item = document.createElement('li');
   const label = document.createElement('span');

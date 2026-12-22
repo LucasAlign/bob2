@@ -36,7 +36,7 @@ test('Google sign-ins are saved encrypted, restored, and removed on disconnect',
 
 test('loopback aliases redirect to the configured address, and browser backups round-trip', async context => {
   const dir = mkdtempSync(join(tmpdir(), 'bob-setup-'));
-  const port = 3400 + Math.floor(Math.random() * 400);
+  const port = 15700 + Math.floor(Math.random() * 400);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '' },

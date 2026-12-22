@@ -77,6 +77,7 @@ globalThis.fetch = async (input, options = {}) => {
   const method = options.method ?? 'GET';
   if (url.href === 'https://oauth2.googleapis.com/token') {
     const params = new URLSearchParams(String(options.body));
+    if (params.get('grant_type') === 'refresh_token' && (params.get('refresh_token') === 'refresh-2' ? second : first).ended) return json({ error: 'invalid_grant' }, 400);
     if (params.get('code') === 'second') return json({ access_token: 'token-2', refresh_token: 'refresh-2', expires_in: 3600, scope: all });
     return json({ access_token: 'token', refresh_token: 'refresh', expires_in: 3600, scope: params.get('code') === 'limited' ? old : all });
   }
@@ -99,7 +100,8 @@ globalThis.fetch = async (input, options = {}) => {
 // (The test runner also opens this file by itself, without a port.)
 if (process.env.BOB_PORT) createServer((req, res) => {
   const account = req.url.startsWith('/second') ? second : first;
-  if (req.url === '/second/end') account.ended = true;
+  if (req.url.endsWith('/end')) account.ended = true;
+  if (req.url.endsWith('/allow')) account.ended = false;
   res.end(JSON.stringify({ sent: account.sent, drafts: account.drafts.size, notified: account.notified, labels: Object.fromEntries([...account.mail].map(([id, row]) => [id, row.labelIds])), events: Object.fromEntries(account.events) }));
 })
   .listen(Number(process.env.BOB_PORT) + 1, '127.0.0.1').unref();
