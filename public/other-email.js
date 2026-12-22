@@ -135,7 +135,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
       microsoftReady = Boolean(state.microsoftConfigured);
       pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc' && !account.readOnly);
       admin = Boolean(state.account?.admin);
-      $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
+      $('other-mail-list').replaceChildren(...(state.otherMail ?? []).filter(account => account.provider !== 'google').map(account => {
         const item = document.createElement('li');
         const label = document.createElement('span');
         label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer' + (account.readOnly ? ' (Bob only reads it)' : '') :

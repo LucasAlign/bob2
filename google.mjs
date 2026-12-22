@@ -20,13 +20,15 @@ const scopes = {
 };
 const scopesFor = service => scopes[service] ?? scopes.combined;
 
-export function authorizationUrl(origin, state, challenge, service) {
+// `email` suggests which Google account to use. `choose` always lets the person pick one.
+export function authorizationUrl(origin, state, challenge, service, { email, choose = false } = {}) {
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: origin + '/auth/callback',
     response_type: 'code', scope: scopesFor(service).join(' '), state,
     code_challenge: challenge, code_challenge_method: 'S256',
-    ...(service === 'signin' ? { prompt: 'select_account' } : { access_type: 'offline', prompt: 'consent' }),
+    ...(service === 'signin' ? { prompt: 'select_account' } : { access_type: 'offline', prompt: choose ? 'select_account consent' : 'consent' }),
+    ...(email ? { login_hint: email } : {}),
   });
   return url.href;
 }
@@ -78,8 +80,18 @@ export async function refreshAccess(token) {
       refresh_token: token.refresh, grant_type: 'refresh_token',
     }),
   });
-  return { value: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token || token.refresh, scope: result.scope || token.scope };
+  return { value: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token || token.refresh, scope: result.scope || token.scope, ...(token.email ? { email: token.email } : {}) };
 }
+
+// Which Gmail address a connection belongs to.
+export async function gmailAddress(token) {
+  const { emailAddress: email } = await googleRequest('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + token } });
+  if (!email) throw new Error('Google did not say which account this is.');
+  return email.toLowerCase();
+}
+
+// Opens an email in the right account when the person is signed in to several in their browser.
+export const gmailLink = (url, email) => email ? url.replace('/mail/u/0/', '/mail/?authuser=' + encodeURIComponent(email)) : url;
 
 function post(url, token, payload) {
   return googleRequest(url, {
@@ -447,9 +459,10 @@ export async function writeCalendarEvent(token, event, timeZone, move = false, a
 }
 
 // Google Calendar behind the same methods as the other calendars (see outlook-calendar.mjs).
-export function googleCalendar({ value: token, scope = '' }) {
+// `name` is what the main calendar is called, and `prefix` goes before the names of the others.
+export function googleCalendar({ value: token, scope = '' }, { name = 'Google Calendar', prefix = '' } = {}) {
   const headers = { Authorization: 'Bearer ' + token };
-  const main = { ref: 'primary', name: 'Google Calendar', writable: true, main: true };
+  const main = { ref: 'primary', name, writable: true, main: true };
   // Sign-ins from before Bob asked for the calendar list only reach the main calendar.
   async function calendars() {
     if (!String(scope).split(' ').includes(calendarListScope)) return [main];
@@ -457,7 +470,7 @@ export function googleCalendar({ value: token, scope = '' }) {
     url.search = new URLSearchParams({ minAccessRole: 'reader', maxResults: '100', fields: 'items(id,summary,summaryOverride,primary,selected,accessRole)' });
     const { items = [] } = await googleRequest(url, { headers });
     const rows = items.filter(row => row.primary || row.selected).slice(0, 15).map(row => ({ ref: row.primary ? 'primary' : row.id,
-      name: row.primary ? main.name : (row.summaryOverride || row.summary || 'Calendar').slice(0, 80), writable: ['owner', 'writer'].includes(row.accessRole), main: Boolean(row.primary) }));
+      name: row.primary ? main.name : prefix + (row.summaryOverride || row.summary || 'Calendar').slice(0, 80), writable: ['owner', 'writer'].includes(row.accessRole), main: Boolean(row.primary) }));
     return rows.some(row => row.main) ? rows : [main, ...rows];
   }
   async function eventsOn(calendar, start, end) {

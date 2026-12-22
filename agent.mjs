@@ -41,13 +41,14 @@ export const toolDefinitions = [
       type: 'array', description: 'Proposed actions in the order the user should review them. Up to 4.',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['type', 'title', 'when', 'due', 'recipient', 'subject', 'body', 'keyword', 'view', 'text', 'guests', 'op', 'ids', 'folder'],
+        required: ['type', 'title', 'when', 'due', 'recipient', 'from', 'subject', 'body', 'keyword', 'view', 'text', 'guests', 'op', 'ids', 'folder'],
         properties: {
           type: { type: 'string', enum: actionTypes },
           title: str('Event or task title, or the event to move for event-edit, or to delete for event-delete'),
           when: str('For event and event-edit: date and time as stated, for example Friday at 3 pm or 2026-12-14 at 10:00'),
           due: str('For task: YYYY-MM-DD or empty'),
           recipient: str('For email: an address that appears in the conversation, remembered facts, or tool results. Otherwise empty.'),
+          from: str('For email: which of the user’s own connected addresses to send from, when they said which one or when answering an email that came to it. Otherwise empty.'),
           subject: str('For email'),
           body: str('For email: full plain-text draft'),
           keyword: str('For files: distinctive filename words or a category'),
@@ -144,6 +145,7 @@ function contextMessage({ facts, work, connections, now, timeZone, demo }) {
     'Connections: calendar ' + (demo ? 'demo' : connections.calendar ? 'connected' : 'not connected') +
       ', email search ' + (connections.mail ? 'connected' : 'not connected') + ', Drive search ' + (connections.drive ? 'connected' : 'not connected') +
       ', files on their computer ' + ({ all: 'connected, whole computer', usual: 'connected, only the usual folders and only searching' }[connections.computer] ?? 'not connected or the computer is off') + '.'];
+  if (connections.senders?.length > 1) lines.push('Email accounts they can send from: ' + connections.senders.join(', ') + '. The first is used unless you set from.');
   if (facts.length) lines.push('Remembered facts and preferences:', ...facts.map(fact => '- ' + fact));
   if (work.tasks.length) lines.push('Open tasks:', ...work.tasks.map(task => '- ' + task.title +
     (task.due ? ' (due ' + task.due + ')' : '') + (task.state === 'Waiting' ? ' (waiting on ' + (task.owner || 'someone') + ')' : '')));
@@ -172,7 +174,8 @@ export function sanitizeActions(actions, seenText) {
     switch (action?.type) {
       case 'email': {
         const recipient = clean(action.recipient, 254).toLowerCase();
-        return [{ type: 'email', recipient: seen.has(recipient) ? recipient : '',
+        const from = clean(action.from, 254).toLowerCase();
+        return [{ type: 'email', recipient: seen.has(recipient) ? recipient : '', ...(from ? { from } : {}),
           subject: clean(action.subject, 160).replace(/[\r\n]+/g, ' '), body: clean(action.body, 8000) }];
       }
       case 'event':

@@ -264,6 +264,18 @@ Sending email, deleting email, events, or files on the computer, answering invit
 
 The AI can only look things up and propose. It has no way to answer an approval. To add a new risky action, return `approvals.ask(...)` from its route and add what it runs to `approvedActions` in `server.mjs`. `GET /api/approvals` lists the last 50 questions and how they ended.
 
+## Several Google accounts
+
+Once Google is connected, **Connections → Add another Google account** adds more, each with its email and calendars. The first one stays the main account.
+
+- Finding, sorting, and alerts cover every account, and emails show which one they are in. Calendars appear together, and an event both accounts were invited to shows once.
+- A reply goes out from the account the email came to. For a new email, **From** in the email form picks the address; the main one is the default. With more than one address, the question before sending names the one it goes out from.
+- If Google ends one connection, the others keep working and **Reconnect** appears next to that account.
+- Google Drive search uses the one account chosen under **Connect Google Drive search**.
+- While the Google app is in **Testing**, every extra address must also be added under **Audience → Test users**. A work or school account may need its administrator to allow Bob.
+
+The main account lives in `google_tokens`. The others are linked accounts (`gmail-box.mjs`) with the same methods as Outlook and IMAP mailboxes.
+
 ## Other email: Outlook, Yahoo, iCloud, AOL, and more
 
 In **Connections → Outlook and other email**, people press **Connect Outlook** or **Add a different email**. This works for everyone who can sign in to Bob, including people with a name and password.

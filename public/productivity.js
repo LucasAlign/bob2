@@ -183,7 +183,7 @@ export function productivityTools({ $, api, openView, openGrant, openNote, findF
         for (const row of source.items ?? []) {
           // Yahoo, iCloud, and other mailboxes have no web address for one email, so there is no link.
           const place = row.mailbox ?? (name === 'mail' ? 'Gmail' : label);
-          const open = row.url ? element('a', 'Open in ' + (row.mailbox ? 'Outlook' : place)) : null;
+          const open = row.url ? element('a', 'Open in ' + (row.url.startsWith('https://mail.google.com/') ? 'Gmail' : row.mailbox ? 'Outlook' : place)) : null;
           if (open) {
             open.href = row.url;
             open.target = '_blank';

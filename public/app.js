@@ -174,8 +174,19 @@ async function refresh() {
   $('connect-google').hidden = full || !state.googleConfigured;
   $('connect-google').textContent = state.googleNeedsReconnect ? 'Reconnect Google' : 'Connect Google email and calendar';
   $('connect-calendar').hidden = state.googleConnected || state.googleCalendarConnected || !state.googleConfigured;
-  $('disconnect-google').hidden = !state.googleConnected && !state.googleCalendarConnected;
   $('connect-mail-search').hidden = !state.googleConfigured || state.googleConnected || state.mailSearchConnected;
+  // Several Google accounts are listed one by one. The first is the one Bob sends from unless told otherwise.
+  const moreGoogle = (state.otherMail ?? []).filter(account => account.provider === 'google');
+  const mainGoogle = state.googleConnected || state.googleCalendarConnected || state.mailSearchConnected;
+  $('add-google').hidden = !state.googleConfigured || !(mainGoogle || moreGoogle.length);
+  $('google-list').hidden = !moreGoogle.length;
+  $('google-list').replaceChildren(...(state.googleConnected && moreGoogle.length ? [accountRow(state.googleEmail ?? 'Your first Google account', 'main account', disconnectGoogle)] : []),
+    ...moreGoogle.map(account => accountRow(account.email, account.reconnect ? 'needs to be connected again' : 'email and calendars', () => removeAccount(account), account.reconnect && '/auth/google/add?account=' + account.id)));
+  if (!mainGoogle && moreGoogle.length) {
+    $('google-status').textContent = 'Bob is using the Google accounts below.';
+    $('connect-google').hidden = $('connect-calendar').hidden = $('connect-mail-search').hidden = true;
+  }
+  $('disconnect-google').hidden = !state.googleCalendarConnected && !state.googleConnected || (state.googleConnected && moreGoogle.length > 0);
   $('connect-drive-search').hidden = !state.googleConfigured || state.driveSearchConnected;
   $('disconnect-search').hidden = !state.separateSearch;
   $('connected-search-status').textContent = state.googleConfigured ?
@@ -285,10 +296,37 @@ $('unpair').addEventListener('click', async () => {
   try { await api('unpair', {}); await refresh(); }
   catch (error) { report(error); }
 });
-$('disconnect-google').addEventListener('click', async () => {
+function accountRow(email, note, disconnect, again) {
+  const item = document.createElement('li');
+  const label = document.createElement('span');
+  label.textContent = email + ' · ' + note;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'quiet';
+  button.textContent = 'Disconnect';
+  button.setAttribute('aria-label', 'Disconnect ' + email);
+  button.addEventListener('click', disconnect);
+  item.append(label);
+  if (again) {
+    const link = document.createElement('a');
+    link.className = 'action-link';
+    link.href = again;
+    link.textContent = 'Reconnect';
+    item.append(link);
+  }
+  item.append(button);
+  return item;
+}
+async function removeAccount(account) {
+  if (!confirm('Disconnect ' + account.email + ' from Bob? Its emails and events stay where they are.')) return;
+  try { await api('mail-accounts/remove', { id: account.id }); await refresh(); }
+  catch (error) { $('google-status').textContent = error.message; }
+}
+$('disconnect-google').addEventListener('click', disconnectGoogle);
+async function disconnectGoogle() {
   try { await api('disconnect-google', {}); await refresh(); }
   catch (error) { report(error); }
-});
+}
 $('disconnect-search').addEventListener('click', async () => {
   try { await api('disconnect-search', {}); await refresh(); }
   catch (error) { report(error); }
@@ -655,8 +693,9 @@ refresh().then(() => {
     return helper.offer();
   }
   if (google === 'error') $('google-status').textContent = 'Google didn’t finish connecting. Try again, and tick every box on the page where Google asks what Bob can do.';
+  if (google === 'added') $('google-status').textContent = '🎉 Your other Google account is connected, with its email and calendars.';
   // Right after someone connects Gmail, the next thing they need is the computer helper.
-  else if (['connected', 'mail'].includes(google)) return helper.offer();
+  if (['connected', 'added', 'mail'].includes(google)) return helper.offer();
 }).catch(report);
 keepSignedUp();
 window.addEventListener('bob:push', () => localStorage.removeItem('bob-push-later'));

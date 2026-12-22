@@ -792,6 +792,26 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     const demo = demoMode();
     const form = make('form');
     const tidy = notes => draftEmail({ recipient: to.value, subject: '', body: notes, name: userName(facts()) }).body;
+    // With several accounts, the person sees and chooses which one it goes out from.
+    const fromRow = make('label', 'From');
+    const from = make('select');
+    const origin = intent.thread?.mailbox || 'gmail';
+    fromRow.append(from);
+    fromRow.hidden = true;
+    form.append(fromRow);
+    const ready = demo ? Promise.resolve() : api('mail/senders').then(({ senders }) => {
+      if (senders.length < 2) return;
+      from.replaceChildren(...senders.map(row => new Option(row.email, row.id)));
+      const wanted = intent.mailbox || (intent.thread ? origin : '');
+      if (senders.some(row => row.id === wanted)) from.value = wanted;
+      fromRow.hidden = false;
+    }).catch(() => {});
+    // The conversation it belongs to only exists in the account it came from.
+    const thread = () => {
+      const chosen = from.value;
+      if (!chosen || (intent.thread && chosen === origin)) return intent.thread ?? {};
+      return { inReplyTo: intent.thread?.inReplyTo, references: intent.thread?.references, mailbox: chosen };
+    };
     const to = field(form, 'To', { type: 'email', value: intent.recipient, maxLength: 254 });
     const topic = polish ? draftEmail({ subject: intent.subject }).subject : intent.subject;
     // Copies stay out of the way until someone needs them.
@@ -832,15 +852,18 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     form.append(buttons, confirmRow);
     let id;
     let lockedRecipient;
+    let lockedSender;
     let editing;
     const inputs = [to, cc, bcc, subject, body];
-    const lock = on => { for (const input of inputs) input.readOnly = on; files.lock(on); };
+    const lock = on => { for (const input of inputs) input.readOnly = on; from.disabled = on; files.lock(on); };
     async function commit(sending) {
+      await ready;
       const attached = await files.ids();
       const recipient = to.value.trim().toLowerCase();
-      if (!id || lockedRecipient !== recipient) {
-        ({ id } = await api('prepare-email', { recipient, demo, ...(intent.thread ?? {}) }));
+      if (!id || lockedRecipient !== recipient || lockedSender !== from.value) {
+        ({ id } = await api('prepare-email', { recipient, demo, ...thread() }));
         lockedRecipient = recipient;
+        lockedSender = from.value;
       }
       return api('commit', { id, subject: subject.value, body: body.value, cc: addresses(cc), bcc: addresses(bcc), files: attached, send: sending });
     }
@@ -1093,7 +1116,7 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
   async function perform(action, runId, voice) {
     feedback(runId, 'opened');
     switch (action.type) {
-      case 'email': return email({ recipient: action.recipient, subject: action.subject, body: action.body }, voice, false, () => feedback(runId, 'saved'));
+      case 'email': return email({ recipient: action.recipient, subject: action.subject, body: action.body, mailbox: action.mailbox }, voice, false, () => feedback(runId, 'saved'));
       case 'event-delete': return editCalendarEvent({ kind: 'event-delete', title: action.title });
       case 'mail':
       case 'file': return mailAction(action, runId);
