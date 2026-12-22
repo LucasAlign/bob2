@@ -97,7 +97,7 @@ test('milestone 1: phone → PC proposal → calendar → unsent draft → remin
   await start();
 
   // The phone pieces load: the reminder screen, the service worker, and the install manifest.
-  for (const file of ['/push.js', '/sw.js', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png']) {
+  for (const file of ['/push.js', '/sw.js', '/manifest.webmanifest', '/icon-192.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/badge-96.png', '/logo.svg']) {
     assert.equal((await fetch(origin + file)).status, 200, file);
   }
 
