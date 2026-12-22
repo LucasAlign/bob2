@@ -180,6 +180,8 @@ export function intentFor(request, now = new Date()) {
   const command = phrase.replace(/^(?:(?:can|could|would) you |please |hey bob[, ]+)+/i, '').replace(/[?!.]+$/, '');
   if (/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(?:bob(?:’s|'s) )?(?:file manager|file explorer|windows explorer|shared folder|files folder|bob folder)$/i.test(command)) return { kind: 'folder' };
   const tools = { calendar: 'calendar', 'quick links': 'shortcuts', shortcuts: 'shortcuts', 'saved work': 'saved', 'saved drafts': 'saved', connections: 'connections', settings: 'connections' };
+  // "Connect my Outlook", "link my email", "add my Hotmail account".
+  if (/^(?:i (?:want|need|would like) to |help me )?(?:connect|link|hook up|add|set up)\s+(?:to\s+)?(?:my |an? |the )?(?:other |work )?(?:outlook|hotmail|gmail|yahoo|icloud|aol|e-?mail)(?:\s+(?:e-?mail|account|mail|inbox))*$/i.test(command)) return { kind: 'view', view: 'connections' };
   const openTool = command.match(/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(.+)$/i)?.[1]?.toLowerCase();
   if (openTool && Object.hasOwn(tools, openTool)) return { kind: 'view', view: tools[openTool] };
   if (openTool && ['gmail', 'google calendar', 'mail', 'notes'].includes(openTool)) {
@@ -785,8 +787,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         lockedRecipient = recipient;
       }
       const result = await api('commit', { id, subject: subject.value, body: body.value, send: sending });
-      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + '.') :
-        demo ? 'Demo draft saved in Bob.' : 'Saved in your Gmail Drafts. It has not been sent.';
+      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + (result.from ? ' from ' + result.from : '') + '.') :
+        demo ? 'Demo draft saved in Bob.' : result.from ? 'Saved in the Drafts folder of ' + result.from + '. It has not been sent.' : 'Saved in your Gmail Drafts. It has not been sent.';
       if (result.sent || !sending) onSaved?.();
       for (const input of [to, subject, body]) input.readOnly = true;
       buttons.hidden = true;
@@ -1114,18 +1116,24 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     return true;
   }
 
-  async function headsUp({ needsGoogle = false } = {}) {
+  async function headsUp({ needsGoogle = false, outlook = false } = {}) {
     const box = $('heads-up');
     // Signed in but nothing connected yet: one big button that starts the Google connection.
     const connectNote = () => {
       if (!needsGoogle) return null;
       const note = make('div');
       note.className = 'connect-google';
-      note.append(make('p', 'Connect your Google account so I can help with your email and calendar.'));
+      note.append(make('p', 'Connect your ' + (outlook ? 'Google or Outlook' : 'Google') + ' account so I can help with your email' + (outlook ? '.' : ' and calendar.')));
       const link = make('a', 'Connect Google');
       link.href = '/auth/google';
       link.className = 'button-link big-button primary';
       note.append(link);
+      if (outlook) {
+        const other = make('a', 'Connect Outlook');
+        other.href = '/auth/microsoft';
+        other.className = 'button-link big-button primary';
+        note.append(' ', other);
+      }
       return note;
     };
     const show = (lines, suggestions, note = connectNote()) => {

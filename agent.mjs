@@ -22,7 +22,7 @@ export const toolDefinitions = [
   tool('get_calendar', 'Read events from the user’s calendar. Use before proposing or moving events to check for conflicts, and when planning.', {
     period: { type: 'string', enum: ['today', 'tomorrow', 'week', 'next'] },
   }),
-  tool('search_email', 'Search Gmail with a Gmail query (for example from:alex budget). Returns subjects, senders, and dates. Read-only.', { query: str('Gmail search query') }),
+  tool('search_email', 'Search the user’s email (Gmail, Outlook, and any other connected mailbox) with a Gmail-style query (for example from:alex budget). Returns subjects, senders, and dates. Read-only.', { query: str('Gmail-style search query') }),
   tool('check_inbox', 'List unread or starred inbox messages. Read-only.'),
   tool('search_drive', 'Search Google Drive file names and contents. Read-only.', { query: str('Words to look for') }),
   tool('find_meeting_times', 'Suggest open 30-minute slots in the next week, using the user’s calendar and the recipient’s free/busy when shared.', {
@@ -125,7 +125,7 @@ function clock(now, timeZone) {
 function contextMessage({ facts, work, connections, now, timeZone, demo }) {
   const lines = ['Current local time: ' + clock(now, timeZone) + '.',
     'Connections: calendar ' + (demo ? 'demo' : connections.calendar ? 'connected' : 'not connected') +
-      ', Gmail search ' + (connections.mail ? 'connected' : 'not connected') + ', Drive search ' + (connections.drive ? 'connected' : 'not connected') + '.'];
+      ', email search ' + (connections.mail ? 'connected' : 'not connected') + ', Drive search ' + (connections.drive ? 'connected' : 'not connected') + '.'];
   if (facts.length) lines.push('Remembered facts and preferences:', ...facts.map(fact => '- ' + fact));
   if (work.tasks.length) lines.push('Open tasks:', ...work.tasks.map(task => '- ' + task.title +
     (task.due ? ' (due ' + task.due + ')' : '') + (task.state === 'Waiting' ? ' (waiting on ' + (task.owner || 'someone') + ')' : '')));

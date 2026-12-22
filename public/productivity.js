@@ -168,7 +168,7 @@ export function productivityTools({ $, api, openView, openGrant, openNote, findF
     const id = inbox ? ++inboxRequest : ++searchRequest;
     const base = inbox ? 'today-mail' : 'work-connected';
     $(inbox ? 'today-mail-section' : 'work-connected').hidden = false;
-    $(base + '-status').textContent = inbox ? 'Checking Gmail…' : 'Searching connected apps…';
+    $(base + '-status').textContent = inbox ? 'Checking your email…' : 'Searching connected apps…';
     $(base + '-results').replaceChildren();
     try {
       const { sources } = await api('connected-search', { query, inbox, provider });
@@ -176,19 +176,23 @@ export function productivityTools({ $, api, openView, openGrant, openNote, findF
       const rows = [];
       const messages = [];
       for (const [name, source] of Object.entries(sources)) {
-        const label = name === 'mail' ? 'Gmail' : 'Google Drive';
+        const label = name === 'mail' ? 'email' : 'Google Drive';
         if (source.error) messages.push(source.error);
         else if (!source.connected) messages.push('Connect ' + label + ' search in Connections.');
         else if (!source.items.length) messages.push('No matches in ' + label + '.');
         for (const row of source.items ?? []) {
-          const open = element('a', 'Open in ' + label);
-          open.href = row.url;
-          open.target = '_blank';
-          open.rel = 'noopener noreferrer';
+          // Yahoo, iCloud, and other mailboxes have no web address for one email, so there is no link.
+          const place = row.mailbox ?? (name === 'mail' ? 'Gmail' : label);
+          const open = row.url ? element('a', 'Open in ' + (row.mailbox ? 'Outlook' : place)) : null;
+          if (open) {
+            open.href = row.url;
+            open.target = '_blank';
+            open.rel = 'noopener noreferrer';
+          }
           const when = row.date ? new Date(row.date).toLocaleDateString() : '';
           const addTask = name === 'mail' ? [action('Track follow-up', () =>
-            edit('task', { title: ('Follow up · ' + row.title).slice(0, 160), notes: row.url }))] : [];
-          rows.push(item(row.title, [label, row.detail, when].filter(Boolean).join(' · '), open, ...addTask));
+            edit('task', { title: ('Follow up · ' + row.title).slice(0, 160), notes: row.url ?? '' }))] : [];
+          rows.push(item(row.title, [place, row.detail, when].filter(Boolean).join(' · '), ...(open ? [open] : []), ...addTask));
         }
       }
       $(base + '-status').textContent = messages.join(' ');
