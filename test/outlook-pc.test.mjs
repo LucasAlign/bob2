@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,7 +22,8 @@ test('asking for Outlook in the conversation starts connecting it', () => {
 
 async function startBob(context) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-outlook-pc-'));
-  const port = 6400 + Math.floor(Math.random() * 1500);
+  // fetch refuses some ports, such as 6665; there are none in this range.
+  const port = 7000 + Math.floor(Math.random() * 1500);
   const origin = 'http://localhost:' + port;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
@@ -136,8 +137,10 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
 
 test('the helper only uses Outlook calls that read', () => {
   const script = readFileSync(new URL('../companion/BobCompanion.ps1', import.meta.url), 'utf8');
-  assert.doesNotMatch(script, /\.(?:Send|Save|SaveAs|Delete|Move|Copy|Reply|ReplyAll|Forward|CreateItem|SetProperty)\s*\(/);
-  assert.doesNotMatch(script, /\.(?:UnRead|FlagStatus)\s*=[^=]/);
+  const outlook = script.slice(script.indexOf('# ---------- Outlook'), script.indexOf('# Remember the connection'));
+  assert.ok(outlook.includes('function Show-OutlookMail'));
+  assert.doesNotMatch(outlook, /\.(?:Send|Save|SaveAs|Delete|Move|Copy|Reply|ReplyAll|Forward|CreateItem|SetProperty)\s*\(/);
+  assert.doesNotMatch(outlook, /\.(?:UnRead|FlagStatus)\s*=[^=]/);
   // Windows PowerShell reads a downloaded script without a byte-order mark as ANSI.
   assert.match(script, /^[\x00-\x7F]*$/, 'plain ASCII');
 });
@@ -196,4 +199,38 @@ test('the real helper script says what really went wrong instead of asking for a
     if (message) assert.match(answer.error, message);
     else assert.deepEqual(answer, { connected: 'gary@sbra.example' }, 'a busy Outlook is asked again');
   }));
+});
+
+test('setup hands over to a background helper that reconnects, updates itself, and stops when disconnected', { skip: noPwsh }, async context => {
+  const { dir, origin, post, status } = await startBob(context);
+  const steps = join(dir, 'steps');
+  let printed = '';
+  const run = (mode, code = 'none') => {
+    printed = '';
+    const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Mode', mode],
+      { env: { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_STEPS: steps }, stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.on('data', chunk => { printed += chunk; });
+    context.after(() => child.kill());
+    return new Promise(resolve => child.on('exit', resolve));
+  };
+  const seen = () => existsSync(steps) ? readFileSync(steps, 'utf8').trim().split(/\r?\n/) : [];
+
+  assert.equal(await run('Install', (await post('pair')).body.code), 0);
+  assert.deepEqual(seen(), ['install', 'Start-BackgroundCopy']);
+  // An older copy on disk: the background helper replaces it and starts again.
+  const script = join(dir, 'Bob', 'BobCompanion.ps1');
+  writeFileSync(script, 'old');
+  assert.equal(await run('Background'), 0);
+  assert.match(readFileSync(script, 'utf8'), /\$helperVersion = \d+/);
+  assert.deepEqual(seen().slice(2), ['Start-BackgroundCopy']);
+
+  const helper = run('Background');
+  for (let tries = 0; tries < 150 && !printed.includes('All set!'); tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(seen().at(-1), 'Start-TrayIcon');
+  assert.equal((await status()).device.online, true);
+  await post('unpair');
+  assert.equal(await helper, 0);
+  assert.equal(seen().at(-1), 'Remove-Startup', 'it no longer starts by itself');
+  assert.equal(await run('Background'), 0);
+  assert.equal(seen().at(-1), 'Show-Notice', 'it says why instead of waiting for a code nobody can see');
 });

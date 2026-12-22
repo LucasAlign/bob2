@@ -264,7 +264,7 @@ async function askHelper(session, action, mail) {
     session.jobs.delete(id);
   }
 }
-const helperTooOld = 'The Bob helper on your computer needs an update. Close its black window, then open “Bob helper setup” again.';
+const helperTooOld = 'The Bob helper on your computer needs an update. Press “Set up my computer” in Connections there and open the new file.';
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const problem = (status, message) => Object.assign(new Error(message), { status });
@@ -712,18 +712,18 @@ function helperSetup(req, res) {
     "$f = Join-Path $env:LOCALAPPDATA 'Bob\\BobCompanion.ps1'",
     'New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null',
     `Invoke-WebRequest -UseBasicParsing -Uri '${origin}/BobCompanion.ps1' -OutFile $f`,
-    `& $f -Server '${origin}' -Code '${code}' -Defaults`,
+    `& $f -Server '${origin}' -Code '${code}' -Defaults -Install`,
   ].join('; ');
   const body = [
     '@echo off',
     'title Bob helper',
     'echo.',
     'echo   Setting up the Bob helper. This takes a few seconds...',
-    'echo   Keep this window open while you use Bob.',
     'echo.',
     `powershell -NoProfile -ExecutionPolicy Bypass -Command "${script}"`,
+    'if not errorlevel 1 exit /b 0',
     'echo.',
-    'echo   The Bob helper has stopped. You can close this window.',
+    'echo   The Bob helper has stopped. The lines above say why. You can close this window.',
     'pause',
     '',
   ].join('\r\n');

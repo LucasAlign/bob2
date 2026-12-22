@@ -1,6 +1,6 @@
 # Runs the real companion/BobCompanion.ps1 against a pretend Outlook, so its Outlook code can be tested
 # without Windows. Usage: pwsh fake-outlook.ps1 -Server <url> -Code <pairing code> -Folder <dir> [-Answer No]
-param([string]$Server, [string]$Code, [string]$Folder, [string]$Answer = 'Yes', [string]$Fail = '')
+param([string]$Server, [string]$Code, [string]$Folder, [string]$Answer = 'Yes', [string]$Fail = '', [string]$Mode = '')
 $ErrorActionPreference = 'Stop'
 
 class FakeMail {
@@ -78,4 +78,12 @@ $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../companion/Bob
 $swaps = "function New-OutlookApp { if ('$Fail') { `$script:calls++; if ('$Fail' -ne '80010001' -or `$script:calls -lt 3) { throw [Runtime.InteropServices.COMException]::new('Pretend failure', [Convert]::ToInt32('$Fail', 16)) } }; return [FakeApp]@{ Session = `$fake } }`n" +
     "function Confirm-Outlook([string]`$Message) { Set-Content -LiteralPath `$env:FAKE_QUESTION -Value `$Message; return '$Answer' -eq 'Yes' }`n"
 $source = $source.Replace('# Remember the connection (encrypted', $swaps + '# Remember the connection (encrypted')
-. ([scriptblock]::Create($source)) -Server $Server -Code $Code -Folder $Folder
+if (!$Mode) { . ([scriptblock]::Create($source)) -Server $Server -Code $Code -Folder $Folder; return }
+
+# Setup and background runs, with the parts only Windows has (shortcut, icon, message box, process list) written to a file instead.
+$swaps = "function Install-Startup { Add-Content -LiteralPath `$env:FAKE_STEPS -Value 'install'; return 'bob.lnk' }`n" +
+    "function Get-StartupShortcut { return 'bob.lnk' }`nfunction Stop-EarlierHelpers { }`n"
+foreach ($name in 'Start-BackgroundCopy', 'Remove-Startup', 'Start-TrayIcon', 'Show-Notice') { $swaps += "function $name { Add-Content -LiteralPath `$env:FAKE_STEPS -Value '$name' }`n" }
+$source = $source.Replace("if (`$Background) {`n    `$tray.shortcut", $swaps + "if (`$Background) {`n    `$tray.shortcut")
+$switch = @{ $Mode = $true }
+. ([scriptblock]::Create($source)) -Server $Server -Code $Code -Folder $Folder @switch

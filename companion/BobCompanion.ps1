@@ -3,12 +3,16 @@ param(
     [string]$Folder,
     # Set by the one-click setup file Bob downloads, so there is nothing to type.
     [string]$Code,
-    [switch]$Defaults
+    [switch]$Defaults,
+    # -Install (used by the setup file) connects, then hands over to a copy that runs in the background.
+    [switch]$Install,
+    # -Background is that copy: no window, an icon by the clock, started again at each Windows sign-in.
+    [switch]$Background
 )
 
 $ErrorActionPreference = 'Stop'
 # Keep this file plain ASCII: Windows PowerShell misreads other characters in a downloaded script.
-$helperVersion = 6
+$helperVersion = 7
 $arrow = ' ' + [char]0x203A + ' '
 $Server = $Server.TrimEnd('/')
 $uri = [Uri]$Server
@@ -255,6 +259,8 @@ function Get-OutlookReason($Failure) {
         '80040154' { return 'outlook-repair' }
         { @('80080005', '80070005') -contains $_ } {
             if (Test-Administrator) { return 'outlook-admin' }
+            # Windows hides the program's location from normal programs when it runs as administrator.
+            if (@(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Where-Object { !$_.Path }).Count) { return 'outlook-elevated' }
             return 'outlook-unreachable'
         }
         { @('80010001', '8001010A') -contains $_ } { return 'outlook-busy' }
@@ -462,19 +468,154 @@ function Show-OutlookMail([string]$Ref) {
 $saveDir = Join-Path $env:LOCALAPPDATA 'Bob'
 $savePath = Join-Path $saveDir ('connection-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 $consentPath = Join-Path $saveDir ('outlook-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
+
+# ---------- Running in the background ----------
+# Always at the normal permission level, never as administrator: Outlook refuses programs that run at another level.
+
+$scriptPath = Join-Path $saveDir 'BobCompanion.ps1'
+$logPath = Join-Path $saveDir 'helper-log.txt'
+$tray = [hashtable]::Synchronized(@{ text = 'Bob helper: starting'; server = $Server; log = $logPath; shortcut = $null })
+$lastProblem = ''
+
+# What went wrong, for the person or whoever helps them. Never what is in a file or an email.
+function Write-Problem([string]$Message) {
+    Write-Warning $Message
+    if (!$Background -or $Message -eq $script:lastProblem) { return }
+    $script:lastProblem = $Message
+    try {
+        if ((Test-Path -LiteralPath $logPath) -and (Get-Item -LiteralPath $logPath).Length -gt 100KB) { Remove-Item -LiteralPath $logPath }
+        Add-Content -LiteralPath $logPath -Value ((Get-Date).ToString('g') + '  ' + $Message)
+    } catch { }
+}
+
+function Get-StartupShortcut { return Join-Path ([Environment]::GetFolderPath('Startup')) ('Bob helper (' + ([uri]$Server).Host + ').lnk') }
+
+# A shortcut in the person's own Startup folder. It shows up in Task Manager, under Startup apps.
+function Install-Startup {
+    $path = Get-StartupShortcut
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $shortcut.Arguments = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptPath + '" -Server ' + $Server + ' -Defaults -Background'
+    $shortcut.WindowStyle = 7
+    $shortcut.Description = 'Lets Bob find files and Outlook email on this computer'
+    $shortcut.Save()
+    return $path
+}
+
+function Remove-Startup { Remove-Item -LiteralPath (Get-StartupShortcut) -ErrorAction SilentlyContinue }
+
+# Opened through Windows Explorer, so it runs with normal permissions even if this window is an administrator's.
+function Start-BackgroundCopy([string]$Shortcut) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $Shortcut + '"') }
+
+# Two helpers at once would both answer Bob, so an earlier one for this Bob is stopped.
+function Stop-EarlierHelpers {
+    try {
+        $me = Get-CimInstance Win32_Process -Filter "ProcessId = $PID"
+        Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object {
+            $_.ProcessId -ne $PID -and $_.SessionId -eq $me.SessionId -and $_.CreationDate -lt $me.CreationDate -and
+            $_.CommandLine -like '*BobCompanion.ps1*' -and $_.CommandLine -like ('*' + $Server + '*') -and $_.CommandLine -notlike '*-Install*'
+        } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    } catch { Write-Problem ('Could not check for an earlier helper: ' + $_.Exception.Message) }
+}
+
+# Gets the current helper from the person's own Bob, as the setup file does. Says whether it changed.
+function Update-Helper {
+    $new = $scriptPath + '.new'
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri ($Server + '/BobCompanion.ps1') -OutFile $new -TimeoutSec 20 -MaximumRedirection 0
+        $problems = $null
+        [Management.Automation.Language.Parser]::ParseFile($new, [ref]$null, [ref]$problems) | Out-Null
+        if ($problems.Count -or (Get-Content -LiteralPath $new -Raw) -notlike '*$helperVersion = *') { return $false }
+        if ((Get-FileHash -LiteralPath $new).Hash -eq (Get-FileHash -LiteralPath $scriptPath).Hash) { return $false }
+        Move-Item -LiteralPath $new -Destination $scriptPath -Force
+        return $true
+    } catch { return $false }
+    finally { Remove-Item -LiteralPath $new -ErrorAction SilentlyContinue }
+}
+
+function Show-Notice([string]$Message) {
+    [void](New-Object -ComObject WScript.Shell).Popup($Message, 60, 'Bob', 64 + 4096)
+}
+
+# The icon by the clock runs on its own thread, so Stop works even while the helper is busy.
+function Start-TrayIcon {
+    $space = [RunspaceFactory]::CreateRunspace()
+    $space.ApartmentState = 'STA'
+    $space.ThreadOptions = 'ReuseThread'
+    $space.Open()
+    $space.SessionStateProxy.SetVariable('tray', $tray)
+    $shell = [PowerShell]::Create()
+    $shell.Runspace = $space
+    [void]$shell.AddScript({
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $picture = New-Object Drawing.Bitmap 32, 32
+        $canvas = [Drawing.Graphics]::FromImage($picture)
+        $canvas.Clear([Drawing.Color]::FromArgb(51, 35, 25))
+        $font = New-Object Drawing.Font 'Segoe UI', 18, ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel)
+        $canvas.DrawString('B', $font, [Drawing.Brushes]::White, 7, 3)
+        $icon = New-Object Windows.Forms.NotifyIcon
+        $icon.Icon = [Drawing.Icon]::FromHandle($picture.GetHicon())
+        $icon.Text = $tray.text
+        $menu = New-Object Windows.Forms.ContextMenuStrip
+        $open = $menu.Items.Add('Open Bob')
+        $open.add_Click({ Start-Process $tray.server })
+        $problems = $menu.Items.Add('Show recent problems')
+        $problems.add_Click({
+            if (Test-Path -LiteralPath $tray.log) { Start-Process notepad.exe -ArgumentList ('"' + $tray.log + '"') }
+            else { [void][Windows.Forms.MessageBox]::Show('No problems so far.', 'Bob') }
+        })
+        [void]$menu.Items.Add('-')
+        $stop = $menu.Items.Add('Stop until I next sign in to Windows')
+        $stop.add_Click({ $icon.Visible = $false; [Environment]::Exit(0) })
+        $off = $menu.Items.Add('Stop and don''t start by itself again')
+        $off.add_Click({
+            if ($tray.shortcut) { Remove-Item -LiteralPath $tray.shortcut -ErrorAction SilentlyContinue }
+            $icon.Visible = $false
+            [Environment]::Exit(0)
+        })
+        $icon.ContextMenuStrip = $menu
+        $icon.Visible = $true
+        $icon.ShowBalloonTip(8000, 'Bob is running', 'Bob can now find things on this computer. Right-click the B by the clock to stop it.', 'Info')
+        $timer = New-Object Windows.Forms.Timer
+        $timer.Interval = 2000
+        $timer.add_Tick({ if ($icon.Text -ne $tray.text) { $icon.Text = $tray.text } })
+        $timer.Start()
+        [Windows.Forms.Application]::Run()
+    })
+    [void]$shell.BeginInvoke()
+}
+
+if ($Background) {
+    $tray.shortcut = Get-StartupShortcut
+    if (Update-Helper) {
+        Start-BackgroundCopy $tray.shortcut
+        exit 0
+    }
+    Stop-EarlierHelpers
+    Start-TrayIcon
+}
+
 $token = $null
 if (Test-Path -LiteralPath $savePath) {
     try {
         $secure = ConvertTo-SecureString (Get-Content -LiteralPath $savePath -Raw).Trim()
         $saved = [Net.NetworkCredential]::new('', $secure).Password
-        Invoke-Bob '/device/poll' @{ version = $helperVersion } @{ Authorization = 'Bearer ' + $saved } | Out-Null
+        # No internet yet (as right after Windows starts) is fine: keep the connection and try again below.
         $token = $saved
+        Invoke-Bob '/device/poll' @{ version = $helperVersion } @{ Authorization = 'Bearer ' + $saved } | Out-Null
         Write-Host 'Reconnected to Bob.'
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
             Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
+            $token = $null
         }
     }
+}
+if (!$token -and $Background) {
+    Remove-Startup
+    Show-Notice 'Bob is no longer connected to this computer. To connect it again, open Bob, then Tools, Connections, Set up my computer.'
+    [Environment]::Exit(0)
 }
 if (!$token) {
     if (!$Code) { $Code = Read-Host 'Paste the pairing code from Bob' }
@@ -497,11 +638,24 @@ $headers = @{ Authorization = 'Bearer ' + $token }
 Write-Host ''
 Write-Host 'All set! Bob is connected to this computer.' -ForegroundColor Green
 Write-Host ('Connected. Bob can search: ' + (($roots | ForEach-Object { $_.FullName }) -join ', '))
+if ($Install) {
+    try {
+        # Also here, because only an administrator's window can stop a helper that was started as administrator.
+        Stop-EarlierHelpers
+        Start-BackgroundCopy (Install-Startup)
+        Write-Host ''
+        Write-Host 'Bob now runs in the background and starts by itself when you sign in to Windows.' -ForegroundColor Green
+        Write-Host 'Look for the B by the clock. Right-click it to stop Bob. You can close this window.'
+        Start-Sleep -Seconds 6
+        exit 0
+    } catch { Write-Warning ('Bob could not set itself up to run in the background, so it runs in this window instead. ' + $_.Exception.Message) }
+}
 Write-Host 'Leave this window open. Press Ctrl+C to stop.'
 $lastResult = $null
 while ($true) {
     try {
         $response = Invoke-Bob '/device/poll' @{ version = $helperVersion } $headers
+        $tray.text = 'Bob helper: connected'
         if ($response.job) {
             $job = $response.job
             if (!$lastResult -or $lastResult.id -ne $job.id) {
@@ -563,13 +717,13 @@ while ($true) {
                         }
                     }
                 } catch {
-                    Write-Warning $_.Exception.Message
+                    Write-Problem $_.Exception.Message
                     $lastResult.error = $true
                     if ($job.action -like 'mail-*') {
                         $lastResult.reason = Get-OutlookReason $_
                         if ($lastResult.reason -ne $_.Exception.Message) {
                             $lastResult.detail = $_.Exception.GetBaseException().Message + ' (' + (Get-ErrorNumber $_) + ', line ' + $_.InvocationInfo.ScriptLineNumber + ')'
-                            Write-Warning $lastResult.detail
+                            Write-Problem $lastResult.detail
                         }
                     }
                 }
@@ -584,10 +738,15 @@ while ($true) {
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) {
             Remove-Item -LiteralPath $savePath -ErrorAction SilentlyContinue
-            Write-Warning 'Bob disconnected this companion. Run the script again to pair it.'
+            Write-Problem 'Bob disconnected this companion. Run the script again to pair it.'
+            if ($Background) {
+                Remove-Startup
+                [Environment]::Exit(0)
+            }
             break
         }
-        Write-Warning ('Could not reach Bob or submit a search result: ' + $_.Exception.Message)
+        $tray.text = 'Bob helper: can''t reach Bob, trying again'
+        Write-Problem ('Could not reach Bob or submit a search result: ' + $_.Exception.Message)
     }
     Start-Sleep -Seconds 2
 }
