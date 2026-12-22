@@ -14,6 +14,8 @@ import { helperSetup } from './helper.js';
 import { checkIns } from './checkins.js';
 import { fitToScreen, followConversation, sidePanel } from './chat-layout.js';
 import { otherEmail } from './other-email.js';
+import { keepSignedUp, notificationsScreen, offerNotifications, turnOffHere } from './push.js';
+import { sortedEmail } from './alerts-ui.js';
 
 const $ = id => document.getElementById(id);
 
@@ -24,7 +26,10 @@ const me = await fetch('/api/status').then(response => response.ok ? response.js
 const owner = me?.account?.id;
 const previousOwner = localStorage.getItem('bob-account');
 if (owner && previousOwner !== owner) {
-  if (previousOwner) clearLocalWork();
+  if (previousOwner) {
+    await turnOffHere(); // Notifications here were for the previous person.
+    clearLocalWork();
+  }
   sessionStorage.setItem('bob-restore-automatically', '1');
 }
 if (owner) localStorage.setItem('bob-account', owner);
@@ -96,6 +101,8 @@ function openView(name, { navigate = true, focus = true, main = false } = {}) {
   library.show(name);
   if (name === 'devices') linkedDevices.show();
   if (name === 'memory') showMemory();
+  if (name === 'sorted') sorted.show();
+  if (name === 'notifications') notifications.show();
   if (name === 'queue') return grantWork.show();
   return productivity?.show(name);
 }
@@ -107,6 +114,13 @@ const showMemory = memoryView($, intentFor, organization => {
   selectGrant(organization);
   openView('grants');
 });
+const openEmail = id => {
+  openView('home');
+  follow.sent();
+  return handle.openRecent({ source: 'email', id });
+};
+const sorted = sortedEmail({ $, api, openEmail, openView, demo: () => $('demo').checked });
+const notifications = notificationsScreen({ $, openView });
 const getShortcut = shortcuts($);
 const calendar = homeCalendar({ $, api, onChange(label) {
   try { work.log(label); } catch { /* Calendar edits are saved independently of local activity. */ }
@@ -184,10 +198,12 @@ async function refresh() {
     // Google never sees them: until they connect Google, Bob asks them to connect instead.
     $('demo').checked = !state.signInRequired && !state.calendarConnected;
     $('demo').closest('label').hidden = Boolean(state.signInRequired);
-    handle.headsUp({ needsGoogle: Boolean(state.signInRequired) && !state.googleConnected && !state.calendarConnected && !state.otherMail?.length,
-      outlook: state.microsoftConfigured });
+    const needsGoogle = Boolean(state.signInRequired) && !state.googleConnected && !state.calendarConnected && !state.otherMail?.length;
+    handle.headsUp({ needsGoogle, outlook: state.microsoftConfigured });
     // First time here: Bob introduces itself and asks a few friendly questions.
     if (!facts().length && !thread().length && !localStorage.getItem('bob-intro-done') && currentView === 'home') handle.introduce();
+    // One request at a time: notifications are offered once the introduction and the first connection are done.
+    else if (!needsGoogle) offerNotifications($);
   }
   calendar.update({ googleConnected: state.calendarConnected });
   $('empty').hidden = state.tasks.length > 0;
@@ -255,6 +271,7 @@ $('copy').addEventListener('click', async () => {
 $('sign-out').addEventListener('click', async () => {
   try {
     await linkedDevices.backupNow();
+    await turnOffHere();
     await api('signout', {});
     clearLocalWork();
   } finally { location.assign('/'); }
@@ -583,6 +600,20 @@ if (initialView === 'devices' && viewQuery) {
   linkedDevices.invitation(new URLSearchParams(viewQuery).get('invite') ?? '');
   history.replaceState(null, '', '/#devices');
 }
+// A tapped email notification opens that email, with the sorted list one step back.
+const alertEmail = url => {
+  const [view, query] = new URL(url, location.origin).hash.slice(1).split('?');
+  return view === 'sorted' ? new URLSearchParams(query).get('email') : null;
+};
+const tappedEmail = alertEmail(location.href);
+if (tappedEmail) history.replaceState(null, '', '/#sorted');
+navigator.serviceWorker?.addEventListener('message', event => {
+  const url = event.data?.open;
+  if (typeof url !== 'string' || !url.startsWith('/#')) return;
+  const email = alertEmail(url);
+  if (email) openEmail(email);
+  else openView(url.slice(2).split('?')[0]);
+});
 openView(google || mailLink ? 'connections' : initialView, { navigate: Boolean(google || mailLink), focus: false });
 const helper = helperSetup({
   api, $,
@@ -605,6 +636,7 @@ checkIns({
 }).start();
 otherMail = otherEmail({ api, $, refresh, onConnected: () => helper.offer().catch(() => {}) });
 refresh().then(() => {
+  if (tappedEmail) openEmail(tappedEmail);
   if (mailLink) $('other-mail-title').scrollIntoView({ block: 'start' });
   if (mailLink === 'error') $('other-mail-status').textContent = 'Outlook didn’t finish connecting. Please try again.';
   if (mailLink === 'approval') $('other-mail-status').textContent = 'Your workplace has to allow Bob before this Outlook account can connect. Ask the person who looks after your work email to approve Bob, then try again.';
@@ -616,6 +648,8 @@ refresh().then(() => {
   // Right after someone connects Gmail, the next thing they need is the computer helper.
   else if (['connected', 'mail'].includes(google)) return helper.offer();
 }).catch(report);
+keepSignedUp();
+window.addEventListener('bob:push', () => localStorage.removeItem('bob-push-later'));
 setInterval(() => {
   if (!pairingTimer && !document.hidden) refresh().catch(() => {});
 }, 8000);

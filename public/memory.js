@@ -1,7 +1,6 @@
 import { organizations, editOrganization } from './grants.js';
 import { facts, forgetEverything, forgetFact, rememberFact, updateFact } from './conversation.js';
 import { byTopic, topics } from './topics.js';
-import { phoneReminders } from './push.js';
 
 const phraseKey = 'bob-learned-phrases-v1';
 const contextKey = 'bob-active-memory-organization';
@@ -58,7 +57,6 @@ export function memoryView($, intentFor, openFacts) {
   const scope = $('memory-scope');
   let editing;
   const notify = message => { $('memory-status').textContent = message; };
-  const pushPanel = phoneReminders({ $, notify });
 
   function options(select, label, rows, value = '') {
     select.replaceChildren(new Option(label, ''), ...rows.map(row => new Option(row.facts.name, row.id)));
@@ -166,7 +164,6 @@ export function memoryView($, intentFor, openFacts) {
       }));
       if (!rows.length) $('memory-checkins').append(element('li', 'Nothing planned. Try “Remind me to call Mom at 5.”'));
     }).catch(() => {});
-    pushPanel.render();
 
     fetch('/api/agent/stats').then(response => response.ok ? response.json() : { rows: [] }).then(({ rows: stats = [] }) => {
       $('agent-stats').tBodies[0].replaceChildren(...stats.map(row => {

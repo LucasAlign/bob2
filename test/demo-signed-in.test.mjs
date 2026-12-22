@@ -56,7 +56,7 @@ test('without an account (local demo), the sample emails still work', async cont
 test('the page turns demo mode on only for people who are not signed in, and offers Connect Google instead', () => {
   const app = readFileSync('public/app.js', 'utf8');
   assert.match(app, /\$\('demo'\)\.checked = !state\.signInRequired && !state\.calendarConnected;/);
-  assert.match(app, /needsGoogle: Boolean\(state\.signInRequired\) && !state\.googleConnected && !state\.calendarConnected/);
+  assert.match(app, /needsGoogle = Boolean\(state\.signInRequired\) && !state\.googleConnected && !state\.calendarConnected/);
   const everyday = readFileSync('public/everyday.js', 'utf8');
   assert.match(everyday, /make\('a', 'Connect Google'\)/);
   assert.match(everyday, /link\.href = '\/auth\/google'/);

@@ -1,8 +1,16 @@
-// Bob's service worker. It only shows reminders the server pushes, so they arrive with Bob closed.
+// Bob's service worker. It only shows notifications the server pushes, so they arrive with Bob closed.
 // It doesn't cache pages: Bob always loads fresh from the server.
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
+// Where a tap leads. Only pages inside Bob.
+function local(value) {
+  try {
+    const url = new URL(String(value ?? '/'), self.location.origin);
+    return url.origin === self.location.origin ? url.pathname + url.hash : '/';
+  } catch { return '/'; }
+}
 
 self.addEventListener('push', event => {
   let message = {};
@@ -14,7 +22,7 @@ self.addEventListener('push', event => {
     requireInteraction: Boolean(message.id),
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    data: { id: message.id ?? null, url: '/' },
+    data: { id: message.id ?? null, url: local(message.url) },
   };
   // Android and desktop show these buttons; iPhone shows the reminder and opens Bob when tapped.
   if (message.id && message.actions) options.actions = [{ action: 'done', title: 'Done' }, { action: 'snooze', title: 'In 1 hour' }];
@@ -28,14 +36,15 @@ async function act(path, body) {
 }
 
 self.addEventListener('notificationclick', event => {
-  const { id } = event.notification.data ?? {};
+  const { id, url = '/' } = event.notification.data ?? {};
   event.notification.close();
   if (id && event.action === 'done') return event.waitUntil(act('checkins/done', { id }));
   if (id && event.action === 'snooze') return event.waitUntil(act('checkins/snooze', { id, minutes: 60 }));
   event.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const existing = open.find(client => new URL(client.url).origin === self.location.origin);
-    if (existing) return existing.focus();
-    return self.clients.openWindow('/');
+    const existing = open.find(client => new URL(client.url).origin === self.location.origin && new URL(client.url).pathname === '/');
+    if (!existing) return self.clients.openWindow(url);
+    existing.postMessage({ open: url });
+    return existing.focus();
   })());
 });
