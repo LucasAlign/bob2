@@ -1,23 +1,23 @@
-:root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 50% 0%, #2a2d2f, #0d0e0e 70%); color: #f2eee8; }
-.signin { width: min(30rem, calc(100% - 2.5rem)); text-align: center; padding: 2.5rem 1.5rem; }
-.signin-mark { width: 4rem; height: 4rem; margin: 0 auto 1.25rem; display: grid; place-items: center; border-radius: 1rem; font-weight: 800; font-size: 1.8rem; color: #151b1e; background: linear-gradient(#f4f6f7, #b9c3c8); box-shadow: inset 0 1px 0 #fff, 0 6px 16px #0009; }
+:root { color-scheme: light; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 50% 0%, #ffffff, #f1ede6 70%); color: #1f1c19; }
+.signin { box-sizing: border-box; width: min(30rem, calc(100% - 2.5rem)); text-align: center; padding: 2.5rem 1.5rem; }
+.signin-mark { width: 4rem; height: 4rem; margin: 0 auto 1.25rem; display: grid; place-items: center; border-radius: 1rem; font-weight: 800; font-size: 1.8rem; color: #151b1e; background: linear-gradient(#f4f6f7, #b9c3c8); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px #8b979d80, 0 6px 16px #3a2a1c33; }
 h1 { font-size: 2.2rem; margin: 0 0 .6rem; }
-.signin-lead { font-size: 1.2rem; line-height: 1.5; color: #d6d0c7; margin: 0 0 2rem; }
-.signin-google { display: flex; align-items: center; justify-content: center; gap: .9rem; min-height: 4rem; padding: 0 1.5rem; border-radius: 999px; background: #fff; color: #1f1f1f; font-size: 1.3rem; font-weight: 600; text-decoration: none; box-shadow: 0 4px 14px #0008; }
+.signin-lead { font-size: 1.2rem; line-height: 1.5; color: #4a433b; margin: 0 0 2rem; }
+.signin-google { display: flex; align-items: center; justify-content: center; gap: .9rem; min-height: 4rem; padding: 0 1.5rem; border-radius: 999px; background: #fff; color: #1f1f1f; font-size: 1.3rem; font-weight: 600; text-decoration: none; box-shadow: 0 0 0 1px #8d8375, 0 4px 14px #3a2a1c26; }
 .signin-google:hover { background: #f1f3f4; }
-.signin-google:focus-visible { outline: 4px solid #8ab4f8; outline-offset: 4px; }
-.signin-note { margin-top: 1.5rem; color: #bdb5aa; font-size: 1rem; line-height: 1.5; }
-.signin-problem { padding: .9rem 1rem; border-radius: .7rem; background: #3a2a1c; border: 1px solid #8a6238; color: #ffd9a8; font-size: 1.05rem; margin: 0 0 1.5rem; }
+.signin-google:focus-visible { outline: 4px solid #1a66c9; outline-offset: 4px; }
+.signin-note { margin-top: 1.5rem; color: #5d554b; font-size: 1rem; line-height: 1.5; }
+.signin-problem { padding: .9rem 1rem; border-radius: .7rem; background: #fff1dc; border: 1px solid #c98f4b; color: #6a3d08; font-size: 1.05rem; margin: 0 0 1.5rem; }
 [hidden] { display: none !important; }
-.signin-or { margin: 1rem 0; color: #bdb5aa; }
+.signin-or { margin: 1rem 0; color: #5d554b; }
 .signin-other, .signin-go { width: 100%; min-height: 4rem; padding: 0 1.5rem; border-radius: 999px; font: inherit; font-size: 1.2rem; font-weight: 600; cursor: pointer; }
-.signin-other { background: transparent; color: inherit; border: 2px solid #5b6164; }
-.signin-go { background: #e6c79c; color: #1b1712; border: 0; font-size: 1.3rem; }
+.signin-other { background: transparent; color: inherit; border: 2px solid #8d8375; }
+.signin-go { background: #6f4126; color: #fff; border: 0; font-size: 1.3rem; }
 .signin-go:disabled { opacity: .6; cursor: default; }
 .signin-form { text-align: left; }
 .signin-form label { display: block; font-size: 1.1rem; font-weight: 600; margin-bottom: .4rem; }
-.signin-form input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-height: 3.6rem; padding: 0 1rem; margin-bottom: 1.1rem; border-radius: .7rem; border: 2px solid #4a4f52; background: #0f1011; color: inherit; font: inherit; font-size: 1.25rem; }
+.signin-form input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-height: 3.6rem; padding: 0 1rem; margin-bottom: 1.1rem; border-radius: .7rem; border: 2px solid #8d8375; background: #fff; color: inherit; font: inherit; font-size: 1.25rem; }
 .signin-form .signin-show { display: flex; align-items: center; gap: .7rem; min-height: 2.75rem; font-weight: 400; margin: 0 0 1rem; }
 .signin-show input { width: 1.5rem; height: 1.5rem; }
-.signin-other:focus-visible, .signin-go:focus-visible, .signin-form input:focus-visible { outline: 4px solid #8ab4f8; outline-offset: 3px; }
+.signin-other:focus-visible, .signin-go:focus-visible, .signin-form input:focus-visible { outline: 4px solid #1a66c9; outline-offset: 3px; }
