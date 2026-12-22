@@ -8,6 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
 import { approvalMinutes, approvalStore } from '../approvals.mjs';
 import { sealer } from '../token-vault.mjs';
+import { emailFiles, largestEmail } from '../email-files.mjs';
+import { mentionsAttachment } from '../public/attach.js';
+import { simpleParser } from 'mailparser';
 import { intentFor } from '../public/everyday.js';
 
 test('an approval holds one exact action, works once, and runs out', () => {
@@ -41,6 +44,25 @@ test('sending and deleting are only ever done from an approval', () => {
     assert.equal(server.match(new RegExp('\\b' + name + '\\b', 'g')).length, uses, name + ' is only named where it is written and in the approved actions');
   }
   assert.equal(server.match(/deliverEmail\(session, \w+, true\)/g).length, 1);
+});
+
+test('files wait for one email, and a missing one is never skipped quietly', () => {
+  const files = emailFiles({ most: 10 });
+  const one = files.add({ name: '../../notes\r\nBcc: x.txt', type: 'text/plain\r\nX: y', content: Buffer.from('123456') });
+  assert.equal(one.name, '.._.._notes__Bcc: x.txt');
+  assert.equal(files.get([one.id])[0].type, 'application/octet-stream');
+  assert.throws(() => files.add({ name: 'empty', content: Buffer.alloc(0) }), { status: 400 });
+  assert.throws(() => files.add({ name: 'huge', content: Buffer.alloc(largestEmail + 1) }), { status: 413 });
+  const two = files.add({ name: 'b.txt', type: 'text/plain', content: Buffer.from('123456') });
+  assert.throws(() => files.get([one.id, two.id]), { status: 410 }, 'the oldest made room');
+  assert.throws(() => files.get([two.id], Date.now() + 13 * 3600000), { status: 410 });
+  assert.deepEqual(files.get(undefined), []);
+});
+
+test('Bob notices an email that mentions a file it doesn’t have', () => {
+  assert.equal(mentionsAttachment('Hi Joe, the estimate is attached.'), true);
+  assert.equal(mentionsAttachment('See you at lunch.'), false);
+  assert.equal(mentionsAttachment('FYI\n\n---------- Forwarded message ----------\nSee the attached file.'), false);
 });
 
 test('Google: read, organize, delete, and send email, and change every calendar, asking before anything risky', async context => {
@@ -126,6 +148,32 @@ test('Google: read, organize, delete, and send email, and change every calendar,
   const [raw] = (await google()).sent;
   assert.match(raw, /^To: lily@friends\.example\r\nCc: pat@friends\.example\r\n/);
   assert.equal((await post('commit', email)).body.approval, undefined, 'the same email is not sent again');
+
+  // Attaching: one picked file and one from an email being forwarded, both named in the question.
+  const upload = (name, type, content, headers = {}) => fetch(origin + '/api/mail/files?' + new URLSearchParams({ name, type }),
+    { method: 'POST', headers: { cookie, origin, 'content-type': 'application/octet-stream', ...headers }, body: content });
+  assert.equal((await upload('x', '', 'x', { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await upload('big.bin', '', Buffer.alloc(18 * 1024 * 1024 + 1))).status, 413);
+  const photo = Buffer.from(Array.from({ length: 5000 }, (_, index) => index % 256));
+  const picked = await (await upload('Été "photo".jpg', 'image/jpeg', photo)).json();
+  const kept = (await post('mail/files/from-email', { id: 'm1', file: '1' })).body;
+  assert.deepEqual([picked.name, picked.size, kept.name], ['Été "photo".jpg', 5000, 'Plan "A".pdf']);
+  const next = (await post('prepare-email', { recipient: 'lily@friends.example', threadId: 't-m1' })).body;
+  const withFiles = { id: next.id, subject: 'Photos', body: 'Here they are.', files: [picked.id, kept.id], send: true };
+  assert.equal((await post('commit', { ...withFiles, files: [picked.id, 'gone'] })).status, 410, 'never sent with a file missing');
+  const question = await post('commit', withFiles);
+  assert.match(question.body.approval.title, /with 2 files to lily/);
+  assert.deepEqual(question.body.approval.lines.slice(-2), ['Attached: Été "photo".jpg (5 KB)', 'Attached: Plan "A".pdf (1 KB)']);
+  assert.equal((await google()).sent.length, 1);
+  await yes(question);
+  const source = (await google()).sent[1];
+  assert.match(source, /^Thread: t-m1\r\nTo: lily/);
+  const parsed = await simpleParser(source);
+  assert.equal(parsed.text.trim(), 'Here they are.');
+  assert.deepEqual(parsed.attachments.map(row => [row.filename, row.contentType, row.content.length]), [['Été "photo".jpg', 'image/jpeg', 5000], ['Plan "A".pdf', 'application/pdf', 5]]);
+  assert.ok(parsed.attachments[0].content.equals(photo));
+  const again = (await post('prepare-email', { recipient: 'lily@friends.example' })).body;
+  assert.equal((await post('commit', { ...withFiles, id: again.id })).status, 410, 'files are dropped once the email is out');
 
   // Calendars: all of them, with what can be changed.
   const events = Object.fromEntries((await post('brief', { period: 'home', anchor: '2026-12-27', length: 7 })).body.events.map(event => [event.title, event]));

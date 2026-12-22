@@ -10,6 +10,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, eventsStarting, unreadMail } from './google.mjs';
 import { approvalStore } from './approvals.mjs';
+import { emailFiles, fileSize, largestEmail, tooBig } from './email-files.mjs';
 import { outlookCalendar } from './outlook-calendar.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { aiProvider } from './ai.mjs';
@@ -290,6 +291,7 @@ const files = new Map([
   ['/grant-jobs-ui.js', ['public/grant-jobs-ui.js', 'text/javascript; charset=utf-8']],
   ['/memory.js', ['public/memory.js', 'text/javascript; charset=utf-8']],
   ['/find-query.js', ['public/find-query.js', 'text/javascript; charset=utf-8']],
+  ['/attach.js', ['public/attach.js', 'text/javascript; charset=utf-8']],
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
@@ -985,17 +987,22 @@ function send(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-async function json(req, limit = 24000) {
-  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw problem(415, 'Expected JSON.');
-  if (Number(req.headers['content-length']) > limit) throw problem(413, 'Request is too large.');
+async function received(req, limit, message = 'Request is too large.') {
+  if (Number(req.headers['content-length']) > limit) throw problem(413, message);
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw problem(413, 'Request is too large.');
+    if (size > limit) throw problem(413, message);
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks)) ?? {}; }
+  return Buffer.concat(chunks);
+}
+
+async function json(req, limit = 24000) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw problem(415, 'Expected JSON.');
+  const body = await received(req, limit);
+  try { return JSON.parse(body) ?? {}; }
   catch { throw problem(400, 'Invalid JSON.'); }
 }
 
@@ -1277,6 +1284,20 @@ function buildPreview(job, file, calendar) {
   return { file, times, calendar: calendar.kind, recipient: job.recipient, subject: 'Following up on the proposal', body, demo: job.demo };
 }
 
+const filesOf = session => session.files ??= emailFiles();
+async function attachedFile(session, id, ref) {
+  if (parseLinkedId(id)) {
+    const place = linkedBox(id);
+    if (!place.box.attachment) throw plainProblem('Bob can’t open files from that mailbox. Open the email there.');
+    try { return await place.box.attachment(place.ref, ref); }
+    catch (error) { throw mailError(error, 'Bob could not get that file. Try again.'); }
+  }
+  const gmail = gmailToken(session);
+  if (!gmail || !/^[\w-]{1,64}$/.test(id)) throw problem(404, 'That file is no longer there.');
+  try { return await readAttachment(gmail.value, id, ref); }
+  catch (error) { throw gmailError(session, gmail, error, 'Bob could not get that file. Try again.'); }
+}
+
 // Saves a reviewed email as a draft, or asks before sending it. Sending only happens from the approval.
 async function commit(session, input) {
   const prior = db.prepare('SELECT id, title, mode, status, draftId FROM tasks WHERE id = ? AND owner = ?').get(text(input.id, 36), session.id);
@@ -1290,13 +1311,17 @@ async function commit(session, input) {
   const cc = addressList(input.cc, 'Cc');
   const bcc = addressList(input.bcc, 'Bcc');
   const { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo } = job;
-  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name };
+  const files = filesOf(session).get(input.files);
+  if (files.length && mailboxId && !boxFor(linkedMail.get(mailboxId)).canAttach) throw plainProblem('Bob can’t attach files in that mailbox yet. Attach them in the email program there.');
+  // Only the ids travel with the approval. A file never changes under its id.
+  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name, files: files.map(file => file.id) };
   if (input.send !== true) return deliverEmail(session, email, false);
   if (!demo && !mailboxId) sendingFrom(session);
   const from = mailboxId ? linkedMail.get(mailboxId)?.email : demo ? '' : 'your Gmail';
   return approvals.ask('send-email', email, {
-    title: 'Send this email to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
-    lines: [from && 'From: ' + from, 'To: ' + recipient, cc.length && 'Cc: ' + cc.join(', '), bcc.length && 'Bcc: ' + bcc.join(', '), 'Subject: ' + subject], yes: 'Yes, send it',
+    title: 'Send this email ' + (files.length === 1 ? 'with ' + files[0].name + ' ' : files.length ? 'with ' + files.length + ' files ' : '') + 'to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
+    lines: [from && 'From: ' + from, 'To: ' + recipient, cc.length && 'Cc: ' + cc.join(', '), bcc.length && 'Bcc: ' + bcc.join(', '), 'Subject: ' + subject,
+      ...files.map(file => 'Attached: ' + file.name + ' (' + fileSize(file.content.length) + ')')], yes: 'Yes, send it',
   });
 }
 
@@ -1312,6 +1337,13 @@ async function deliverEmail(session, email, sending) {
   // The same email never goes out twice, even if it was asked about in two tabs.
   const prior = db.prepare('SELECT status FROM tasks WHERE id = ?').get(email.id);
   if (prior) throw problem(409, 'That email was already saved or sent.');
+  const { files: ids = [] } = email;
+  const result = await deliver(session, { ...email, files: filesOf(session).get(ids) }, sending);
+  filesOf(session).forget(ids);
+  return result;
+}
+
+async function deliver(session, email, sending) {
   if (email.mailboxId && !email.demo) return deliverLinked(session, email, sending);
   const token = email.demo ? null : sendingFrom(session);
   const title = sending ? 'Sent email to ' + email.recipient : email.file ? 'Follow up with ' + email.recipient + ' about ' + email.file :
@@ -1321,9 +1353,10 @@ async function deliverEmail(session, email, sending) {
   let draftId;
   try { draftId = email.demo ? 'demo-' + email.id : await saveDraft(token.value, email); }
   catch (error) {
-    if ([400, 401, 403, 404, 429].includes(error.status)) {
+    if ([400, 401, 403, 404, 413, 429].includes(error.status)) {
       db.prepare('DELETE FROM tasks WHERE id = ?').run(email.id);
       if (error.status === 401) clearToken(session, token.value);
+      if (error.status === 413) throw problem(413, tooBig);
       throw problem(502, 'Gmail declined the draft. Check the Google connection and try again.');
     }
     throw problem(502, 'Gmail did not confirm the draft. Check Gmail Drafts before starting another follow-up.');
@@ -1497,18 +1530,7 @@ async function apiRoutes(req, res, path, session) {
     const query = new URL(req.url, origin).searchParams;
     const id = text(query.get('id'), 1500);
     const ref = text(query.get('file'), 1400);
-    let file;
-    if (parseLinkedId(id)) {
-      const place = linkedBox(id);
-      if (!place.box.attachment) throw plainProblem('Bob can’t open files from that mailbox. Open the email there.');
-      try { file = await place.box.attachment(place.ref, ref); }
-      catch (error) { throw mailError(error, 'Bob could not get that file. Try again.'); }
-    } else {
-      const gmail = gmailToken(session);
-      if (!gmail || !/^[\w-]{1,64}$/.test(id)) throw problem(404, 'That file is no longer there.');
-      try { file = await readAttachment(gmail.value, id, ref); }
-      catch (error) { throw gmailError(session, gmail, error, 'Bob could not get that file. Try again.'); }
-    }
+    const file = await attachedFile(session, id, ref);
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length,
       'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name.replace(/[\/\\\0-\x1f]/g, '_').toWellFormed()).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16)) });
     return res.end(file.content);
@@ -1524,6 +1546,12 @@ async function apiRoutes(req, res, path, session) {
   }
   if (req.method === 'GET' && path === '/api/approvals') return send(res, 200, { approvals: approvals.recent() });
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  // A file the person picked for an email, sent as it is with its name in the address.
+  if (path === '/api/mail/files') {
+    if (req.headers['content-type'] !== 'application/octet-stream') throw problem(415, 'Expected a file.');
+    const query = new URL(req.url, origin).searchParams;
+    return send(res, 200, filesOf(session).add({ name: query.get('name'), type: query.get('type'), content: await received(req, largestEmail, tooBig) }));
+  }
   const input = await json(req, path === '/api/browser/public/fill' ? 365000 : path === '/api/agent' ? 4_200_000 : path === '/api/interpret' ? 64000 : undefined);
   // Sample emails, events and files are only for trying Bob without an account. Once people sign in with
   // Google, Bob never answers from them, whatever the page asks for.
@@ -1708,6 +1736,8 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { events, tasks, demo, period, ...(trouble ? { trouble } : {}) });
   }
   if (path === '/api/calendar/save') return send(res, 200, await saveEvent(session, input));
+  // A file from an email being forwarded, so it goes along without a trip through the browser.
+  if (path === '/api/mail/files/from-email') return send(res, 200, filesOf(session).add(await attachedFile(session, text(input.id, 1500), text(input.file, 1400))));
   if (path === '/api/prepare-email') {
     const recipient = text(input.recipient, 254).toLowerCase();
     if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');

@@ -17,12 +17,21 @@ const events = new Map([
   outlookEvent('invite', { subject: 'Yearly review', isOrganizer: false, organizer: { emailAddress: { name: 'Gary', address: 'gary@work.example' } }, attendees: [{ type: 'required', emailAddress: { address: 'ann@outlook.example' } }] }),
   outlookEvent('trip', { subject: 'Trip', isAllDay: true, start: { dateTime: '2026-12-29T00:00:00.0000000' }, end: { dateTime: '2026-12-31T00:00:00.0000000' } }),
 ].map(event => [event.id, event]));
-globalThis.microsoftMock = { messages, sent: [], drafts: [], patches: [] };
+globalThis.microsoftMock = { messages, sent: [], drafts: [], uploads: [], patches: [] };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
   if (href === 'https://login.microsoftonline.com/common/oauth2/v2.0/token') {
     return json({ access_token: 'ms-access', refresh_token: 'ms-refresh', expires_in: 3600, scope: new URLSearchParams(String(options.body)).get('scope') });
+  }
+  if (href.startsWith('https://outlook.office.example/upload/')) {
+    if (options.headers.Authorization) return json({ error: 'no sign-in header here' }, 401);
+    const file = globalThis.microsoftMock.uploads[Number(href.split('/').at(-1))];
+    const [, start, end, total] = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(options.headers['Content-Range']).map(Number);
+    if (start !== file.got || end - start + 1 !== options.body.length || options.body.length > 4 * 1024 * 1024 || total !== file.size) return json({}, 400);
+    file.got = end + 1;
+    if (file.got === total) file.draft.attachments = [...file.draft.attachments ?? [], { name: file.name, size: total }];
+    return json({}, file.got === total ? 201 : 200);
   }
   if (!href.startsWith('https://graph.microsoft.com/v1.0')) return realFetch(url, options);
   const { pathname, searchParams } = new URL(href);
@@ -53,12 +62,20 @@ globalThis.fetch = async (url, options = {}) => {
     if (method === 'PATCH') { globalThis.microsoftMock.patches.push(Object.keys(body)); Object.assign(event, body, { changeKey: event.changeKey + '+' }); }
     return json(event);
   }
-  const match = /^\/me\/messages\/(.+?)(?:\/(createReply|send|move|attachments))?$/.exec(path);
+  const match = /^\/me\/messages\/(.+?)(?:\/(createReply|send|move|attachments\/createUploadSession|attachments))?$/.exec(path);
   if (!match) return json({ error: 'unknown ' + path }, 404);
   const [, id, action] = match;
   if (action === 'createReply') { const draft = { id: 'reply-' + id, replyTo: id }; globalThis.microsoftMock.drafts.push(draft); return json(draft, 201); }
   if (action === 'send') { globalThis.microsoftMock.sent.push(globalThis.microsoftMock.drafts.find(draft => draft.id === id)); return new Response(null, { status: 202 }); }
   const message = messages.get(id);
+  const draft = globalThis.microsoftMock.drafts.find(row => row.id === id);
+  if (action === 'attachments' && method === 'POST') { draft.attachments = [...draft.attachments ?? [], { name: body.name, content: Buffer.from(body.contentBytes, 'base64').toString() }]; return json({}, 201); }
+  if (action === 'attachments/createUploadSession') {
+    if (body.AttachmentItem.name === 'refused.bin') return json({}, 400);
+    globalThis.microsoftMock.uploads.push({ draft, got: 0, ...body.AttachmentItem });
+    return json({ uploadUrl: 'https://outlook.office.example/upload/' + (globalThis.microsoftMock.uploads.length - 1) }, 201);
+  }
+  if (method === 'DELETE' && draft) { globalThis.microsoftMock.drafts.splice(globalThis.microsoftMock.drafts.indexOf(draft), 1); return new Response(null, { status: 204 }); }
   if (action === 'attachments') return json({ value: [{ id: 'file-1', name: 'Estimate.pdf', contentType: 'application/pdf', size: 12, isInline: false }] });
   if (method === 'PATCH') {
     if (message) Object.assign(message, body);

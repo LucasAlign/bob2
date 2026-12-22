@@ -206,7 +206,7 @@ async function imapAttachment(account, ref, file) {
       const message = await client.fetchOne(String(uid), { source: true }, { uid: true });
       const found = message && attached(await simpleParser(message.source))[Number(file)];
       if (!found) throw fail(404, 'That file is no longer there.');
-      return { name: found.filename || 'File', content: found.content };
+      return { name: found.filename || 'File', type: found.contentType, content: found.content };
     } finally { lock.release(); }
   });
 }
@@ -309,9 +309,10 @@ async function imapModify(account, ref, add, remove) {
   });
 }
 
-const mailOptions = (account, { recipient, cc, bcc, subject, body, inReplyTo, references, messageId }) => ({
+const mailOptions = (account, { recipient, cc, bcc, subject, body, inReplyTo, references, messageId, files = [] }) => ({
   from: account.email, to: recipient, cc, bcc, subject, text: body, ...(messageId ? { messageId } : {}),
   ...(inReplyTo ? { inReplyTo, references: references || inReplyTo } : {}),
+  ...(files.length ? { attachments: files.map(({ name, type, content }) => ({ filename: name, contentType: type, content })) } : {}),
 });
 
 async function imapDraft(account, message) {
@@ -346,11 +347,14 @@ async function imapSend(account, message) {
   const transport = nodemailer.createTransport({
     host: account.secret.smtpHost, port: account.secret.smtpPort, secure: account.secret.smtpPort === 465,
     auth: { user: account.secret.user, pass: account.secret.password },
-    connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: 20000,
+    connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: message.files?.length ? 120000 : 20000,
   });
   try { await transport.sendMail(mailOptions(account, message)); }
   catch (error) {
     if (error.code === 'EAUTH') throw fail(401, 'The email server did not accept the app password.');
+    if (error.code === 'EMESSAGE' || error.responseCode === 552) {
+      throw Object.assign(fail(413, 'Your email account doesn’t take files that big. Nothing was sent. Try fewer or smaller files.'), { plain: true });
+    }
     // Refused outright, or never reached: nothing went out. Anything else (such as a timeout) is uncertain.
     if (error.responseCode || ['ECONNECTION', 'EDNS', 'ETLS'].includes(error.code)) throw fail(502, 'The email server did not send the message.');
     throw fail(504, 'The email server did not confirm the message.');
@@ -388,9 +392,9 @@ export async function microsoftExchange(origin, code, verifier) {
   return { email: String(me.mail || me.userPrincipalName || '').toLowerCase(), secret: token };
 }
 
-export async function graphRequest(access, path, { method = 'GET', body, headers = {}, raw = false } = {}) {
+export async function graphRequest(access, path, { method = 'GET', body, headers = {}, raw = false, timeout = raw ? 60000 : 15000 } = {}) {
   const response = await fetch(graph + path, {
-    method, signal: AbortSignal.timeout(15000),
+    method, signal: AbortSignal.timeout(timeout),
     headers: { Authorization: 'Bearer ' + access, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -516,8 +520,28 @@ async function graphFolders(account, save) {
 async function graphAttachment(account, ref, file, save) {
   const access = await graphAccess(account, save);
   const path = '/me/messages/' + encodeURIComponent(unb64(ref)) + '/attachments/' + encodeURIComponent(unb64(file));
-  const { name } = await graphRequest(access, path + '?$select=name');
-  return { name, content: await graphRequest(access, path + '/$value', { raw: true }) };
+  const { name, contentType: type } = await graphRequest(access, path + '?$select=name,contentType');
+  return { name, type, content: await graphRequest(access, path + '/$value', { raw: true }) };
+}
+
+// Outlook takes files under 3 MB in one request and bigger ones in pieces.
+const graphPiece = 10 * 320 * 1024;
+async function graphAttach(access, id, { name, type, content }) {
+  const path = '/me/messages/' + encodeURIComponent(id) + '/attachments';
+  if (content.length < 3 * 1024 * 1024) {
+    await graphRequest(access, path, { method: 'POST', timeout: 60000,
+      body: { '@odata.type': '#microsoft.graph.fileAttachment', name, contentType: type, contentBytes: content.toString('base64') } });
+    return;
+  }
+  const { uploadUrl } = await graphRequest(access, path + '/createUploadSession', { method: 'POST',
+    body: { AttachmentItem: { attachmentType: 'file', name, contentType: type, size: content.length } } });
+  for (let start = 0; start < content.length; start += graphPiece) {
+    const piece = content.subarray(start, start + graphPiece);
+    // The address itself is the permission here. Outlook refuses the usual sign-in header.
+    const response = await fetch(uploadUrl, { method: 'PUT', body: piece, signal: AbortSignal.timeout(60000),
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Range': 'bytes ' + start + '-' + (start + piece.length - 1) + '/' + content.length } });
+    if (!response.ok) throw fail(502, 'Outlook did not take the file.');
+  }
 }
 
 const graphPeople = addresses => (addresses ?? []).map(address => ({ emailAddress: { address } }));
@@ -530,6 +554,12 @@ async function graphDraft(account, message, save) {
     draft = await graphRequest(access, '/me/messages/' + encodeURIComponent(unb64(message.replyTo)) + '/createReply', { method: 'POST', body: {} });
     await graphRequest(access, '/me/messages/' + encodeURIComponent(draft.id), { method: 'PATCH', body: content });
   } else draft = await graphRequest(access, '/me/messages', { method: 'POST', body: content });
+  try { for (const file of message.files ?? []) await graphAttach(access, draft.id, file); }
+  catch (error) {
+    // Nothing was sent. Don't leave a draft behind that is missing a file.
+    await graphRequest(access, '/me/messages/' + encodeURIComponent(draft.id), { method: 'DELETE' }).catch(() => {});
+    throw error.status === 401 ? error : fail(502, 'Outlook did not take the file.');
+  }
   return draft.id;
 }
 
@@ -555,7 +585,8 @@ export function mailbox(account, save) {
     restore(ref) { return this.move(ref, 'inbox'); },
     folders: () => microsoft ? graphFolders(account, save) : imapFolders(account),
     attachment: (ref, file) => microsoft ? graphAttachment(account, ref, file, save) : imapAttachment(account, ref, file),
-    // Saves a draft and returns its id. The server only calls send() and trash() from an approval (approvals.mjs).
+    canAttach: true,
+    // Saves a draft and returns its id. `files` are { name, type, content }. The server only calls send() and trash() from an approval (approvals.mjs).
     draft: message => microsoft ? graphDraft(account, message, save).then(id => linkedId(account.id, b64(id))) : imapDraft(account, message),
     async send(message, draftId) {
       if (!microsoft) return imapSend(account, message);

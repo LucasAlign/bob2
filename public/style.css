@@ -476,3 +476,6 @@ body[data-screen=home].side-open .side { display: flex; }
 .email-extra[hidden] { display: none; }
 #event-responses { justify-content: flex-start; margin-bottom: 1rem; }
 #event-delete, #event-delete-all { margin-right: auto; }
+.email-attached { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .4rem; }
+.email-attached li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem .35rem .35rem .8rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
+.email-attached span { min-width: 0; overflow-wrap: anywhere; }
