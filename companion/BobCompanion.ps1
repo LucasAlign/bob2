@@ -303,7 +303,8 @@ function Connect-Outlook([string]$Person) {
     $question = "Let Bob use the email and calendar in Outlook on this computer?`n`n$names`n`n" +
         "This is for the Bob account: $Person`n`n" +
         "Bob can read, send, change, and delete these emails and calendar events. " +
-        "Bob asks for your OK, in Bob, before it sends, changes, or deletes anything.`n`n" +
+        "Bob asks for your OK, in Bob, before it sends or deletes anything, or changes an event with guests. " +
+        "Smaller changes, like starring an email, happen when you ask for them.`n`n" +
         "What Bob finds is sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
         "You can stop this any time in Bob, under Connections."
     Write-Host 'Bob is asking to use Outlook. A small window called "Bob" should be on this screen. Press Yes in it.' -ForegroundColor Yellow

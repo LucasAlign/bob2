@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#101111">
+  <meta name="theme-color" content="#f5f3ef">
   <title>Bob 2.0</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Bob">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
@@ -30,6 +30,8 @@
       <summary>Tools</summary>
       <nav aria-label="Bob tools">
         <a href="#today" data-open-view="today">Today</a>
+        <a href="#sorted" data-open-view="sorted">Sorted email</a>
+        <a href="#notifications" data-open-view="notifications">Notifications</a>
         <a href="#projects" data-open-view="projects">Projects &amp; tasks</a>
         <a href="#work-search" data-open-view="work-search">Search work</a>
         <a href="#notes" data-open-view="notes">Notes</a>
@@ -62,6 +64,7 @@
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
         <button class="quiet" type="button" data-request="What’s new in my email?">✉️ What’s new in my email?</button>
+        <button class="quiet" type="button" data-request="Sort my email">📬 Sort my email</button>
         <button class="quiet" type="button" id="suggest-reminder">⏰ Set a reminder</button>
         <button class="quiet" type="button" id="suggest-letter">📷 Explain a letter or bill</button>
         <button class="quiet more-ideas" type="button" id="more-ideas" aria-expanded="false" aria-controls="extra-ideas">More ideas</button>
@@ -79,6 +82,7 @@
     <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
     <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
     <div id="checkins" class="checkins" aria-live="polite" hidden></div>
+    <div id="push-offer" class="checkin-card push-offer" role="region" aria-label="Notifications" hidden></div>
     <p id="request-turn" class="request-turn" hidden></p>
     <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
       <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
@@ -289,7 +293,7 @@
           <h3>Reminders and check-ins</h3>
           <p class="muted">Reminders you asked for, and times Bob plans to ask how something went.</p>
           <ul id="memory-checkins" class="work-list"></ul>
-          <div id="push-panel" class="push-panel"></div>
+          <p><a href="#notifications" data-open-view="notifications">Choose what Bob notifies you about</a></p>
         </section>
         <section>
           <h3>Remembered grant answers</h3>
@@ -374,6 +378,27 @@
         <p id="packet-status" role="status"></p>
       </form>
     </dialog>
+    <section class="panel" id="sorted" data-view hidden aria-labelledby="sorted-title">
+      <div class="panel-heading">
+        <h2 id="sorted-title">Sorted email</h2>
+        <button class="quiet" type="button" id="sorted-refresh">Check again</button>
+      </div>
+      <p class="muted">Bob reads your new email and sorts it. It never sends, moves, or deletes anything here.</p>
+      <p id="sorted-status" role="status"></p>
+      <div id="sorted-groups"></div>
+    </section>
+    <section class="panel" id="notifications" data-view hidden aria-labelledby="notifications-title">
+      <h2 id="notifications-title">Notifications</h2>
+      <p class="muted">Bob can reach you on this phone or computer, even when Bob is closed. Email waits until morning if it comes in between 9 pm and 8 am.</p>
+      <div id="push-top" class="push-top"></div>
+      <p id="push-status" role="status"></p>
+      <h3>What to tell you about</h3>
+      <p class="muted">Reminders you ask for always come through.</p>
+      <div id="push-kinds"></div>
+      <p id="push-missing"></p>
+      <h3>Devices that get them</h3>
+      <ul id="push-devices" class="work-list"></ul>
+    </section>
     <section class="panel" id="activity" data-view hidden aria-labelledby="activity-title">
       <h2 id="activity-title">Activity</h2>
       <button type="button" class="quiet" id="calendar-undo" hidden>Undo last calendar move</button>
@@ -520,23 +545,23 @@
       </div>
       <label class="check"><input id="demo" type="checkbox"> Demo mode <span>Keeps calendar events and drafts on this computer.</span></label>
       <p id="model-status" class="muted"></p>
-      <h3>Gmail &amp; Calendar</h3>
+      <h3>Google: email and calendar</h3>
       <p id="google-status" class="muted"></p>
-      <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect Google Calendar</a>
-      <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Gmail and Calendar</a>
+      <a id="connect-google" class="action-link" href="/auth/google" hidden>Connect Google email and calendar</a>
+      <a id="connect-calendar" class="action-link" href="/auth/calendar" hidden>Connect only Google Calendar</a>
       <button id="disconnect-google" class="quiet" type="button" hidden>Disconnect Google</button>
-      <h3>Connected search</h3>
+      <h3>Google Drive</h3>
       <p id="connected-search-status" class="muted"></p>
-      <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect Gmail search</a>
+      <a id="connect-mail-search" class="action-link" href="/auth/mail" hidden>Connect only Gmail</a>
       <a id="connect-drive-search" class="action-link" href="/auth/drive" hidden>Connect Google Drive search</a>
-      <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect search accounts</button>
-      <h3 id="other-mail-title">Outlook and other email</h3>
-      <p class="muted">Outlook, Hotmail, Yahoo, iCloud, AOL, or another email account. Bob finds and organizes these emails too, and still asks before sending anything.</p>
+      <button id="disconnect-search" class="quiet" type="button" hidden>Disconnect Drive and Gmail search</button>
+      <h3 id="other-mail-title">Outlook and other accounts</h3>
+      <p class="muted">Outlook, Hotmail, Yahoo, iCloud, AOL, or another email account. Bob can read, organize, and write these emails, and with Outlook the calendar too. Bob always asks before sending or deleting anything.</p>
       <ul class="other-mail-list" id="other-mail-list"></ul>
       <button id="outlook-connect" class="primary" type="button">Connect Outlook</button>
       <button id="outlook-pc" class="primary" type="button">Use Outlook on my computer</button>
       <button id="other-mail-add" class="quiet" type="button">Add a different email</button>
-      <p class="muted">“Use Outlook on my computer” is for the Outlook program on a Windows PC, such as Outlook 2019. Bob can use the email and calendar there, always asks you before it sends, changes, or deletes anything, and needs the computer to be on.</p>
+      <p class="muted">“Use Outlook on my computer” is for the Outlook program on a Windows PC, such as Outlook 2019. Bob can use the email and calendar there, always asks you before it sends or deletes anything, and needs the computer to be on.</p>
       <p id="other-mail-status" role="status"></p>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
@@ -592,10 +617,23 @@
               <label>Location<input id="event-location" maxlength="300"></label>
               <label>Color<select id="event-color"><option value="grape">Steel</option><option value="mint">Mint</option><option value="sky">Blue</option><option value="amber">Amber</option><option value="rose">Rose</option></select></label>
             </div>
+ <label>Guests<input id="event-guests" maxlength="4000" placeholder="name@example.com, name@example.com"></label>
+            <p id="event-answers" class="muted" hidden></p>
+            <label id="event-calendar-row" hidden>Calendar<select id="event-calendar"></select></label>
             <label>Notes<textarea id="event-notes" rows="3" maxlength="4000"></textarea></label>
           </fieldset>
+          <div id="event-invitation" hidden>
+            <p id="event-invitation-text"></p>
+            <div class="event-actions" id="event-responses">
+              <button class="quiet" type="button" data-answer="accepted">Yes, I’m going</button>
+              <button class="quiet" type="button" data-answer="tentative">Maybe</button>
+              <button class="quiet" type="button" data-answer="declined">No</button>
+            </div>
+          </div>
           <p id="event-error" role="status"></p>
           <div class="event-actions">
+            <button id="event-delete" class="quiet" type="button" hidden>Delete event</button>
+            <button id="event-delete-all" class="quiet" type="button" hidden>Delete every date</button>
             <button id="event-close" class="quiet" type="button">Cancel</button>
             <button id="event-save" class="primary" type="submit">Save event</button>
           </div>

@@ -133,12 +133,13 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     helperReady() { if (afterHelper) return connectPc(); },
     render(state) {
       microsoftReady = Boolean(state.microsoftConfigured);
-      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc' && account.write);
+      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc' && !account.readOnly);
       admin = Boolean(state.account?.admin);
       $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
         const item = document.createElement('li');
         const label = document.createElement('span');
-        label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer' + (account.write ? '' : ' (Bob only reads it)') : '');
+        label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer' + (account.readOnly ? ' (Bob only reads it)' : '') :
+          account.calendar ? ' · email and calendar' : account.calendar === false ? ' · email only. Press Connect Outlook again to add the calendar.' : '');
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'quiet';

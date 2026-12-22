@@ -86,7 +86,7 @@ Bob understands fuzzy dates such as last week, a month ago, two weeks ago, in Oc
 
 **On the computer.** Run the updated companion (version 4). Press Enter at the first question to let Bob search Documents, Desktop, Downloads, and Pictures, or type one folder path. Bob matches words in file names and inside .txt, .md, and .docx files, and shows a preview of documents. File contents are read on the PC; only the name, folder, date, and a short preview are sent to Bob.
 
-**In email.** An open email has big buttons: **Reply**, **Forward**, **Star**, **Mark as read**, and **Move out of inbox**. You can also say “reply”, “star it”, or “mark it as read”. Star, read, and inbox changes show **Undo**. Replies stay in the same Gmail conversation. To send, press **Send…**, then **Yes, send it** on the question that names who it's going to; **Save as a draft** keeps it in Gmail Drafts instead. Gmail search now asks for permission to organize mail (star, mark read, archive). It can't send or permanently delete. Reconnect **Gmail search** in Connections once to grant it. Sending uses the Gmail connection from **Connect Gmail and Calendar**.
+**In email.** An open email has big buttons: **Reply**, **Reply to everyone**, **Forward**, **Star**, **Mark as read**, **Move out of inbox**, **Move to a folder**, **Spam**, and **Delete**, plus a button for each attached file. You can also say “reply”, “star it”, “delete it”, or “mark it as read”. Everything except sending has **Undo**. To send, press **Send…**, then **Yes, send it** on the question that names who gets it; **Save as a draft** keeps it in Drafts instead. **Add Cc or Bcc** is in the email form. Deleting asks first and moves the email to the Trash; Bob never empties the Trash. Bob can't attach files to an email yet.
 
 Demo mode includes sample files and emails, so you can try all of this without Google or the companion.
 
@@ -102,7 +102,19 @@ Say "remind me to call Mom at 5" or "remind me to take my pills tomorrow morning
 
 Reminders and check-ins are listed under Memory, where you can pause, resume, or remove them, and see whether each reminder reached your phone.
 
-**Reminders with Bob closed.** Under Memory → Reminders on your phone, press **Send reminders to this phone**. Bob's server then pushes each due reminder to that phone or computer (Web Push), even with every Bob tab closed, retries if the notification service is down, and never sends the same reminder twice. On iPhone, add Bob to the Home Screen first (Share → Add to Home Screen) and open it from there. Set `BOB_VAPID_PRIVATE_KEY` in production secrets so phones stay signed up across redeploys; otherwise Bob makes a key in its data folder. "Sent" means the phone's notification service accepted it, not that you saw it. See [docs/milestone-1.md](docs/milestone-1.md).
+## Notifications and sorted email
+
+Bob offers **Turn on notifications** on the main screen, and **Tools → Notifications** has a switch for each kind, a test button, and the list of devices. Notifications are sent by Bob's server (Web Push), so they arrive with every Bob tab closed. On iPhone, add Bob to the Home Screen first (Share → Add to Home Screen) and open it from there. "Sent" means the phone's notification service accepted it, not that you saw it. Set `BOB_VAPID_PRIVATE_KEY` in production secrets so phones stay signed up across redeploys. See [docs/milestone-1.md](docs/milestone-1.md).
+
+Bob can tell you about:
+
+- **Reminders** you asked for (always on), retried if the notification service is down and never sent twice.
+- **Important email**, with a one-line summary. Tapping it opens the email.
+- **A morning roundup** after 8 am of what needs you and what can wait. Email that arrives between 9 pm and 8 am waits for it.
+- **Calendar events** on your main Google calendar, about 15 minutes before they start.
+- **Bob's check-ins**, such as "How did the dentist go?"
+
+**Tools → Sorted email** (or "Sort my email") lists new email under Needs you, Can wait, and You can skip these. *Skip this sender* and *This sender matters* teach Bob about a sender. Likely scams are flagged and never sent as important. Sorting only reads: it never sends, moves, deletes, or marks an email. While notifications are on, Bob checks every two minutes and sends the text of new unread email to the configured AI to sort it; turn off both email switches to stop that. One-line summaries are kept in your own database for 14 days. Without an AI key, Bob only separates obvious mass mail. Outlook read from your own Windows PC isn't sorted yet.
 
 ## Show Bob a photo or a link
 
@@ -150,7 +162,7 @@ Ask **“What did you change?”** to see Activity and undo a recent project or 
 
 ### Connected search, notes, and workflows
 
-Connect **Gmail search** and **Google Drive search** in Connections. Search Work shows matching results with links to the original app. To search only one provider, ask **“Search Gmail for the budget”** or **“Search Google Drive for the budget.”** **“Check my inbox”** shows unread or starred messages. Choose **Track follow-up** to open a task draft. The search connections are separate from the mail drafting and Calendar connections. Enable both APIs on your Google Cloud project and configure the additional read-only scopes for your OAuth consent screen.
+Connect **Google email and calendar** and **Google Drive search** in Connections. Search Work shows matching results with links to the original app. To search only one provider, ask **“Search Gmail for the budget”** or **“Search Google Drive for the budget.”** **“Check my inbox”** shows unread or starred messages. Choose **Track follow-up** to open a task draft. The Drive connection is separate from email and calendar. Enable both APIs on your Google Cloud project and configure the additional read-only scopes for your OAuth consent screen.
 
 Use **Notes** or **“Take a note: Ask Jamie about the budget”** for text you want to find later. Under **Workflows**, save a named checklist. **“Run workflow monthly close”** opens a new project with those steps ready for review and saving.
 
@@ -172,7 +184,7 @@ Open [Bob 2.0](http://localhost:3210) in Chrome or Edge. Other browsers can use 
 
 The home page starts with one prompt box for typing or talking, a short heads-up, and a few suggestions. Choose **Show calendar** to keep the calendar open under the prompt. Try “Open my calendar,” “Add an event called Project review tomorrow at 2 p.m.,” “Move Project review to Friday at 3 p.m.,” or “Open File Manager.” Bob opens an event editor for review before saving any calendar changes. Use **Tools** to jump to Calendar or open Quick links, Saved work, and Connections.
 
-**Calendar** opens to 30 days starting today. Switch to **Week** for an hourly timeline and use the navigation buttons to move between periods. Click a day, a time slot, or **+** to add an event. Click an event for its details. Drag an editable event to a new date or time, or change its start and end in the editor on touch devices. Demo edits are saved in Bob. With Google connected, changes go to your primary calendar.
+**Calendar** opens to 30 days starting today. Switch to **Week** for an hourly timeline and use the navigation buttons to move between periods. Click a day, a time slot, or **+** to add an event. Click an event for its details. Drag an editable event to a new date or time, or change its start and end in the editor on touch devices. Demo edits are saved in Bob. Connected Google and Outlook calendars show together, and a new event asks which calendar to use when there is more than one. Shared calendars you can only read are shown but can't be changed. **Delete event** always asks first. Adding, changing, or deleting an event with **Guests** asks first too, because the guests are emailed. An invitation from someone else has **Yes**, **Maybe**, and **No**. Editing a repeating event changes that one date.
 
 **Edit links** lets you add, change, and remove shortcuts. Email, Calendar, and Notes are included to start. Shortcuts are saved in the current browser.
 
@@ -216,6 +228,16 @@ When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people si
 - **Google Cloud setup:** sign-in uses the `openid`, `email`, and `profile` scopes on the same OAuth client and the same `/auth/callback` redirect URI. Add those scopes on the consent screen.
 - Data from the old single `data/bob.sqlite` isn't moved over. Browser work comes back through each person's automatic backup.
 
+## How approval works
+
+Sending email, deleting email or events, answering invitations, and any calendar change that emails guests go through one step on the server (`approvals.mjs`):
+
+1. The route doesn't act. It saves the exact action, sealed, in the person's own database and answers `{ approval: { id, title, lines, yes } }`.
+2. The page shows that question in the server's words (`public/approvals.js`).
+3. Only `POST /api/approvals/approve` with that id runs what was saved. It works once, for ten minutes, for that person only. Anything sent along with the yes is ignored, and an email or event that changed in the meantime is left alone.
+
+The AI can only look things up and propose. It has no way to answer an approval. To add a new risky action, return `approvals.ask(...)` from its route and add what it runs to `approvedActions` in `server.mjs`. `GET /api/approvals` lists the last 50 questions and how they ended.
+
 ## Other email: Outlook, Yahoo, iCloud, AOL, and more
 
 In **Connections → Outlook and other email**, people press **Connect Outlook** or **Add a different email**. This works for everyone who can sign in to Bob, including people with a name and password.
@@ -228,9 +250,10 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
   5. Open **Certificates & secrets → New client secret**. Copy its **Value** (not the Secret ID) into `MICROSOFT_CLIENT_SECRET`. It is shown only once, and it lasts at most 24 months, so note when it runs out.
   6. Restart or republish Bob.
 
-  Bob asks each person for `User.Read`, `Mail.ReadWrite`, `Mail.Send`, and `offline_access` when they connect. A work or school account may also need approval from the person who manages that organization's Microsoft 365.
+  Bob asks each person for `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, and `offline_access` when they connect. An Outlook account connected before the calendar was added keeps working for email; press **Connect Outlook** again to add its calendar. A work or school account may also need approval from the person who manages that organization's Microsoft 365.
 - **Yahoo, iCloud, AOL** use IMAP and SMTP with an *app password*. Bob shows the steps in plain words, plus a button that opens the provider's app-password page. **Something else** asks for the incoming and outgoing server names too. Bob checks the login before saving it.
-- Each linked account is stored in that person's own database, with the password or token sealed by the server secret. Find searches Gmail and every linked mailbox together. Opening, starring, marking read, archiving (with Undo), replying, and forwarding work the same way, and **sending still needs the reviewed Send and the "Send this email to … now?" confirmation**.
+- Each linked account is stored in that person's own database, with the password or token sealed by the server secret. Find searches Gmail and every linked mailbox together. Reading, attachments, starring, marking read, archiving, moving to folders, spam, deleting, replying, and forwarding work the same way, and **sending and deleting always ask first**.
+- **Calendars:** Outlook calendars come with the Outlook sign-in. Yahoo, iCloud, and AOL calendars aren't connected yet, only their email.
 
 ### Outlook on a Windows PC, without a Microsoft key
 
@@ -241,7 +264,7 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 3. Ask Bob something like "find the email from Dana about the roof."
 
 - **Email:** Bob can search, read, star, archive, move, reply, save drafts, send, and move an email to Deleted Items. It never empties Deleted Items.
-- **Calendar:** the helper can list, add, change, move, and delete events in each account's main calendar, and answer invitations. Events other people organize can only be answered or removed. Guests on a repeating event have to be changed in Outlook.
+- **Calendar:** the helper can list, add, change, move, and delete events in each account's main calendar, and answer invitations. Events other people organize can only be answered or removed. Guests on a repeating event have to be changed in Outlook. So does taking a guest off an event.
 - **A Yes given before Bob could make changes** still covers reading only. Press **Use Outlook on my computer** again to see the new question. The helper itself checks this, not just the server.
 - **Undoing a delete** puts the email back in its old folder, or in the Inbox if the helper has restarted since.
 - **If the helper stops halfway through a change,** Bob says it isn't sure whether the change happened. It never tries it a second time by itself.
@@ -259,10 +282,10 @@ The helper code is tested against a pretend Outlook when PowerShell 7 is install
 
 The pilot operator does this once. Testers then use **Connect Google** and approve the account permissions.
 
-1. In a Google Cloud project, enable the Google Calendar API. Enable the Gmail API too if you want Bob to save drafts in Gmail.
-2. Configure the OAuth consent screen and add pilot testers if the app is in Testing. Create a **Web application** OAuth client with authorized redirect URI `http://localhost:3210/auth/callback`.
+1. In a Google Cloud project, enable the Google Calendar API. Enable the Gmail API too for email.
+2. Configure the OAuth consent screen. Under **Data Access**, add the scopes `gmail.modify`, `calendar.events`, `calendar.events.freebusy`, `calendar.calendarlist.readonly`, and (for Drive search) `drive.metadata.readonly`. Add pilot testers if the app is in Testing. In Testing, Google ends each connection after seven days, so people have to reconnect weekly; **Audience → Publish app** stops that. An app Google hasn't verified shows a warning page when connecting and is limited to 100 people. Create a **Web application** OAuth client with authorized redirect URI `http://localhost:3210/auth/callback`.
 3. Copy `.env.example` to `.env`, fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart Bob.
-4. In **Connections**, choose **Connect Google Calendar** for calendar-only access or **Connect Gmail and Calendar** if you want Gmail drafts too. Once connected, Bob starts in live mode. Use the **Demo mode** checkbox to switch back to sample events at any time. If you connected before calendar editing was added, reconnect so Bob can request permission to edit events on calendars you own.
+4. In **Connections**, choose **Connect Google email and calendar**, and tick every box Google shows. (**Connect only Google Calendar** and **Connect only Gmail** ask for less.) Once connected, Bob starts in live mode. Use the **Demo mode** checkbox to switch back to sample events at any time. If you connected before Bob could change everything, Connections shows **Reconnect Google**; until then the older permissions keep working.
 
 Bob checks the primary calendar and attempts to check the recipient's free/busy calendar. When sharing is unavailable it labels suggestions as availability from your calendar. Slots are weekdays from 9 a.m. to 5 p.m. in the browser timezone, within the next seven days. Google sign-ins stay connected across restarts. Bob saves them encrypted in its database and renews them automatically. Set `BOB_SECRET` to a long random value to choose the encryption key yourself; otherwise Bob creates `secret.key` next to the database. Choose **Disconnect** to remove a saved sign-in. If you connected before this change, connect once more so Google grants renewal.
 

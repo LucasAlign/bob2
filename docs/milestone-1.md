@@ -50,7 +50,7 @@ Audited 2026-12-15 on `main` at `0a11f65`. Before this branch: 81 of 83 tests pa
 | 6 | Watching business sources for leads, estimates, unbilled work | Missing | |
 | 7 | Durable background jobs with progress, cancel, resume | Partial | The grant job queue is durable. PC jobs and the follow-up flow live in memory, so an unfinished one is lost on restart (saved tasks are kept). |
 | 7 | Replaceable model providers | Verified | Claude or OpenAI (`claude.test`). |
-| — | Approvals enforced in the backend (exact, single-use, expiring) | **Missing** | Today only the interface makes you press "Yes, send it". `/api/commit` with `send: true` sends without a server-side approval record. **This is the next item to build.** |
+| — | Approvals enforced in the backend (exact, single-use, expiring) | **Done** | `approvals.mjs`: sending, deleting, and anything that emails event guests only run from a stored approval. See "How approval works" in the README. |
 | — | Encrypted secrets | Verified | Google tokens are encrypted. |
 | — | Per-user access checks | Verified | Each person has their own database. Cross-user checks are in `accounts.test` and the new test. |
 | — | Device revocation | Partial | You can unpair the PC and remove push devices. Google connections can be disconnected. |
@@ -72,7 +72,7 @@ Audited 2026-12-15 on `main` at `0a11f65`. Before this branch: 81 of 83 tests pa
 1. Pull this branch in the Replit workspace and press Run. **Don't publish yet.**
 2. Optionally, add a Replit Secret `BOB_VAPID_PRIVATE_KEY` so phones stay subscribed across redeploys. Generate one with: `node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log(e.getPrivateKey('base64url'))"`
 3. **iPhone:** open Bob in Safari, tap Share, then Add to Home Screen. Open Bob from the new icon. **Android or PC:** use Chrome or Edge.
-4. Go to Memory → Reminders on your phone → **Send reminders to this phone**, and allow notifications. Then press **Send a test**.
+4. Go to Tools → Notifications → **Turn on notifications**, and allow them. Then press **Send a test**.
 5. Say "remind me to test Bob in 3 minutes", then close Bob completely. The reminder should pop up.
 
 ## Tests

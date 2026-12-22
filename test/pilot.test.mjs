@@ -73,7 +73,7 @@ test('Calendar-only OAuth uses the same callback and succeeds without Gmail perm
   assert.equal(url.searchParams.get('redirect_uri'), origin + '/auth/callback');
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   const scope = url.searchParams.get('scope');
-  assert.match(scope, /calendar\.events\.owned/);
+  assert.match(scope, /auth\/calendar\.events( |$)/);
   assert.doesNotMatch(scope, /gmail/);
   context.mock.method(globalThis, 'fetch', async () => Response.json({ access_token: 'test-token', expires_in: 3600, scope }));
   assert.equal((await exchangeCode(origin, 'code', 'verifier', 'calendar')).value, 'test-token');

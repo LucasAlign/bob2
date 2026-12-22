@@ -99,7 +99,7 @@ test('Outlook on the computer: agreed to there, then searched, read, answered, a
   const asked = await post('mail-accounts/outlook-pc');
   assert.equal(asked.body.computer, 'GARY-PC');
   assert.deepEqual(await result(asked.body.id), { connected: 'gary@sbra.example' });
-  assert.deepEqual((await status()).otherMail.map(({ provider, email, write }) => ({ provider, email, write })), [{ provider: 'outlook-pc', email: 'gary@sbra.example', write: true }]);
+  assert.deepEqual((await status()).otherMail.map(({ provider, email, readOnly }) => ({ provider, email, readOnly })), [{ provider: 'outlook-pc', email: 'gary@sbra.example', readOnly: undefined }]);
   const other = await newPerson();
   assert.deepEqual((await status(other)).otherMail, [], 'nobody else sees it');
 
@@ -121,7 +121,9 @@ test('Outlook on the computer: agreed to there, then searched, read, answered, a
   assert.deepEqual((await post('mail/modify', { id, add: ['STARRED'] })).body, { id, unread: true, starred: true, inInbox: true });
   answers['mail-send'] = () => ({ mail: { sent: true, waiting: true } });
   const prepared = await post('prepare-email', { recipient: 'dana@sbra.example', mailbox: opened.body.account, replyTo: id });
-  const sent = await post('commit', { id: prepared.body.id, subject: 'Re: Roof estimate', body: 'Yes please.', send: true });
+  const question = await post('commit', { id: prepared.body.id, subject: 'Re: Roof estimate', body: 'Yes please.', send: true });
+  assert.notEqual(jobs.at(-1).action, 'mail-send', 'nothing is sent before the person approves it');
+  const sent = await post('approvals/approve', { id: question.body.approval.id });
   assert.equal(sent.body.sent, true);
   assert.match(sent.body.note, /Outbox/);
   assert.deepEqual([jobs.at(-1).action, jobs.at(-1).mail.recipient, jobs.at(-1).mail.body, jobs.at(-1).mail.replyTo], ['mail-send', 'dana@sbra.example', 'Yes please.', ref]);
@@ -182,6 +184,57 @@ test('the real helper script searches a pretend Outlook', { skip: noPwsh }, asyn
   assert.equal(readFileSync(env.FAKE_OPENED, 'utf8').trim(), 'Roof estimate');
   const boss = roof.items[0].id.replace('A'.repeat(40), 'E'.repeat(40));
   assert.match((await post('mail/message', { id: boss })).body.error, /isn’t there any more/, 'an id from another mailbox is refused on the computer');
+});
+
+test('deleting, sending, and events with guests reach Outlook only after a Yes in Bob', { skip: noPwsh }, async context => {
+  const { dir, origin, post, status, result } = await startBob(context);
+  const env = fakeOutlook(context, dir, origin, (await post('pair')).body.code, 'Yes');
+  await untilOnline(status);
+  await result((await post('mail-accounts/outlook-pc')).body.id);
+  const changes = () => existsSync(env.FAKE_CHANGES) ? readFileSync(env.FAKE_CHANGES, 'utf8').trim().split(/\r?\n/) : [];
+  const search = async () => (await post('find/online', { plan: { terms: ['roof'] } })).body.sources.mail.items;
+  const timeZone = 'America/New_York';
+  // Asks, checks that nothing happened yet, and then says Yes.
+  const approve = async (path, body, title) => {
+    const before = changes().length;
+    const asked = await post(path, { timeZone, ...body });
+    assert.match(asked.body.approval?.title ?? JSON.stringify(asked.body), title);
+    assert.equal(changes().length, before);
+    const done = await post('approvals/approve', { id: asked.body.approval.id });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal((await post('approvals/approve', { id: asked.body.approval.id })).status, 409, 'a Yes works once');
+    return done.body;
+  };
+
+  const [roof, notes] = await search();
+  const trashed = await approve('mail/trash', { ids: [roof.id, notes.id] }, /Delete these 2 emails/);
+  assert.equal(trashed.trashed, 2);
+  assert.equal((await search()).length, 0);
+  const restored = (await post('mail/organize', { items: trashed.items.map(row => ({ id: row.id, op: 'restore' })) })).body.items;
+  assert.equal(restored.length, 2);
+  const [filed] = (await post('mail/organize', { items: [{ id: restored[0].id, op: 'move', folderName: 'Archive' }] })).body.items;
+  const [back] = (await post('mail/organize', { items: [{ id: filed.id, ...filed.undo }] })).body.items;
+  assert.equal((await post('mail/message', { id: back.id })).body.inInbox, true);
+
+  const prepared = await post('prepare-email', { recipient: 'dana@sbra.example', replyTo: back.id });
+  const mail = await approve('commit', { id: prepared.body.id, subject: 'Re: Roof estimate', body: 'Yes please.', send: true }, /Send/);
+  assert.equal(mail.sent, true);
+  assert.equal(changes().filter(line => line.startsWith('send|Re: Roof estimate|dana@sbra.example|')).length, 1);
+
+  const calendar = async () => (await post('brief', { period: 'home', timeZone })).body.events;
+  const find = async title => (await calendar()).find(event => event.title === title);
+  const dentist = await find('Dentist');
+  const start = Date.parse(dentist.dateTime) + 7200000;
+  const times = { dateTime: new Date(start).toISOString(), endDateTime: new Date(start + 3600000).toISOString() };
+  const moved = await post('calendar/save', { ...dentist, ...times, move: true, timeZone });
+  assert.equal(moved.body.event?.dateTime, times.dateTime, JSON.stringify(moved.body));
+  await approve('calendar/save', { title: 'Party', notes: '', location: '', color: 'sky', ...times, guests: ['pat@x.example'] }, /invite the guests/);
+  assert.match(changes().at(-1), /^send\|Party/);
+  await approve('calendar/respond', { id: (await find('Board meeting')).id, answer: 'accepted' }, /Answer “Yes”/);
+  await approve('calendar/delete', { id: (await find('Walk')).id }, /Delete “Walk/);
+  await approve('calendar/delete', { id: (await find('Walk')).series }, /Delete every “Walk”/);
+  await approve('calendar/delete', { id: (await find('Dentist')).id }, /Delete “Dentist”/);
+  assert.equal(await find('Dentist'), undefined);
 });
 
 test('the real helper script reads nothing when the person says No', { skip: noPwsh }, async context => {

@@ -1,7 +1,9 @@
-const calendarScopes = [
-  'https://www.googleapis.com/auth/calendar.events.freebusy',
-  'https://www.googleapis.com/auth/calendar.events.owned',
-];
+// Read and change events on every calendar the person can use, see which calendars those are, and see when people are free.
+export const calendarScope = 'https://www.googleapis.com/auth/calendar.events';
+const calendarListScope = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+const calendarScopes = ['https://www.googleapis.com/auth/calendar.events.freebusy', calendarListScope, calendarScope];
+// Read, organize, draft, send, and move to Trash. It can't erase email for good.
+export const mailScope = 'https://www.googleapis.com/auth/gmail.modify';
 
 export const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
@@ -9,9 +11,8 @@ const scopes = {
   // Sign in with Google only asks who the person is. Gmail, Calendar, and Drive are connected separately.
   signin: ['openid', 'email', 'profile'],
   calendar: calendarScopes,
-  combined: ['https://www.googleapis.com/auth/gmail.compose', ...calendarScopes],
-  // Modify lets Bob star, mark read, and archive. It cannot send or permanently delete.
-  mail: ['https://www.googleapis.com/auth/gmail.modify'],
+  combined: [mailScope, ...calendarScopes],
+  mail: [mailScope],
   drive: ['https://www.googleapis.com/auth/drive.metadata.readonly'],
 };
 const scopesFor = service => scopes[service] ?? scopes.combined;
@@ -34,7 +35,7 @@ async function googleRequest(url, options) {
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  return response.status === 204 ? {} : response.json();
 }
 
 export async function exchangeCode(origin, code, verifier, service) {
@@ -49,7 +50,7 @@ export async function exchangeCode(origin, code, verifier, service) {
   if (!scopesFor(service).every(scope => token.scope?.split(' ').includes(scope))) {
     throw new Error('Approve the requested Google permissions to connect.');
   }
-  return { value: token.access_token, expires: Date.now() + Number(token.expires_in) * 1000, refresh: token.refresh_token || undefined };
+  return { value: token.access_token, expires: Date.now() + Number(token.expires_in) * 1000, refresh: token.refresh_token || undefined, scope: token.scope };
 }
 
 // The ID token comes straight from Google's token endpoint over TLS, so its claims can be read directly.
@@ -74,7 +75,7 @@ export async function refreshAccess(token) {
       refresh_token: token.refresh, grant_type: 'refresh_token',
     }),
   });
-  return { value: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token || token.refresh };
+  return { value: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token || token.refresh, scope: result.scope || token.scope };
 }
 
 function post(url, token, payload) {
@@ -103,12 +104,15 @@ export function findSlots({ now, end, timeZone, busy }) {
   return slots;
 }
 
-export async function availability({ token, recipient, timeZone, demo }) {
+export async function availability({ token, recipient, timeZone, demo, busy: otherBusy = [] }) {
   const now = Date.now();
   const end = now + 7 * 86400000;
   let busy = [];
   let kind = 'demo';
-  if (!demo) {
+  if (!demo && !token) {
+    busy = otherBusy;
+    kind = 'own';
+  } else if (!demo) {
     const query = {
       timeMin: new Date(now).toISOString(), timeMax: new Date(end).toISOString(),
     };
@@ -124,13 +128,13 @@ export async function availability({ token, recipient, timeZone, demo }) {
     const client = response.calendars?.[recipient];
     if (!own || own.errors?.length || !Array.isArray(own.busy)) throw new Error('Your primary calendar could not be checked.');
     const shared = client && ownId !== recipient && !client.errors?.length && Array.isArray(client.busy);
-    busy = [...own.busy, ...(shared ? client.busy : [])];
+    busy = [...own.busy, ...otherBusy, ...(shared ? client.busy : [])];
     kind = shared ? 'mutual' : 'own';
   }
   return { slots: findSlots({ now, end, timeZone, busy }), kind };
 }
 
-export function draftMessage({ recipient, subject, body, inReplyTo, references }) {
+export function draftMessage({ recipient, cc = [], bcc = [], subject, body, inReplyTo, references }) {
   const words = [];
   let chunk = '';
   for (const character of subject) {
@@ -144,7 +148,7 @@ export function draftMessage({ recipient, subject, body, inReplyTo, references }
   const encodedSubject = words.map(word => '=?UTF-8?B?' + Buffer.from(word).toString('base64') + '?=').join('\r\n ');
   const encodedBody = Buffer.from(body.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '';
   return Buffer.from([
-    'To: ' + recipient, 'Subject: ' + encodedSubject,
+    'To: ' + recipient, ...(cc.length ? ['Cc: ' + cc.join(', ')] : []), ...(bcc.length ? ['Bcc: ' + bcc.join(', ')] : []), 'Subject: ' + encodedSubject,
     ...(inReplyTo ? ['In-Reply-To: ' + inReplyTo, 'References: ' + (references ? references + ' ' : '') + inReplyTo] : []), 'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', encodedBody,
   ].join('\r\n')).toString('base64url');
@@ -181,6 +185,13 @@ function bodyText(part) {
   return '';
 }
 
+// Files attached to an email: what they are called and where to fetch them.
+function attachedFiles(part, found = []) {
+  if (part?.filename && part.body?.attachmentId) found.push({ ref: part.partId, name: part.filename.slice(0, 200), type: part.mimeType, size: part.body.size ?? 0, fetch: part.body.attachmentId });
+  for (const child of part?.parts ?? []) attachedFiles(child, found);
+  return found;
+}
+
 export function emailAddress(header = '') {
   return header.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1] ?? header.match(/[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/)?.[0] ?? '';
 }
@@ -194,14 +205,25 @@ export async function readMessage(token, id) {
   return {
     id: message.id, threadId: message.threadId,
     subject: (headers.get('subject') || '(No subject)').slice(0, 300),
-    from: (headers.get('from') || '').slice(0, 300), to: (headers.get('to') || '').slice(0, 500),
+    from: (headers.get('from') || '').slice(0, 300), to: (headers.get('to') || '').slice(0, 2000), cc: (headers.get('cc') || '').slice(0, 2000), me: emailAddress(headers.get('delivered-to')),
     date: Number(message.internalDate) || 0,
     messageId: (headers.get('message-id') || '').replace(/[\r\n]/g, '').slice(0, 500),
     references: (headers.get('references') || '').replace(/[\r\n]/g, ' ').slice(0, 2000),
     body: bodyText(message.payload).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 20000),
+    attachments: attachedFiles(message.payload).slice(0, 30).map(({ ref, name, type, size }) => ({ ref, name, type, size })),
     unread: labels.includes('UNREAD'), starred: labels.includes('STARRED'), inInbox: labels.includes('INBOX'),
     url: 'https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(message.threadId || message.id),
   };
+}
+
+// Unread inbox email from the last two days that isn't `known` yet, for sorting. Gmail's own Promotions and
+// Social tabs are included: those are the easy ones to skip.
+export async function unreadMail(token, known, limit) {
+  const url = new URL(messageBase.replace(/\/$/, ''));
+  url.search = new URLSearchParams({ q: 'in:inbox is:unread newer_than:2d', maxResults: '50', fields: 'messages(id)' });
+  const { messages = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  const fresh = messages.filter(({ id }) => !known(id)).slice(0, limit);
+  return Promise.all(fresh.map(({ id }) => readMessage(token, id)));
 }
 
 const allowedLabels = new Set(['STARRED', 'UNREAD', 'INBOX', 'IMPORTANT']);
@@ -212,6 +234,55 @@ export async function modifyMessage(token, id, add = [], remove = []) {
   const result = await post(messageBase + encodeURIComponent(id) + '/modify', token, { addLabelIds, removeLabelIds });
   const labels = result.labelIds ?? [];
   return { unread: labels.includes('UNREAD'), starred: labels.includes('STARRED'), inInbox: labels.includes('INBOX') };
+}
+
+export async function readAttachment(token, id, ref) {
+  const url = new URL(messageBase + encodeURIComponent(id));
+  url.searchParams.set('format', 'full');
+  const headers = { Authorization: 'Bearer ' + token };
+  // Google gives attachments a new id on every read, so it is looked up here.
+  const file = attachedFiles((await googleRequest(url, { headers })).payload).find(row => row.ref === ref);
+  if (!file) throw Object.assign(new Error('That file is no longer there.'), { status: 404 });
+  const { data } = await googleRequest(messageBase + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(file.fetch), { headers });
+  return { name: file.name, content: Buffer.from(data ?? '', 'base64url') };
+}
+
+// Subject, sender, and date only: enough to name an email in a question.
+export async function peekMessage(token, id) {
+  const url = new URL(messageBase + encodeURIComponent(id));
+  url.search = new URLSearchParams([['format', 'metadata'], ['metadataHeaders', 'Subject'], ['metadataHeaders', 'From']]);
+  const message = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  const header = name => message.payload?.headers?.find(row => row.name.toLowerCase() === name)?.value ?? '';
+  return { id, title: header('subject').slice(0, 250) || '(No subject)', detail: header('from').slice(0, 250), date: Number(message.internalDate) || 0 };
+}
+
+export const trashMessage = (token, id) => post(messageBase + encodeURIComponent(id) + '/trash', token, {}).then(() => ({ id }));
+
+// Out of Trash (or spam) and back in the inbox.
+export async function restoreMessage(token, id) {
+  await post(messageBase + encodeURIComponent(id) + '/untrash', token, {});
+  await post(messageBase + encodeURIComponent(id) + '/modify', token, { addLabelIds: ['INBOX'], removeLabelIds: ['SPAM'] });
+  return { id };
+}
+
+// Gmail's folders are labels.
+export async function mailFolders(token) {
+  const { labels = [] } = await googleRequest('https://gmail.googleapis.com/gmail/v1/users/me/labels', { headers: { Authorization: 'Bearer ' + token } });
+  return labels.filter(label => label.type === 'user').map(({ id, name }) => ({ id, name }));
+}
+
+// Puts an email in a folder: 'spam', 'inbox', or a label id. `back` undoes it: "<label to add>|<label to remove>".
+export async function moveMessage(token, id, folder) {
+  let addLabelIds = [];
+  let removeLabelIds = [];
+  if (folder.includes('|')) [addLabelIds, removeLabelIds] = folder.split('|').map(label => label ? [label] : []);
+  else if (folder === 'inbox') { addLabelIds = ['INBOX']; removeLabelIds = ['SPAM']; }
+  else { addLabelIds = [folder === 'spam' ? 'SPAM' : folder]; removeLabelIds = ['INBOX']; }
+  const url = new URL(messageBase + encodeURIComponent(id));
+  url.search = new URLSearchParams({ format: 'minimal', fields: 'labelIds' });
+  const before = (await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } })).labelIds ?? [];
+  await post(messageBase + encodeURIComponent(id) + '/modify', token, { addLabelIds, removeLabelIds });
+  return { id, back: (removeLabelIds.find(label => before.includes(label)) ?? '') + '|' + (addLabelIds.find(label => !before.includes(label)) ?? '') };
 }
 
 export async function searchMail(token, query, inbox = false) {
@@ -289,58 +360,151 @@ export function calendarWindow(period, timeZone, now = Date.now(), anchor, lengt
   return { start, end };
 }
 
-export async function calendarBrief({ period, timeZone, token, demo, anchor, length = 30, localEvents = [] }) {
-  const { start, end } = calendarWindow(period, timeZone, Date.now(), anchor, length);
-  if (demo) {
-    const bounds = event => event.date
-      ? [calendarWindow('home', timeZone, start, event.date).start, calendarWindow('home', timeZone, start, event.endDate).start]
-      : [Date.parse(event.dateTime), Date.parse(event.endDateTime)];
-    const matching = localEvents.map(event => ({ event, times: bounds(event) }))
-      .filter(({ times }) => times[0] < end && times[1] > start).sort((a, b) => a.times[0] - b.times[0]).map(({ event }) => event);
-    return period === 'next' ? matching.slice(0, 3) : matching;
-  }
+// When an event starts, for putting all-day and timed events in order.
+export const eventStart = (event, timeZone) => event.date ? calendarWindow('home', timeZone, Date.now(), event.date).start : Date.parse(event.dateTime);
+const eventEnd = (event, timeZone) => event.date ? calendarWindow('home', timeZone, Date.now(), event.endDate).start : Date.parse(event.endDateTime);
+
+// The events for a period from a list of events (the demo calendar, or everything read from the connected ones).
+export function eventsIn({ start, end, timeZone, events, limit = Infinity }) {
+  return events.map(event => ({ event, start: eventStart(event, timeZone), end: eventEnd(event, timeZone) }))
+    .filter(row => row.start < end && row.end > start).sort((a, b) => a.start - b.start).slice(0, limit).map(row => row.event);
+}
+
+// Timed events on the main calendar that start between two moments, for "starting soon" alerts.
+export async function eventsStarting(token, from, to) {
   const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
-  url.search = new URLSearchParams({
-    timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), timeZone,
-    singleEvents: 'true', orderBy: 'startTime', maxResults: period === 'home' ? '250' : period === 'next' ? '3' : '10',
-    fields: period === 'home' ? 'nextPageToken,items(id,etag,summary,start,end,description,location,colorId,locked,eventType,organizer(self))' : 'items(summary,start,end)',
-  });
-  const items = [];
-  let pageToken;
-  do {
-    if (pageToken) url.searchParams.set('pageToken', pageToken);
-    const result = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
-    items.push(...(result.items ?? []));
-    pageToken = result.nextPageToken;
-  } while (period === 'home' && pageToken);
-  return items.filter(item => item.start?.date || item.start?.dateTime).map(normalizeEvent);
+  url.search = new URLSearchParams({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(),
+    singleEvents: 'true', orderBy: 'startTime', maxResults: '20', fields: 'items(id,summary,start,location,attendees(self,responseStatus))' });
+  const { items = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  return items.filter(item => item.start?.dateTime && !item.attendees?.some(guest => guest.self && guest.responseStatus === 'declined'))
+    .map(item => ({ id: item.id, title: item.summary || 'Untitled event', start: item.start.dateTime, location: item.location || '' }));
 }
 
 const eventColors = { grape: '3', mint: '2', sky: '9', amber: '6', rose: '4' };
+const calendarsUrl = 'https://www.googleapis.com/calendar/v3/calendars/';
 
-function normalizeEvent(item) {
+// Events on the main calendar keep Google's own id. Others carry their calendar: g.<calendar>.<event>
+const eventRef = (calendar, id) => calendar === 'primary' ? id : 'g.' + Buffer.from(calendar).toString('base64url') + '.' + id;
+function parseEventRef(ref) {
+  const [mark, calendar, id] = String(ref).split('.');
+  return mark === 'g' && calendar ? { calendar: Buffer.from(calendar, 'base64url').toString('utf8'), id: id ?? '' } : { calendar: 'primary', id: String(ref) };
+}
+
+function normalizeEvent(item, { ref = 'primary', name, writable = true } = {}) {
+  const guests = (item.attendees ?? []).filter(row => !row.resource);
+  const invited = Boolean(guests.some(row => row.self) && !item.organizer?.self);
+  const plain = !item.eventType || item.eventType === 'default';
   return {
-    id: item.id, version: item.etag, title: item.summary?.slice(0, 180) || 'Untitled event',
+    id: eventRef(ref, item.id), version: item.etag, title: item.summary?.slice(0, 180) || 'Untitled event',
     notes: item.description, location: item.location,
     color: Object.keys(eventColors).find(key => eventColors[key] === item.colorId) ?? 'grape',
-    editable: Boolean(item.organizer?.self && !item.locked && (!item.eventType || item.eventType === 'default')),
+    editable: Boolean(writable && item.organizer?.self && !item.locked && plain),
+    removable: Boolean(writable && !item.locked && plain),
     dateTime: item.start.dateTime, date: item.start.date, endDateTime: item.end?.dateTime, endDate: item.end?.date,
+    ...(name ? { calendar: name } : {}),
+    guests: guests.filter(row => !row.self && row.email).slice(0, 200).map(row => ({ email: row.email, name: row.displayName ?? '', response: row.responseStatus ?? '' })),
+    ...(invited ? { invited, organizer: item.organizer?.displayName || item.organizer?.email || '', response: guests.find(row => row.self)?.responseStatus ?? '' } : {}),
+    repeats: Boolean(item.recurringEventId || item.recurrence), ...(item.recurringEventId ? { series: eventRef(ref, item.recurringEventId) } : {}), uid: item.iCalUID,
   };
 }
 
-export async function writeCalendarEvent(token, event, timeZone, move = false) {
-  const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events' + (event.id ? '/' + encodeURIComponent(event.id) : ''));
-  url.searchParams.set('sendUpdates', 'none');
+export async function writeCalendarEvent(token, event, timeZone, move = false, attendees) {
+  const { calendar, id } = event.id ? parseEventRef(event.id) : { calendar: event.calendar || 'primary', id: '' };
+  const url = new URL(calendarsUrl + encodeURIComponent(calendar) + '/events' + (id ? '/' + encodeURIComponent(id) : ''));
+  // Guests hear about it only when the person approved that (see approvals.mjs).
+  url.searchParams.set('sendUpdates', event.notify ? 'all' : 'none');
   const payload = {
     ...(move ? {} : { summary: event.title, description: event.notes, location: event.location,
-      ...(event.color ? { colorId: eventColors[event.color] } : {}) }),
-    start: event.date ? { date: event.date } : { dateTime: event.dateTime, timeZone },
-    end: event.date ? { date: event.endDate } : { dateTime: event.endDateTime, timeZone },
+      ...(event.color ? { colorId: eventColors[event.color] } : {}), ...(attendees ? { attendees } : {}) }),
+    // Patching merges, so switching between all-day and timed has to clear the other kind of date.
+    start: event.date ? { date: event.date, ...(id && !move ? { dateTime: null } : {}) } : { dateTime: event.dateTime, timeZone, ...(id && !move ? { date: null } : {}) },
+    end: event.date ? { date: event.endDate, ...(id && !move ? { dateTime: null } : {}) } : { dateTime: event.endDateTime, timeZone, ...(id && !move ? { date: null } : {}) },
   };
   const result = await googleRequest(url, {
-    method: event.id ? 'PATCH' : 'POST',
+    method: id ? 'PATCH' : 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(event.version ? { 'If-Match': event.version } : {}) },
     body: JSON.stringify(payload),
   });
-  return normalizeEvent(result);
+  return normalizeEvent(result, { ref: calendar });
+}
+
+// Google Calendar behind the same methods as the other calendars (see outlook-calendar.mjs).
+export function googleCalendar({ value: token, scope = '' }) {
+  const headers = { Authorization: 'Bearer ' + token };
+  const main = { ref: 'primary', name: 'Google Calendar', writable: true, main: true };
+  // Sign-ins from before Bob asked for the calendar list only reach the main calendar.
+  async function calendars() {
+    if (!String(scope).split(' ').includes(calendarListScope)) return [main];
+    const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList');
+    url.search = new URLSearchParams({ minAccessRole: 'reader', maxResults: '100', fields: 'items(id,summary,summaryOverride,primary,selected,accessRole)' });
+    const { items = [] } = await googleRequest(url, { headers });
+    const rows = items.filter(row => row.primary || row.selected).slice(0, 15).map(row => ({ ref: row.primary ? 'primary' : row.id,
+      name: row.primary ? main.name : (row.summaryOverride || row.summary || 'Calendar').slice(0, 80), writable: ['owner', 'writer'].includes(row.accessRole), main: Boolean(row.primary) }));
+    return rows.some(row => row.main) ? rows : [main, ...rows];
+  }
+  async function eventsOn(calendar, start, end) {
+    const url = new URL(calendarsUrl + encodeURIComponent(calendar.ref) + '/events');
+    url.search = new URLSearchParams({
+      timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250',
+      fields: 'nextPageToken,items(id,iCalUID,etag,status,transparency,summary,start,end,description,location,colorId,locked,eventType,recurringEventId,organizer,attendees(email,displayName,self,resource,responseStatus))',
+    });
+    const items = [];
+    do {
+      const result = await googleRequest(url, { headers });
+      items.push(...(result.items ?? []));
+      if (!result.nextPageToken) break;
+      url.searchParams.set('pageToken', result.nextPageToken);
+    } while (items.length < 2000);
+    return items.filter(item => item.start?.date || item.start?.dateTime)
+      .map(item => ({ ...normalizeEvent(item, calendar), ...(item.transparency === 'transparent' ? { free: true } : {}) }));
+  }
+  const raw = ref => {
+    const { calendar, id } = parseEventRef(ref);
+    return googleRequest(calendarsUrl + encodeURIComponent(calendar) + '/events/' + encodeURIComponent(id), { headers });
+  };
+  const gone = item => { if (item.status === 'cancelled') throw Object.assign(new Error('That event is no longer there.'), { status: 404 }); return item; };
+  return {
+    calendars: async () => (await calendars()).filter(row => row.writable).map(row => ({ id: row.main ? '' : row.ref, name: row.name })),
+    async events({ start, end }) {
+      const list = await calendars();
+      const results = await Promise.allSettled(list.map(calendar => eventsOn(calendar, start, end)));
+      // One shared calendar that can't be read shouldn't hide the rest, but the main one must work.
+      const failed = results.find((result, index) => result.status === 'rejected' && (list[index].main || result.reason.status === 401));
+      if (failed) throw failed.reason;
+      return results.flatMap(result => result.value ?? []);
+    },
+    async get(ref) {
+      const { calendar } = parseEventRef(ref);
+      const [item, list] = await Promise.all([raw(ref), calendar === 'primary' ? [main] : calendars()]);
+      return normalizeEvent(gone(item), list.find(row => row.ref === calendar) ?? { ref: calendar });
+    },
+    async save(event, { move = false, timeZone } = {}) {
+      let attendees;
+      if (!move && event.guests) {
+        // Keep what Google knows about people already invited, such as their answers.
+        const known = event.id ? (await raw(event.id)).attendees ?? [] : [];
+        const wanted = event.guests.map(guest => guest.email.toLowerCase());
+        const kept = known.filter(row => row.self || row.resource || wanted.includes(row.email?.toLowerCase()));
+        const added = wanted.filter(email => !known.some(row => row.email?.toLowerCase() === email)).map(email => ({ email }));
+        if (added.length || kept.length !== known.length) attendees = [...kept, ...added];
+      }
+      return writeCalendarEvent(token, event, timeZone, move, attendees);
+    },
+    async remove(ref, version, { notify = false } = {}) {
+      const { calendar, id } = parseEventRef(ref);
+      const url = new URL(calendarsUrl + encodeURIComponent(calendar) + '/events/' + encodeURIComponent(id));
+      url.searchParams.set('sendUpdates', notify ? 'all' : 'none');
+      await googleRequest(url, { method: 'DELETE', headers: { ...headers, ...(version ? { 'If-Match': version } : {}) } });
+    },
+    async respond(ref, answer) {
+      const item = gone(await raw(ref));
+      if (!item.attendees?.some(row => row.self)) throw Object.assign(new Error('You aren’t invited to that event.'), { status: 409 });
+      const { calendar, id } = parseEventRef(ref);
+      const result = await googleRequest(calendarsUrl + encodeURIComponent(calendar) + '/events/' + encodeURIComponent(id) + '?sendUpdates=all', {
+        method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': item.etag },
+        body: JSON.stringify({ attendees: item.attendees.map(row => row.self ? { ...row, responseStatus: answer } : row) }),
+      });
+      return normalizeEvent(result, { ref: calendar });
+    },
+  };
 }
