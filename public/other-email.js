@@ -32,6 +32,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
   const dialog = $('mail-dialog');
   let provider = null;
   let microsoftReady = false;
+  let pcConnected = false;
   let admin = false;
 
   function show(step) {
@@ -91,6 +92,13 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     finally { $('outlook-pc').disabled = false; }
   }
   $('outlook-pc').addEventListener('click', connectPc);
+  // Asked for in the conversation, such as "connect to Outlook".
+  window.addEventListener('bob:outlook', event => {
+    $('other-mail-title').scrollIntoView({ block: 'start' });
+    if (pcConnected) $('other-mail-status').textContent = 'Outlook on your computer is already connected. Try: “What’s new in my email?”';
+    else if (microsoftReady && !event.detail.computer) $('other-mail-status').textContent = 'Press “Use Outlook on my computer” for the Outlook program on a PC, or “Connect Outlook” to sign in with Microsoft.';
+    else connectPc();
+  });
 
   for (const button of document.querySelectorAll('.mail-provider')) button.addEventListener('click', () => choose(button.dataset.provider));
   $('mail-cancel').addEventListener('click', () => dialog.close());
@@ -125,6 +133,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     helperReady() { if (afterHelper) return connectPc(); },
     render(state) {
       microsoftReady = Boolean(state.microsoftConfigured);
+      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc');
       admin = Boolean(state.account?.admin);
       $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
         const item = document.createElement('li');

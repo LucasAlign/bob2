@@ -5,6 +5,21 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+const { intentFor } = await import('../public/everyday.js');
+
+test('asking for Outlook in the conversation starts connecting it', () => {
+  for (const words of ['connect to outlook', 'can you connect to my outlook?', 'Connect Bob to Outlook', 'I want you to connect to my work Outlook email']) {
+    assert.deepEqual(intentFor(words), { kind: 'outlook', computer: false }, words);
+  }
+  for (const words of ['connect to outlook on my computer', 'use Gary’s Outlook on this PC', 'link outlook 2019', "access gary's outlook on his laptop"]) {
+    assert.deepEqual(intentFor(words), { kind: 'outlook', computer: true }, words);
+  }
+  assert.deepEqual(intentFor('connect my yahoo mail'), { kind: 'view', view: 'connections' });
+  assert.notEqual(intentFor('check my outlook').kind, 'outlook');
+  assert.notEqual(intentFor('add the outlook for sales to my notes').kind, 'outlook');
+});
+
 async function startBob(context) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-outlook-pc-'));
   const port = 6400 + Math.floor(Math.random() * 1500);
@@ -173,7 +188,7 @@ test('the real helper script reads nothing when the person says No', { skip: noP
 });
 
 test('the real helper script says what really went wrong instead of asking for a permission nobody can see', { skip: noPwsh, concurrency: true }, async context => {
-  await Promise.all([['80080005', /Run as administrator/], ['80004004', /press Allow/], ['80070057', /No question is waiting there\. Windows said: Pretend failure \(80070057, line \d+\)/], ['80010001', null]].map(async ([fail, message]) => {
+  await Promise.all([['80080005', /Run as administrator/], ['80040154', /Quick Repair/], ['80004004', /press Allow/], ['80070057', /No question is waiting there\. Windows said: Pretend failure \(80070057, line \d+\)/], ['80010001', null]].map(async ([fail, message]) => {
     const { dir, origin, post, status, result } = await startBob(context);
     fakeOutlook(context, dir, origin, (await post('pair')).body.code, 'Yes', fail);
     await untilOnline(status);

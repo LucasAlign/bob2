@@ -16,7 +16,9 @@ const reasons = {
   'outlook-closed': 'Bob couldn’t reach Outlook on your computer. Open Outlook there, then try again.',
   'outlook-empty': 'Outlook on that computer has no email account set up yet.',
   'outlook-blocked': 'Outlook on your computer refused to let Bob read the email. Try again, and if Outlook asks about a program accessing email, press Allow.',
-  'outlook-unreachable': 'Windows couldn’t connect Bob to Outlook on that computer. Close Outlook and the black Bob window. Open both again the normal way, not with “Run as administrator”, then try again.',
+  'outlook-unreachable': 'Windows couldn’t connect Bob to Outlook on that computer. Outlook may be stuck, or was opened with “Run as administrator”. Close Outlook, restart the computer, open Outlook the normal way, open “Bob helper setup” again, then try again.',
+  'outlook-admin': 'The black Bob window was opened with “Run as administrator”, and Outlook won’t talk to it that way. Close it, open “Bob helper setup” with a normal double-click, then try again.',
+  'outlook-repair': 'Outlook isn’t fully set up in Windows on that computer. Open Outlook, then try again. If that doesn’t help, repair Office: Windows Settings, Apps, Microsoft Office, Modify, Quick Repair.',
   'outlook-busy': 'Outlook on your computer is busy, or a window in it is waiting for an answer. Click Outlook there, close any small windows, then try again.',
   'outlook-error': 'Something went wrong reading Outlook on your computer. No question is waiting there.',
 };

@@ -212,6 +212,8 @@ function Open-SelectedFile([string]$Id) {
 
 function New-OutlookApp {
     if (![Type]::GetTypeFromProgID('Outlook.Application')) { throw 'outlook-missing' }
+    # Prefer the Outlook that is already open: that also works when Windows can't start a new one for Bob.
+    try { return [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { }
     return New-Object -ComObject Outlook.Application
 }
 
@@ -226,6 +228,11 @@ function Open-OutlookSession {
 
 # The Windows error number behind a failed Outlook call, such as 80080005.
 function Get-ErrorNumber($Failure) { return '{0:X8}' -f $Failure.Exception.GetBaseException().HResult }
+
+function Test-Administrator {
+    try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    catch { return $false }
+}
 
 function Test-OutlookBusy($Failure) { return @('80010001', '8001010A') -contains (Get-ErrorNumber $Failure) }
 
@@ -245,9 +252,11 @@ function Get-OutlookReason($Failure) {
     if ($Failure.Exception.Message -match '^(?:mail|outlook)-[a-z]+$') { return $Failure.Exception.Message }
     switch (Get-ErrorNumber $Failure) {
         '80004004' { return 'outlook-blocked' }
-        '80040154' { return 'outlook-missing' }
-        '80080005' { return 'outlook-unreachable' }
-        '80070005' { return 'outlook-unreachable' }
+        '80040154' { return 'outlook-repair' }
+        { @('80080005', '80070005') -contains $_ } {
+            if (Test-Administrator) { return 'outlook-admin' }
+            return 'outlook-unreachable'
+        }
         { @('80010001', '8001010A') -contains $_ } { return 'outlook-busy' }
     }
     return 'outlook-error'
