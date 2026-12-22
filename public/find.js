@@ -127,9 +127,11 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     if (sources.pc === 'none') list.push(['Your computer isn’t connected, so I didn’t look at your files.', 'Connect my computer']);
     if (sources.pc === 'outdated') list.push(['Your computer helper is out of date, so I could only match file names.', 'Update the helper']);
     if (sources.mail === 'none') list.push(['Your email isn’t connected, so I didn’t look there.', 'Connect my email']);
+    if (sources.mailNote) list.push([sources.mailNote]);
     return list.map(([text, label]) => {
       const note = make('p', text + ' ');
       note.className = 'find-note';
+      if (!label) return note;
       const helper = label !== 'Connect my email';
       note.append(button(label, () => helper ? window.dispatchEvent(new Event('bob:helper')) : openView('connections')));
       return note;
@@ -202,6 +204,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
         try {
           const { sources: online } = await api('find/online', { plan: { ...plan, source: plan.source === 'any' ? 'any' : plan.source }, demo });
           if (online.mail?.connected === false) sources.mail = 'none';
+          else if (online.mail?.error) sources.mailNote = online.mail.error;
           for (const row of online.mail?.items ?? []) items.push({ ...row, source: 'email', trusted: !online.mail.demo });
           for (const row of online.drive?.items ?? []) items.push({ ...row, source: 'drive', preview: row.detail, detail: '', trusted: true });
         } catch { sources.mail = 'error'; }
@@ -251,6 +254,12 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       } catch (error) { showError(error); }
     }
 
+    // Outlook on the person's computer is read only in Bob, so the one thing to do is open it there.
+    const openThere = async () => {
+      status.textContent = 'Opening it on your computer…';
+      try { await api('mail/open', { id }); status.textContent = 'It’s open in Outlook on your computer. You can reply there.'; }
+      catch (error) { showError(error); }
+    };
     const reply = () => email({ recipient: message.address, subject: /^re:/i.test(message.subject) ? message.subject : 'Re: ' + message.subject, body: '',
       thread: { threadId: message.demo ? undefined : message.threadId, inReplyTo: message.messageId || undefined, references: message.references || undefined,
         mailbox: message.account, replyTo: message.account ? id : undefined } });
@@ -261,6 +270,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     const archive = () => change([], ['INBOX'], 'Moved out of your inbox. It’s still in All Mail.', 'Moved back to your inbox.');
 
     function draw() {
+      if (message.readOnly) { actions.replaceChildren(big('Open in Outlook to reply', openThere, true)); return; }
       actions.replaceChildren(
         big('Reply', reply, true), big('Forward', forward),
         big(state.starred ? '★ Starred' : '☆ Star', star),
@@ -277,11 +287,12 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     gmail.className = 'quiet button-link';
     view.append(subject, meta, body, actions, undo, ...(back ? [back] : []), ...(message.demo || !message.url ? [] : [gmail]));
     answer('Here’s the email. What would you like to do?', view);
-    if (voice) say('Here’s the email from ' + sender(message.from) + '. You can say reply, forward, star it, or mark it as read.');
+    if (voice) say('Here’s the email from ' + sender(message.from) + '. ' + (message.readOnly ? 'Say “open in Outlook” to answer it on your computer.' : 'You can say reply, forward, star it, or mark it as read.'));
     // Lets the person say "reply", "star it", or "mark it as read" while the email is open.
     setFollowUp(async spoken => {
       const words = spoken.toLowerCase();
       const keep = async action => { await action(); return 'keep'; };
+      if (message.readOnly) return /\b(?:outlook|reply|answer|respond|write back|forward|star|flag|archive|mark)\b/.test(words) ? keep(openThere) : false;
       if (/\b(?:reply|answer|respond|write back)\b/.test(words)) { reply(); return true; }
       if (/\bforward\b/.test(words)) { forward(); return true; }
       if (/\b(?:unstar|remove (?:the )?star)\b/.test(words)) return keep(() => state.starred ? star() : null);

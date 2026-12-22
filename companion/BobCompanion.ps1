@@ -7,6 +7,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Keep this file plain ASCII: Windows PowerShell misreads other characters in a downloaded script.
+$helperVersion = 5
+$arrow = ' ' + [char]0x203A + ' '
 $Server = $Server.TrimEnd('/')
 $uri = [Uri]$Server
 if (!$uri.IsAbsoluteUri -or $uri.AbsolutePath -ne '/' -or $uri.Query -or $uri.Fragment -or $uri.UserInfo -or
@@ -41,7 +44,7 @@ if ($Folder) {
 $root = $roots[0]
 
 function Invoke-Bob([string]$Path, [hashtable]$Data, [hashtable]$Headers = @{}) {
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress))
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress -Depth 5))
     Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 8 -MaximumRedirection 0
 }
 
@@ -203,15 +206,229 @@ function Open-SelectedFile([string]$Id) {
     throw 'File is outside the folders Bob can search.'
 }
 
+# ---------- Outlook on this computer (the classic desktop program) ----------
+# Read only: nothing here sends, changes, moves, or deletes an email. Nothing is read until the person at this
+# computer answers Yes to the question in Connect-Outlook, and then only from the mailboxes named in it.
+
+function New-OutlookApp {
+    if (![Type]::GetTypeFromProgID('Outlook.Application')) { throw 'outlook-missing' }
+    return New-Object -ComObject Outlook.Application
+}
+
+function Open-OutlookSession {
+    $app = New-OutlookApp
+    try {
+        $session = $app.GetNamespace('MAPI')
+        # Uses the normal Outlook profile and never shows a sign-in window.
+        $session.Logon('', '', $false, $false)
+        return $session
+    } catch { throw 'outlook-closed' }
+}
+
+function Get-ShortHash([string]$Value) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value))) -replace '-', '').Substring(0, 12).ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
+# The person's own accounts. Shared mailboxes and other people's folders are left out.
+function Get-OutlookMailboxes($Session) {
+    $seen = @{}
+    foreach ($account in $Session.Accounts) {
+        $store = $null
+        try { $store = $account.DeliveryStore } catch { }
+        if (!$store) { continue }
+        $key = Get-ShortHash $store.StoreID
+        if ($seen[$key]) { continue }
+        $seen[$key] = $true
+        [pscustomobject]@{ Key = $key; Address = [string]$account.SmtpAddress; Store = $store }
+    }
+}
+
+function Confirm-Outlook([string]$Message) {
+    # Yes/No, "No" preselected, on top of other windows. Closes by itself after two minutes, which counts as No.
+    return (New-Object -ComObject WScript.Shell).Popup($Message, 120, 'Bob', 4 + 32 + 256 + 4096 + 65536) -eq 6
+}
+
+# The answer is saved for this Windows user, this Bob account, and these mailboxes only.
+function Connect-Outlook([string]$Person) {
+    $mailboxes = @(Get-OutlookMailboxes (Open-OutlookSession))
+    if ($mailboxes.Count -eq 0) { throw 'outlook-empty' }
+    $names = ($mailboxes | ForEach-Object { '    ' + $_.Address }) -join "`n"
+    $question = "Let Bob read the email in Outlook on this computer?`n`n$names`n`n" +
+        "This is for the Bob account: $Person`n`n" +
+        "Bob can search and read these emails. It cannot send, change, or delete them. " +
+        "The emails Bob finds are sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
+        "You can stop this any time in Bob, under Connections."
+    if (!(Confirm-Outlook $question)) { throw 'mail-declined' }
+    New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
+    Set-Content -LiteralPath $consentPath -Value (@($token.Split('.')[0]) + @($mailboxes | ForEach-Object { $_.Key }))
+    return @($mailboxes | ForEach-Object { $_.Address })
+}
+
+function Get-AllowedMailboxes($Session) {
+    $saved = @()
+    if (Test-Path -LiteralPath $consentPath) { $saved = @(Get-Content -LiteralPath $consentPath) }
+    if ($saved.Count -lt 2 -or $saved[0] -ne $token.Split('.')[0]) { throw 'mail-consent' }
+    $allowed = @(Get-OutlookMailboxes $Session | Where-Object { $saved -contains $_.Key })
+    if ($allowed.Count -eq 0) { throw 'mail-consent' }
+    return $allowed
+}
+
+function Get-MailFilter([string[]]$Words, [string]$Person, [bool]$Sent, [string]$Since, [string]$Until, [bool]$Body, [string]$Mode) {
+    $mail = 'urn:schemas:httpmail:'
+    $parts = @()
+    if ($Mode -eq 'new') {
+        # Unread, or flagged for follow-up.
+        $parts += '("' + $mail + 'read" = 0 OR "http://schemas.microsoft.com/mapi/proptag/0x10900003" = 2)'
+    }
+    $any = @()
+    foreach ($word in $Words) {
+        foreach ($field in @('subject', 'fromname', 'fromemail', 'displayto')) { $any += '"' + $mail + $field + "`" LIKE '%$word%'" }
+        if ($Body) { $any += '"' + $mail + "textdescription`" ci_phrasematch '$word'" }
+    }
+    if ($Person) {
+        foreach ($field in $(if ($Sent) { @('displayto') } else { @('fromname', 'fromemail') })) { $any += '"' + $mail + $field + "`" LIKE '%$Person%'" }
+    }
+    if ($any.Count -gt 0) { $parts += '(' + ($any -join ' OR ') + ')' }
+    # Outlook compares these dates in UTC and without seconds, so allow a minute; the exact time is checked afterwards.
+    if ($Since) { $parts += '"' + $mail + "datereceived`" >= '" + [DateTime]::Parse($Since).ToUniversalTime().AddMinutes(-1).ToString('g') + "'" }
+    if ($Until) { $parts += '"' + $mail + "datereceived`" <= '" + [DateTime]::Parse($Until).ToUniversalTime().AddMinutes(1).ToString('g') + "'" }
+    if ($parts.Count -eq 0) { return '' }
+    return '@SQL=' + ($parts -join ' AND ')
+}
+
+# Inbox first, then every other mail folder except Deleted, Junk, Drafts, Outbox, Sync Issues, and RSS.
+function Get-MailFolders($Store) {
+    $inbox = $Store.GetDefaultFolder(6)
+    $inbox
+    $skip = @($inbox.EntryID)
+    $hidden = @(foreach ($kind in 3, 23, 16, 4, 20, 25) { try { $Store.GetDefaultFolder($kind).EntryID } catch { } })
+    $waiting = [Collections.Generic.Stack[object]]::new()
+    $waiting.Push($Store.GetRootFolder())
+    while ($waiting.Count -gt 0) {
+        foreach ($folder in $waiting.Pop().Folders) {
+            if ($hidden -contains $folder.EntryID) { continue }
+            $waiting.Push($folder)
+            if ($folder.DefaultItemType -eq 0 -and $skip -notcontains $folder.EntryID) { $folder }
+        }
+    }
+}
+
+function Get-SenderText($Item) {
+    $address = [string]$Item.SenderEmailAddress
+    if ($Item.SenderEmailType -eq 'EX') {
+        # People in the same company have an internal address; ask for the normal one.
+        $address = ''
+        try { $address = [string]$Item.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x5D01001F') } catch { }
+    }
+    if (!$address) { return [string]$Item.SenderName }
+    return ([string]$Item.SenderName + ' <' + $address + '>').Trim()
+}
+
+function Get-UtcText([DateTime]$Local) {
+    return [DateTime]::SpecifyKind($Local, [DateTimeKind]::Local).ToUniversalTime().ToString('o')
+}
+
+function Find-OutlookMail($Request) {
+    $words = @($Request.terms | ForEach-Object { ([string]$_ -replace '[''"%_\[\]]', ' ').Trim() } | Where-Object { $_ } | Select-Object -First 4)
+    $person = ([string]$Request.person -replace '[''"%_\[\]]', ' ').Trim()
+    $sent = [bool]$Request.sentByMe
+    $after = if ($Request.since) { [DateTime]::Parse($Request.since).ToUniversalTime() } else { [DateTime]::MinValue }
+    $before = if ($Request.until) { [DateTime]::Parse($Request.until).ToUniversalTime() } else { [DateTime]::MaxValue }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $found = [Collections.Generic.List[object]]::new()
+    $partial = $false
+    $failed = $false
+    foreach ($mailbox in Get-AllowedMailboxes (Open-OutlookSession)) {
+        $store = $mailbox.Store
+        $folders = if ($sent) { @($store.GetDefaultFolder(5)) } elseif ($Request.mode -ne 'search') { @($store.GetDefaultFolder(6)) } else { @(Get-MailFolders $store) }
+        $indexed = $false
+        try { $indexed = [bool]$store.IsInstantSearchEnabled } catch { }
+        foreach ($folder in $folders) {
+            if ($clock.Elapsed.TotalSeconds -gt 20) { $partial = $true; break }
+            try {
+                $items = $folder.Items
+                $filter = Get-MailFilter $words $person $sent $Request.since $Request.until $indexed $Request.mode
+                if ($filter) {
+                    try { $items = $items.Restrict($filter) }
+                    catch {
+                        if (!$indexed) { throw }
+                        # This folder is not in the Windows search index, so look at subjects and names only.
+                        $items = $items.Restrict((Get-MailFilter $words $person $sent $Request.since $Request.until $false $Request.mode))
+                    }
+                }
+                $items.Sort('[ReceivedTime]', $true)
+                $count = 0
+                foreach ($item in $items) {
+                    if ($count -ge 25) { break }
+                    if ($clock.Elapsed.TotalSeconds -gt 20) { $partial = $true; break }
+                    if ($item.Class -ne 43) { continue }
+                    $date = [DateTime]::SpecifyKind($item.ReceivedTime, [DateTimeKind]::Local).ToUniversalTime()
+                    if ($date -lt $after -or $date -ge $before) { continue }
+                    $count++
+                    $from = Get-SenderText $item
+                    $score = 0
+                    foreach ($word in $words) {
+                        if ((([string]$item.Subject) + ' ' + $from).IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $score += 3 }
+                    }
+                    $who = if ($sent) { [string]$item.To } else { $from }
+                    if ($person -and $who.IndexOf($person, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $score += 3 }
+                    $found.Add([pscustomobject]@{ Item = $item; Date = $date; Score = $score; From = $from; Mailbox = $mailbox })
+                }
+            } catch { $failed = $true }
+        }
+    }
+    if ($failed -and $found.Count -eq 0) { throw 'outlook-blocked' }
+    $best = @($found | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Date'; Descending = $true } | Select-Object -First 10)
+    return @{
+        partial = ($partial -or $failed)
+        items = @(foreach ($row in $best) {
+            $snippet = ([string]$row.Item.Body -replace '\s+', ' ').Trim()
+            if ($snippet.Length -gt 300) { $snippet = $snippet.Substring(0, 300) }
+            @{ ref = [string]$row.Item.EntryID + '-' + $row.Mailbox.Key; mailbox = $row.Mailbox.Address; subject = [string]$row.Item.Subject; from = $row.From
+                date = $row.Date.ToString('o'); snippet = $snippet; unread = [bool]$row.Item.UnRead; starred = ($row.Item.FlagStatus -eq 2) }
+        })
+    }
+}
+
+function Get-OutlookItem([string]$Ref) {
+    $entry, $key = $Ref.Split('-')
+    $session = Open-OutlookSession
+    $mailbox = Get-AllowedMailboxes $session | Where-Object { $_.Key -eq $key } | Select-Object -First 1
+    if (!$mailbox) { throw 'mail-consent' }
+    $item = $null
+    try { $item = $session.GetItemFromID($entry, $mailbox.Store.StoreID) } catch { }
+    # Only emails, and only from the mailboxes the person agreed to.
+    if (!$item -or $item.Class -ne 43 -or (Get-ShortHash $item.Parent.StoreID) -ne $key) { throw 'mail-gone' }
+    return [pscustomobject]@{ Item = $item; Mailbox = $mailbox }
+}
+
+function Read-OutlookMail([string]$Ref) {
+    $found = Get-OutlookItem $Ref
+    $item = $found.Item
+    $body = [string]$item.Body
+    if ($body.Length -gt 20000) { $body = $body.Substring(0, 20000) }
+    return @{ mailbox = $found.Mailbox.Address; subject = [string]$item.Subject; from = (Get-SenderText $item); to = [string]$item.To
+        date = (Get-UtcText $item.ReceivedTime); body = $body; unread = [bool]$item.UnRead; starred = ($item.FlagStatus -eq 2) }
+}
+
+function Show-OutlookMail([string]$Ref) {
+    $item = (Get-OutlookItem $Ref).Item
+    $item.Display($false)
+    try { $item.GetInspector.Activate() } catch { }
+}
+
 # Remember the connection (encrypted for this Windows user) so reopening the helper reconnects without a new code.
 $saveDir = Join-Path $env:LOCALAPPDATA 'Bob'
 $savePath = Join-Path $saveDir ('connection-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
+$consentPath = Join-Path $saveDir ('outlook-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 $token = $null
 if (Test-Path -LiteralPath $savePath) {
     try {
         $secure = ConvertTo-SecureString (Get-Content -LiteralPath $savePath -Raw).Trim()
         $saved = [Net.NetworkCredential]::new('', $secure).Password
-        Invoke-Bob '/device/poll' @{} @{ Authorization = 'Bearer ' + $saved } | Out-Null
+        Invoke-Bob '/device/poll' @{ version = $helperVersion } @{ Authorization = 'Bearer ' + $saved } | Out-Null
         $token = $saved
         Write-Host 'Reconnected to Bob.'
     } catch {
@@ -223,7 +440,7 @@ if (Test-Path -LiteralPath $savePath) {
 if (!$token) {
     if (!$Code) { $Code = Read-Host 'Paste the pairing code from Bob' }
     try {
-        $pair = Invoke-Bob '/device/pair' @{ code = $Code; name = $env:COMPUTERNAME; version = 4 }
+        $pair = Invoke-Bob '/device/pair' @{ code = $Code; name = $env:COMPUTERNAME; version = $helperVersion }
     } catch {
         Write-Host ''
         Write-Host 'This setup file is too old to use.' -ForegroundColor Yellow
@@ -245,7 +462,7 @@ Write-Host 'Leave this window open. Press Ctrl+C to stop.'
 $lastResult = $null
 while ($true) {
     try {
-        $response = Invoke-Bob '/device/poll' @{} $headers
+        $response = Invoke-Bob '/device/poll' @{ version = $helperVersion } $headers
         if ($response.job) {
             $job = $response.job
             if (!$lastResult -or $lastResult.id -ne $job.id) {
@@ -271,13 +488,25 @@ while ($true) {
                             $selections[$id] = @{ path = $file.FullName; expires = [DateTime]::UtcNow.AddMinutes(30) }
                             $baseFolder = Get-RootFor $file
                             $relative = $file.DirectoryName.Substring($baseFolder.FullName.Length).TrimStart('\')
-                            $place = $baseFolder.Name + $(if ($relative) { ' › ' + ($relative -replace '\\', ' › ') } else { '' })
+                            $place = $baseFolder.Name + $(if ($relative) { $arrow + ($relative -replace '\\', $arrow) } else { '' })
                             $preview = $row.Preview
                             if (!$preview -and @('.txt', '.md', '.docx') -contains $file.Extension.ToLowerInvariant()) { $preview = Get-Preview $file }
                             $preview = ($preview -replace '\s+', ' ').Trim()
                             if ($preview.Length -gt 300) { $preview = $preview.Substring(0, 300) }
                             @{ id = $id; name = $file.Name; folder = $place; modified = $file.LastWriteTimeUtc.ToString('o'); preview = $preview; size = [int64]$file.Length }
                         })
+                    } elseif ($job.action -eq 'mail-connect') {
+                        Write-Host 'Bob is asking to read Outlook. Look for the question on your screen.'
+                        $lastResult.addresses = @(Connect-Outlook ([string]$job.mail.person))
+                    } elseif ($job.action -eq 'mail-search') {
+                        $lastResult.mail = Find-OutlookMail $job.mail
+                    } elseif ($job.action -eq 'mail-read') {
+                        $lastResult.mail = Read-OutlookMail ([string]$job.mail.ref)
+                    } elseif ($job.action -eq 'mail-open') {
+                        Show-OutlookMail ([string]$job.mail.ref)
+                        $lastResult.opened = $true
+                    } elseif ($job.action -eq 'mail-forget') {
+                        Remove-Item -LiteralPath $consentPath -ErrorAction SilentlyContinue
                     } elseif ($job.action -eq 'find') {
                         foreach ($id in @($selections.Keys)) {
                             if ($selections[$id].expires -lt [DateTime]::UtcNow) { $selections.Remove($id) }
@@ -298,6 +527,12 @@ while ($true) {
                 } catch {
                     Write-Warning $_.Exception.Message
                     $lastResult.error = $true
+                    if ($_.Exception.Message -match '^(?:mail|outlook)-[a-z]+$') { $lastResult.reason = $_.Exception.Message }
+                }
+                if ($job.action -like 'mail-*') {
+                    # Let go of Outlook so it can close normally.
+                    [GC]::Collect()
+                    [GC]::WaitForPendingFinalizers()
                 }
             }
             Invoke-Bob '/device/result' $lastResult $headers | Out-Null

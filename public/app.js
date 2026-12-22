@@ -574,7 +574,7 @@ if (initialView === 'devices' && viewQuery) {
 openView(google || mailLink ? 'connections' : initialView, { navigate: Boolean(google || mailLink), focus: false });
 const helper = helperSetup({
   api, $,
-  onConnected: () => refresh().catch(() => {}),
+  onConnected: () => refresh().then(() => otherMail?.helperReady()).catch(() => {}),
   ask: request => {
     openView('home');
     $('request').value = request;
