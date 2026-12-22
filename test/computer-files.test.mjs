@@ -193,7 +193,7 @@ test('the real helper searches the whole drive, reads, moves, and deletes only a
 
   const { folders } = await post('file/folders');
   assert.ok(folders.some(row => row.name === 'Documents › Taxes'));
-  assert.ok(!folders.some(row => /Windows|Program|AppData|ann|ssh|link/.test(row.name)), folders.map(row => row.name).join('; '));
+  assert.ok(!folders.some(row => /Windows|Program|AppData|ann|ssh|link|Users$/.test(row.name)), folders.map(row => row.name).join('; '));
 
   const moved = await post('file/move', { ids: [plan.id], folderName: 'my taxes folder' });
   assert.deepEqual(moved.items.map(file => [file.name, file.folder]), [['Roof plan (2).txt', 'Documents › Taxes']]);

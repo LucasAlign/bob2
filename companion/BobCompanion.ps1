@@ -342,8 +342,8 @@ function Get-FolderChoices {
     while ($waiting.Count -gt 0 -and $folderChoices.Count -lt 400 -and $clock.Elapsed.TotalSeconds -lt 15) {
         $folder, $depth = $waiting.Dequeue()
         if (!$seen.Add((Get-PlainPath $folder.FullName))) { continue }
-        # Windows doesn't let normal programs save straight onto the main drive.
-        if ($folder.Parent) {
+        # Windows doesn't let normal programs save straight onto the main drive or into its Users folder.
+        if ($folder.Parent -and !($folder.Name -eq 'Users' -and @($drives | ForEach-Object { Get-PlainPath $_ }) -contains (Get-PlainPath $folder.Parent.FullName))) {
             $ref = [Guid]::NewGuid().ToString()
             $folderChoices[$ref] = $folder.FullName
             @{ ref = $ref; name = (Get-Place $folder) }

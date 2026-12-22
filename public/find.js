@@ -120,7 +120,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
   }
 
   // Move and Delete for one result. What happened, with Undo, shows under its buttons.
-  function fileButtons(item, plan) {
+  function fileButtons(item, plan, nowIn) {
     const area = make('div');
     area.className = 'email-undo';
     const guard = work => async () => { try { await work(); } catch (error) { showError(error); } };
@@ -130,9 +130,15 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
       status.textContent = message;
       area.replaceChildren(make('p', message), ...(undo ? [button('Undo', guard(async () => {
         const { items } = await undo();
+        nowIn(items[0].folder);
         area.replaceChildren(make('p', 'Okay, it’s back in ' + items[0].folder + '.'));
         status.textContent = 'Okay, I put it back.';
       }))] : []));
+    };
+    const moved = done => {
+      if (!done) return;
+      nowIn(done.items[0].folder);
+      note(done.message, done.undo);
     };
     const move = guard(async () => {
       if (!await filesAllowed(item)) return;
@@ -144,14 +150,14 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
       select.append(...folders.map(folder => new Option(folder.name, folder.ref)));
       area.replaceChildren(select, big('Move it', guard(async () => {
         const done = await changeFiles('move', [item.id], { ref: select.value });
-        if (done) note(done.message, done.undo);
+        moved(done);
       }), true), button('Cancel', () => { area.replaceChildren(); status.textContent = ''; }));
       select.focus();
     });
     const moveThere = guard(async () => {
       if (!await filesAllowed(item)) return;
       const done = await changeFiles('move', [item.id], { name: plan.moveTo });
-      if (done) note(done.message, done.undo);
+      moved(done);
     });
     const remove = guard(async () => {
       if (!await filesAllowed(item)) return;
@@ -160,7 +166,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
       buttons.hidden = true;
       note(done.message);
     });
-    item.change = { move, moveTo: name => changeFiles('move', [item.id], { name }).then(done => { if (done) note(done.message, done.undo); }), remove };
+    item.change = { move, moveTo: name => changeFiles('move', [item.id], { name }).then(moved), remove };
     buttons.append(big('Open it', () => openFile(item), !plan?.moveTo),
       ...(plan?.moveTo ? [big('Move to ' + plan.moveTo, moveThere, true)] : []),
       big('Read it here', guard(() => readHere(item, plan))), big('Move', move), big('Delete', remove));
@@ -177,7 +183,8 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
     const title = make('h3', item.title);
     const where = item.source === 'email' ? 'From ' + sender(item.detail) :
       item.source === 'drive' ? 'In Google Drive' : item.folder ? 'In ' + item.folder : 'On your computer';
-    const meta = make('p', [kindNames[item.kind] ?? 'File', where, (item.source === 'email' ? 'received ' : 'changed ') + when(item.date)].filter(Boolean).join(' · '));
+    const about = where => [kindNames[item.kind] ?? 'File', where, (item.source === 'email' ? 'received ' : 'changed ') + when(item.date)].filter(Boolean).join(' · ');
+    const meta = make('p', about(where));
     meta.className = 'find-meta';
     body.append(title, meta);
     const preview = item.preview || item.snippet;
@@ -198,7 +205,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
       link.addEventListener('click', () => rememberRecent(item));
       actions.append(link);
     }
-    if (item.source === 'file') body.append(...fileButtons(item, plan));
+    if (item.source === 'file') body.append(...fileButtons(item, plan, folder => { item.folder = folder; meta.textContent = about('In ' + folder); }));
     else body.append(actions);
     node.append(icon, body);
     return node;

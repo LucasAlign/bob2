@@ -278,6 +278,8 @@ body[data-screen=home] #calendar.calendar-collapsed .calendar-toolbar { margin-b
 .find-preview { margin: 0 0 .75rem; font-size: 1.02rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .find-actions, .find-refine, .email-actions, .email-send-row, .email-confirm { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .find-refine { margin-bottom: .75rem; }
+/* The cards are the same color as quiet buttons, which would otherwise look like plain words. */
+.find-card button:not(.primary) { background: var(--field); border: 1px solid var(--line); }
 .find-note { color: var(--muted); }
 .big-button { font-size: 1.08rem; padding: .75rem 1.15rem; min-height: 3rem; border-radius: .7rem; }
 .button-link { display: inline-flex; align-items: center; text-decoration: none; }
