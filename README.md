@@ -44,7 +44,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log(e.getPrivateKey('base64url'))"
 ```
 
-The first line makes a `BOB_SECRET`, the second a `BOB_VAPID_PRIVATE_KEY`. The key files in `data/` are never copied to the bucket, so the bucket alone can't unlock anyone's Google sign-ins. `BOB_BACKUP=off` turns snapshots off. `BOB_BACKUP_DIR` uses a local folder instead of Object Storage, for testing.
+The first line makes a `BOB_SECRET`, the second a `BOB_VAPID_PRIVATE_KEY`. The key files in `data/` are never copied to the bucket, and every database is encrypted with `BOB_SECRET` before it is copied, so the bucket alone shows nothing. Keep a copy of `BOB_SECRET` somewhere safe, such as a password manager: without it the backups can't be opened. (Copies made before encryption was added are still readable and are gone from the bucket after 14 days of use.) `BOB_BACKUP=off` turns snapshots off. `BOB_BACKUP_DIR` uses a local folder instead of Object Storage, for testing.
 
 ## Try browser use
 
@@ -213,6 +213,21 @@ To pair by hand instead:
 3. For a test without Google credentials, enable **Demo mode**. Create a text file named `Acme Proposal.txt` in the shared folder if you need a sample.
 4. Tap **Talk to Bob**, or type a request and press Enter. Try “Open my Acme Proposal,” “What’s on my calendar tomorrow?”, “Draft an email to Alex at example dot com about Friday saying I can make it,” or “Find the latest proposal and follow up with Alex at example dot com.”
 5. For a file request, choose **Open on Windows** next to the result. For an email, edit and save the draft. Bob may ask for an email address or what the message should say. You can answer with **Talk to Bob** again. Saved drafts and follow-ups appear under **Saved work**. Expand a demo draft to reopen it.
+
+
+## Privacy and security
+
+**What goes to the AI.** Only what is listed under "Turn on Bob's AI", plus, while notifications are on or someone opens Sorted email, the sender, subject, and first 1,800 characters of new email. It goes from Bob's server straight to one AI company over an encrypted connection. The contents of files on a paired computer are not sent.
+
+**Training.** Bob uses the paid business API, not a consumer chat app. [Anthropic](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training) and [OpenAI](https://developers.openai.com/api/docs/guides/your-data) both say they don't train on API data unless the account owner opts in. That isn't the same as never keeping it: [Anthropic deletes API inputs and outputs within 30 days](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), and keeps ones flagged for breaking its rules for up to 2 years. Zero retention needs an agreement with their sales team.
+
+**Voice.** The microphone button uses the browser's own speech recognition. [In some browsers](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition) that means the audio goes to a web service, usually the browser maker's (Google, for Chrome), to be turned into text. Bob only receives the text.
+
+**What the internet can reach.** The sign-in page and Bob's own program files, which hold nobody's data. Everything else needs a login or a paired computer's token. Bob asks search engines not to list it.
+
+**What is stored.** One database per person. Email and calendar sign-ins are encrypted inside it, passwords are kept only as salted hashes, and backups are encrypted as a whole. The live database file itself is not, so whoever controls the Replit account can read it, and anyone who controls the Replit, GitHub, or domain account can change what Bob does. Turn on two-step sign-in for all of them.
+
+**Tricky emails.** Email text is treated as information, not orders. The AI has no tool that sends, deletes, or changes anything, risky actions wait for the person's Yes, and when Bob has read something this turn it only saves a new "fact" if it is in the person's own words. No AI is immune to being fooled, so read what an approval says before pressing Yes.
 
 ## Everyone gets their own Bob
 

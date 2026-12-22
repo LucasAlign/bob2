@@ -1965,6 +1965,9 @@ const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow'); // Search engines and AI crawlers that respect it leave Bob out.
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (origin.startsWith('https:')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     if (req.headers.host !== new URL(origin).host) return wrongAddress(req, res);
