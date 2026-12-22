@@ -33,3 +33,17 @@ button:disabled { opacity: .6; cursor: default; }
 .muted { color: #5d554b; }
 .help summary { cursor: pointer; font-weight: 600; }
 .help p { color: #4a433b; }
+.missing, .requests { list-style: none; margin: 0; padding: 0; }
+.missing li, .requests li { padding: .9rem 0; border-top: 1px solid #d8d1c6; overflow-wrap: anywhere; }
+.missing li:first-child, .requests li:first-child { border-top: 0; }
+.missing strong { display: block; }
+.missing span, .requests .detail { color: #5d554b; font-size: 1rem; }
+.requests p { margin: 0 0 .4rem; }
+.requests .badge { margin: 0 .5rem 0 0; }
+.badge.bad { background: #f7d9d1; color: #7c1f0d; }
+.badge.fine { background: #e3eadb; color: #33491f; }
+.filters { display: flex; flex-wrap: wrap; gap: 1rem; }
+.filters label { flex: 1 1 12rem; }
+select { display: block; box-sizing: border-box; width: 100%; min-height: 3.2rem; margin-top: .4rem; padding: 0 .8rem; border-radius: .7rem; border: 2px solid #8d8375; background: #fff; color: inherit; font: inherit; }
+select:focus-visible { outline: 4px solid #1a66c9; outline-offset: 3px; }
+.error { color: #a12a14; }

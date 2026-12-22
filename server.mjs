@@ -20,6 +20,7 @@ import { fetchPublicPage, publicPageUrl } from './public-page.mjs';
 import { workspaces } from './workspace.mjs';
 import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
+import { askLog, keepDays } from './asks.mjs';
 import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, parseFind, rankResults } from './public/find-query.js';
@@ -93,7 +94,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
   },
 });
 accounts.openAll();
@@ -108,6 +109,11 @@ const alerts = accounts.scoped('alerts');
 const triage = accounts.scoped('triage');
 const linkedMail = accounts.scoped('mail');
 const approvals = accounts.scoped('approvals');
+const asks = accounts.scoped('asks');
+// Old requests go away on time even for someone who hasn't been back.
+const cleanAsks = () => { for (const account of accounts.all()) account.asks.cleanup(); };
+cleanAsks();
+setInterval(cleanAsks, 3600000).unref();
 
 // Mailboxes besides the main Google connection (more Gmail accounts, Outlook, Yahoo, iCloud, AOL, other) for the
 // current person. See mail-accounts.mjs and gmail-box.mjs.
@@ -280,6 +286,8 @@ const files = new Map([
   ['/admin', ['public/admin.html', 'text/html; charset=utf-8']],
   ['/admin.css', ['public/admin.css', 'text/css; charset=utf-8']],
   ['/admin.js', ['public/admin.js', 'text/javascript; charset=utf-8']],
+  ['/admin/requests', ['public/admin-requests.html', 'text/html; charset=utf-8']],
+  ['/admin-requests.js', ['public/admin-requests.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['public/favicon.svg', 'image/svg+xml']],
   ['/black-walnut.jpg', ['public/black-walnut.jpg', 'image/jpeg']],
   ['/black-leather.jpg', ['public/black-leather.jpg', 'image/jpeg']],
@@ -1702,6 +1710,8 @@ async function apiRoutes(req, res, path, session) {
       account: (({ email, name, login, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, login: login ?? null, guest: guest === '1',
         admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
       signInRequired,
+      // Requests are only logged where an admin can read them, and each person is told once.
+      asksLogged: signInRequired, asksNotice: signInRequired && !asks.told(),
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
         FROM tasks LEFT JOIN demo_drafts ON tasks.id = demo_drafts.id
         WHERE owner = ? ORDER BY created DESC LIMIT 30`).all(session.id)
@@ -1814,6 +1824,14 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { intent });
   }
   if (path === '/api/agent') return send(res, 200, await agentRoute(session, input));
+  if (path === '/api/asks') {
+    const saved = signInRequired && (input.outcome === undefined ? asks.start(input) : asks.finish(input));
+    return send(res, 200, { saved });
+  }
+  if (path === '/api/asks/told') {
+    asks.tell();
+    return send(res, 200, { told: true });
+  }
   if (path === '/api/agent/feedback') {
     const outcome = Object.hasOwn(outcomeScores, input.outcome) ? input.outcome : null;
     if (!outcome) throw problem(400, 'Unknown outcome.');
@@ -2054,6 +2072,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/memory/forget-all') {
     if (input.confirm !== 'forget everything') throw problem(400, 'Confirm before Bob forgets everything.');
     companion.forgetAll();
+    asks.clear();
     return send(res, 200, { forgotten: true });
   }
   if (path === '/api/signout') {
@@ -2112,6 +2131,13 @@ async function adminRoutes(req, res, path, session) {
   if (!signInRequired || !me || !access.isAdmin(me)) throw problem(403, 'Only the person in charge of Bob can change who uses it.');
   const list = () => ({ people: access.people(), domains: access.domains(), me, address: origin });
   if (path === '/api/admin/people' && req.method === 'GET') return send(res, 200, list());
+  if (path === '/api/admin/requests' && req.method === 'GET') {
+    const requests = accounts.all().flatMap(account => {
+      const { name, email, login } = profileOf(account);
+      return account.asks.list().map(row => ({ ...row, who: account.key, name: name || email || login || 'Someone' }));
+    }).sort((a, b) => b.created - a.created);
+    return send(res, 200, { requests, keepDays });
+  }
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
   const input = await json(req, 2000);
   const email = normalEmail(input.email);
@@ -2271,7 +2297,7 @@ async function route(req, res, url, path) {
       return redirect(res, '/?google=' + pending.service);
     }
     if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
-    if (path === '/admin') {
+    if (path === '/admin' || path === '/admin/requests') {
       const me = accounts.current() && emailOf(accounts.current());
       if (!signInRequired || !me || !access.isAdmin(me)) return redirect(res, '/');
     }

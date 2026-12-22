@@ -234,6 +234,14 @@ To pair by hand instead:
 
 **What the internet can reach.** The sign-in page and Bob's own program files, which hold nobody's data. Everything else needs a login or a paired computer's token. Bob asks search engines not to list it.
 
+**What the admin can see.** Admins can open **Tools → What people ask** (`/admin/requests`) to see what people asked, who asked, and whether it worked, so they know what to add. It lists the abilities Bob was asked for and doesn't have, most wanted first.
+
+- **Kept:** the request itself and how it turned out. It sits in that person's own database (`asks.mjs`) and is read from there.
+- **Not kept:** Bob's answers, photos, what emails, files, and calendars say, and replies to Bob's own questions, such as the text of an email. If someone puts that into the request itself ("email Jo saying I'm ill"), it is part of the request and is kept.
+- **Hidden:** passwords, codes, long numbers, and email addresses, when Bob spots them. This is pattern matching, so it can miss some.
+- **Deleted:** after 30 days, or right away with **Forget everything about me** in Memory. Encrypted daily backups keep a copy for up to 14 days more.
+- **Told:** everyone sees a note on their home screen until they press OK, and it stays written in Connections. Without Google sign-in there is no admin, so nothing is logged.
+
 **What is stored.** One database per person. Email and calendar sign-ins are encrypted inside it, passwords are kept only as salted hashes, and backups are encrypted as a whole. The live database file itself is not, so whoever controls the Replit account can read it, and anyone who controls the Replit, GitHub, or domain account can change what Bob does. Turn on two-step sign-in for all of them.
 
 **Tricky emails.** Email text is treated as information, not orders. The AI has no tool that sends, deletes, or changes anything, risky actions wait for the person's Yes, and when Bob has read something this turn it only saves a new "fact" if it is in the person's own words. No AI is immune to being fooled, so read what an approval says before pressing Yes.

@@ -348,7 +348,7 @@ export async function waitForWindows(api, id, wait = 65000) {
   throw new Error('Windows took too long to respond.');
 }
 
-export function createEveryday({ $, api, filesAccess, refresh, openView, openFolder, getShortcut, prepareEvent, removeEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn }) {
+export function createEveryday({ $, api, filesAccess, refresh, openView, openFolder, getShortcut, prepareEvent, removeEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn, logAsk = () => null }) {
   function make(tag, label) {
     const node = document.createElement(tag);
     if (label) node.textContent = label;
@@ -417,7 +417,22 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     return submit;
   }
 
+  // How the request Bob is working on is going, for the log the admin sees. Answers to Bob's own questions aren't logged.
+  let asked = null;
+  function ledger(text, photo) {
+    const id = crypto.randomUUID();
+    asked = { id, outcome: 'answered', started: logAsk({ id, text, photo }) };
+  }
+  async function closeLedger() {
+    const entry = asked;
+    asked = null;
+    if (!entry) return;
+    await entry.started;
+    logAsk({ id: entry.id, outcome: entry.outcome, missing: entry.missing, run: entry.run });
+  }
+
   function showError(error) {
+    if (asked) asked.outcome = /connect|pair|helper|computer is off|set up/i.test(error.message) ? 'setup' : 'failed';
     $('answer').hidden = false;
     status.textContent = error.message;
     if (/connect|pair/i.test(error.message) && !content.querySelector('[data-connections]')) {
@@ -1241,10 +1256,16 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
         ...(image ? { image } : {}),
       });
     } catch (error) {
-      if (/still working|busy/i.test(error.message)) { answer(error.message); return true; }
+      if (/still working|busy/i.test(error.message)) { if (asked) asked.outcome = 'failed'; answer(error.message); return true; }
       return false;
     }
     if (!result || result.unavailable || result.failed) return false;
+    if (asked) {
+      asked.run = result.runId;
+      const unconnected = result.steps.length && result.steps.every(step => /(?:not connected|is off|needs an update|connect it again)[^”]*$/i.test(step.summary));
+      asked.missing = result.missing;
+      asked.outcome = result.missing ? 'cant' : unconnected ? 'setup' : result.confidence === 'low' ? 'unsure' : 'answered';
+    }
     await renderAgent(result, voice);
     return true;
   }
@@ -1354,7 +1375,9 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     try {
       // Photos go straight to Bob's agent, which can look at them.
       if (image) {
+        ledger(request, true);
         if (modelEnabled() && await agent(request, history, voice, image)) return;
+        asked.outcome = modelEnabled() ? 'failed' : 'setup';
         answer(modelEnabled() ? 'I couldn’t look at that photo just now. Please try again in a moment.' :
           'I can look at photos once Bob’s AI is turned on. Ask whoever set up Bob to add the AI key.');
         return;
@@ -1380,7 +1403,10 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
       // A pasted link is read and explained, unless the person asked to open it or fill in a form there.
       const shared = /https?:\/\/\S+\.\S/i.test(effectiveRequest);
       const browsing = local.kind === 'live-grant' || (local.kind === 'public-page' && local.url !== effectiveRequest.trim());
-      if (shared && !browsing && modelEnabled() && await agent(effectiveRequest, history, voice)) return;
+      if (shared && !browsing && modelEnabled()) {
+        ledger(request);
+        if (await agent(effectiveRequest, history, voice)) return;
+      }
       if (followUp && local.kind === 'unknown') {
         const reply = followUp;
         followUp = null;
@@ -1389,6 +1415,7 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
         if (handled !== false) return;
       }
       followUp = null;
+      if (!asked) ledger(request);
       // "What does the letter from the bank say?" is answered from the file or email itself.
       if (local.kind === 'find' && /^what\b/i.test(effectiveRequest) && modelEnabled() && await agent(effectiveRequest, history, voice)) return;
       const change = fileChange(effectiveRequest);
@@ -1445,6 +1472,7 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
       else if (/^(?:hi|hello|hey|good (?:morning|afternoon|evening))\b[\s\w,!?.]{0,20}$/i.test(effectiveRequest)) {
         answer('Hello! I’m Bob. Tell me what you need in your own words, or pick one of these:', ...helpButtons());
       } else {
+        asked.outcome = modelEnabled() ? 'failed' : 'lost';
         const teachIt = button('Teach Bob what this means', () => teach('', request.slice(0, 120)));
         answer('I didn’t quite understand that, but that’s okay. Try saying it another way, or pick one of these:', ...helpButtons(), teachIt);
         if (voice) say('I didn’t quite understand. Try saying it another way.');
@@ -1453,6 +1481,8 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     } catch (error) { showError(error); }
     finally {
       recordTurn('assistant', summary ?? ($('answer').hidden ? 'Done.' : status.textContent));
+      if (asked?.outcome === 'answered' && /^I couldn’t find/.test(summary ?? status.textContent)) asked.outcome = 'nothing';
+      closeLedger();
       onTurn?.();
       running = false;
       $('ask').disabled = false;

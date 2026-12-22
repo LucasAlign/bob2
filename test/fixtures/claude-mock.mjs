@@ -27,6 +27,7 @@ globalThis.fetch = async (url, options = {}) => {
   const input = {
     reply: photo ? 'I can see your photo (' + photo.source.media_type + ').' : answered ? 'You have a busy day.' : 'Hi from ' + body.model + '.',
     actions: [], suggestions: ['Plan my day'], confidence: 'high',
+    missing: /unsubscribe/i.test(JSON.stringify(last)) ? 'unsubscribe from emails' : '',
     learned: said.includes('Lily') ? [{ text: 'My granddaughter is Lily', topic: 'Family & friends' }] : [], checkIns: [],
   };
   return reply([{ type: 'tool_use', id: 'toolu_2', name: 'respond', input }], 'tool_use', body.model);

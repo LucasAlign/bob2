@@ -132,7 +132,7 @@ export function memoryView($, intentFor, openFacts) {
       return page;
     }));
     if (!known.length) $('memory-known').append(element('li', 'Nothing yet. Just talk to Bob, and it will learn about you as you go.'));
-    $('memory-forget-all').hidden = !known.length;
+    $('memory-forget-all').hidden = false; // It also clears the conversation and the request log, which can exist without any memories.
 
     fetch('/api/checkins').then(response => response.ok ? response.json() : { due: [], upcoming: [] }).then(({ due = [], upcoming = [] }) => {
       const rows = [...due, ...upcoming];

@@ -46,6 +46,7 @@
         <a href="#saved" data-open-view="saved">Saved work</a>
         <a href="#connections" data-open-view="connections">Connections</a>
         <a href="/admin" id="admin-nav" hidden>Who can use Bob</a>
+        <a href="/admin/requests" id="requests-nav" hidden>What people ask</a>
       </nav>
     </details>
     </div>
@@ -80,6 +81,7 @@
     </section>
 
     <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
+    <div id="asks-notice" class="heads-up" role="region" aria-label="About your requests" hidden></div>
     <div id="google-ended" class="heads-up" role="status" hidden></div>
     <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
     <div id="checkins" class="checkins" aria-live="polite" hidden></div>
@@ -546,6 +548,7 @@
         <a id="admin-link" class="button-link" href="/admin" hidden>Who can use Bob</a>
         <button id="sign-out" class="quiet" type="button">Sign out</button>
       </div>
+      <p id="asks-logged" class="muted" hidden>The person who runs Bob can see what you ask and whether it worked, for 30 days. They can’t see Bob’s answers, your email, or your files there. To delete your requests sooner, press “Forget everything about me” in Memory.</p>
       <label class="check"><input id="demo" type="checkbox"> Demo mode <span>Keeps calendar events and drafts on this computer.</span></label>
       <p id="model-status" class="muted"></p>
       <h3>Google: email and calendar</h3>
