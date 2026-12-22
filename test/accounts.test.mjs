@@ -157,3 +157,71 @@ test('without Google, each browser gets its own private guest database', async c
   const status = await (await fetch(origin + '/api/status', { headers: { cookie: one } })).json();
   assert.equal(status.account.guest, true);
 });
+
+test('an admin can make a name-and-password login for someone without a Google account', async context => {
+  const { origin, dir } = await startBob(context, { ...google, BOB_ALLOWED_EMAILS: 'owner@example.com' });
+  const cookieOf = response => response.headers.get('set-cookie').split(';')[0];
+  const post = (path, cookie, body = {}, from = origin) => fetch(origin + '/api/' + path, { method: 'POST', headers: { cookie, origin: from, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const enter = (name, password, from) => post('signin', '', { name, password }, from);
+  const statusOf = cookie => fetch(origin + '/api/status', { headers: { cookie } });
+  const owner = cookieOf(await signIn(origin, '1', 'owner@example.com'));
+
+  assert.equal((await post('admin/login', '', { name: 'Eve' })).status, 401);
+  assert.equal((await post('admin/login', owner, { name: 'gary@example.com' })).status, 400, 'an email is not a name');
+  assert.equal((await post('admin/login', owner, { name: 'Gary', password: 'short' })).status, 400);
+  const made = await (await post('admin/login', owner, { name: ' Gary ' })).json();
+  assert.match(made.password, /^[a-z]+-[a-z]+-[a-z]+-\d{3}$/);
+  const listed = made.people.find(person => person.email === 'gary');
+  assert.equal(listed.name, 'Gary');
+  assert.equal(listed.password, true, 'the list says there is a password, not what it is');
+  assert.equal((await post('admin/login', owner, { name: 'GARY' })).status, 409);
+
+  assert.equal((await enter('gary', 'wrong-password-1')).status, 401);
+  assert.equal((await enter('nobody', made.password)).status, 401);
+  assert.equal((await enter('owner@example.com', made.password)).status, 401, 'Google people have no password');
+  assert.equal((await enter('Gary', made.password, 'https://evil.example')).status, 403);
+  const entered = await enter(' GARY ', made.password + ' ');
+  assert.equal(entered.status, 200);
+  assert.match(entered.headers.get('set-cookie'), /HttpOnly.*Max-Age=2592000/);
+  const gary = cookieOf(entered);
+  const { account } = await (await statusOf(gary)).json();
+  assert.deepEqual([account.name, account.login, account.email, account.admin], ['Gary', 'gary', null, false]);
+  assert.equal(readdirSync(join(dir, 'users')).length, 2, 'Gary has his own database');
+  assert.equal((await post('admin/login', gary, { name: 'Friend' })).status, 403);
+  assert.equal((await post('admin/admin', owner, { email: 'gary', admin: true })).status, 400);
+
+  // A new password ends the old one and every login made with it, and keeps the same database.
+  const { password } = await (await post('admin/password', owner, { email: 'gary', password: 'my own pass 42' })).json();
+  assert.equal(password, 'my own pass 42');
+  assert.equal((await statusOf(gary)).status, 401);
+  assert.equal((await enter('gary', made.password)).status, 401);
+  const again = cookieOf(await enter('gary', password));
+  assert.equal(again.split('.')[0], gary.split('.')[0]);
+
+  // Guessing is cut off, even with the right password, until the wait is over or an admin helps.
+  for (let i = 0; i < 10; i++) assert.equal((await enter('gary', 'guess number ' + i)).status, 401);
+  assert.equal((await enter('gary', password)).status, 429);
+  await post('admin/password', owner, { email: 'gary', password });
+  const back = cookieOf(await enter('gary', password));
+
+  assert.equal((await post('admin/remove', owner, { email: 'gary' })).status, 200);
+  assert.equal((await statusOf(back)).status, 401);
+  assert.equal((await enter('gary', password)).status, 401);
+});
+
+test('an invite list made before password logins still works', async context => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { accessList } = await import('../access.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'bob-access-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = new DatabaseSync(join(dir, 'access.sqlite'));
+  old.exec(`CREATE TABLE people (email TEXT PRIMARY KEY, admin INTEGER NOT NULL DEFAULT 0, invited_by TEXT, invited INTEGER NOT NULL, account TEXT, last_signin INTEGER);
+    INSERT INTO people VALUES ('sue@example.com', 0, 'owner@example.com', 1, NULL, NULL)`);
+  old.close();
+  const open = () => accessList({ dataDir: dir, DatabaseSync, env: { BOB_ADMIN_EMAILS: 'owner@example.com' } });
+  open().addLogin('Mary Jo', 'salt:hash', 'owner@example.com');
+  const access = open();
+  assert.ok(access.allows('sue@example.com') && access.allows('mary jo'));
+  assert.equal(access.passwordLogin(' MARY  jo ').name, 'Mary Jo');
+  assert.equal(access.passwordLogin('sue@example.com'), null);
+});

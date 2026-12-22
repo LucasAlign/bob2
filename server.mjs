@@ -21,7 +21,8 @@ import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
 import { accountStore } from './accounts.mjs';
-import { accessList, normalEmail } from './access.mjs';
+import { accessList, normalEmail, normalName } from './access.mjs';
+import { easyPassword, guessLimit, hashPassword, longestPassword, passwordMatches, shortestPassword } from './passwords.mjs';
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
@@ -147,12 +148,15 @@ if (backups) {
 }
 const loginDays = 30;
 const pendingSignins = new Map();
+const guesses = guessLimit();
+let checkingPasswords = 0;
 
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['public/favicon.svg', 'image/svg+xml']],
   ['/signin.css', ['public/signin.css', 'text/css; charset=utf-8']],
+  ['/signin.js', ['public/signin.js', 'text/javascript; charset=utf-8']],
   ['/admin', ['public/admin.html', 'text/html; charset=utf-8']],
   ['/admin.css', ['public/admin.css', 'text/css; charset=utf-8']],
   ['/admin.js', ['public/admin.js', 'text/javascript; charset=utf-8']],
@@ -528,6 +532,9 @@ function sessionFor(account) {
 const tokenHash = token => createHash('sha256').update(token).digest('hex');
 const emailOf = account => account.db.prepare("SELECT value FROM profile WHERE key = 'email'").get()?.value ?? null;
 
+// Who this is on the access list: their Google email, or the name they sign in with.
+const identityOf = account => emailOf(account) ?? account.db.prepare("SELECT value FROM profile WHERE key = 'login'").get()?.value ?? null;
+
 // Ends every login, pairing code, and paired computer for an account (used when an admin removes someone).
 // Their saved information stays in their own database, so it is all still there if they are invited back.
 function endAccess(key) {
@@ -551,7 +558,7 @@ function loginFrom(req) {
   const login = account.db.prepare('SELECT expires FROM logins WHERE id = ?').get(tokenHash(match[2]));
   if (!login || login.expires < Date.now()) return null;
   // Someone an admin removed is signed out everywhere, right away.
-  if (signInRequired && !access.allows(emailOf(account))) return null;
+  if (signInRequired && !access.allows(identityOf(account))) return null;
   return { account, id: match[2] };
 }
 
@@ -893,7 +900,7 @@ async function apiRoutes(req, res, path, session) {
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
-      account: (({ email, name, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, guest: guest === '1',
+      account: (({ email, name, login, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, login: login ?? null, guest: guest === '1',
         admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
       signInRequired,
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
@@ -1191,6 +1198,21 @@ async function adminRoutes(req, res, path, session) {
     access.invite(email, me, input.admin === true);
     return send(res, 200, list());
   }
+  // A name and password for someone without a Google account. The password is in this one answer and never shown again.
+  if (path === '/api/admin/login' || path === '/api/admin/password') {
+    const password = typeof input.password === 'string' && input.password.trim() ? input.password.trim() : easyPassword();
+    if (password.length < shortestPassword) throw problem(400, 'Use at least ' + shortestPassword + ' characters for the password, or leave it empty and Bob will make one.');
+    if (password.length > longestPassword) throw problem(400, 'That password is too long.');
+    const hash = await hashPassword(password);
+    if (path === '/api/admin/login') access.addLogin(input.name, hash, me);
+    else {
+      // The old password stops working everywhere. Their paired computer stays connected.
+      const key = access.setPassword(input.email, hash);
+      if (key) accounts.find(key)?.db.prepare('DELETE FROM logins').run();
+      guesses.clear(email);
+    }
+    return send(res, 200, { ...list(), password });
+  }
   if (path === '/api/admin/admin') {
     access.setAdmin(email, input.admin === true, me);
     return send(res, 200, list());
@@ -1240,6 +1262,7 @@ const server = createServer(async (req, res) => {
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
     if (path === '/auth/signin' && req.method === 'GET') return signIn(res);
     if (path === '/auth/callback' && pendingSignins.has(url.searchParams.get('state'))) return await signInCallback(res, url);
+    if (path === '/api/signin' && req.method === 'POST') return await passwordSignIn(req, res);
     let login = loginFrom(req);
     // Local demo without Google: each browser quietly gets its own private guest account.
     if (!login && !signInRequired && req.method === 'GET' && path === '/api/status') {
@@ -1334,6 +1357,35 @@ async function signInCallback(res, url) {
   save.run('name', person.name);
   startLogin(res, account);
   return redirect(res, '/');
+}
+
+// Signs in someone an admin gave a name and password. Same 30-day login and separate database as everyone else.
+async function passwordSignIn(req, res) {
+  if (req.headers.origin !== origin) throw problem(403, 'Request origin was rejected.');
+  if (!signInRequired) throw problem(404, 'That page does not exist.');
+  const input = await json(req, 2000);
+  const name = normalName(input.name);
+  const password = typeof input.password === 'string' ? input.password.trim() : '';
+  if (!name || !password) throw problem(400, 'Type your name and your password.');
+  if (checkingPasswords >= 4) throw problem(429, 'Bob is busy. Try again in a moment.');
+  if (!guesses.allow(name)) throw problem(429, 'Too many tries. Wait 15 minutes, or ask the person in charge of Bob for a new password.');
+  let matches = false;
+  checkingPasswords++;
+  const person = access.passwordLogin(name);
+  try { matches = password.length <= longestPassword && await passwordMatches(password, person?.hash); }
+  finally { checkingPasswords--; }
+  // Checked again in case an admin removed them or changed the password in the meantime.
+  if (!matches || access.passwordLogin(name)?.hash !== person.hash) {
+    throw problem(401, 'That name and password don’t match. Check them and try again.');
+  }
+  guesses.clear(name);
+  const account = accounts.create(accounts.keyFor('password', person.id));
+  access.signedIn(person.id, account.key);
+  const save = account.db.prepare('INSERT OR REPLACE INTO profile VALUES (?, ?)');
+  save.run('login', person.id);
+  save.run('name', person.name);
+  startLogin(res, account);
+  return send(res, 200, { signedIn: true });
 }
 
 function profileOf(account) {

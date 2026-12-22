@@ -30,9 +30,28 @@
       </div>
     </section>
 
+    <section class="card" aria-labelledby="login-title">
+      <h2 id="login-title">Add someone without a Google account</h2>
+      <p class="muted">They sign in with a name and a password. No email needed.</p>
+      <form id="login-form">
+        <label for="login-name">Their name</label>
+        <input id="login-name" type="text" autocomplete="off" maxlength="40" placeholder="Gary" required>
+        <label for="login-password">Password (leave empty and Bob makes an easy one)</label>
+        <input id="login-password" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="10" maxlength="200">
+        <button class="primary" type="submit">Make their login</button>
+      </form>
+      <p id="login-message" role="status" aria-live="polite"></p>
+      <div id="login-next" class="next-step" hidden>
+        <p><strong>Copy this now.</strong> Bob won’t show the password again. Send it to them yourself, or read it to them:</p>
+        <p class="note-text" id="login-note"></p>
+        <button id="copy-login" class="quiet" type="button">Copy this message</button>
+      </div>
+    </section>
+
     <section class="card" aria-labelledby="people-title">
       <h2 id="people-title">People who can sign in</h2>
       <ul id="people" class="people"></ul>
+      <p id="people-message" role="status" aria-live="polite"></p>
       <p id="domains" class="muted" hidden></p>
     </section>
 
@@ -40,6 +59,7 @@
       <summary>Someone invited still can’t get in?</summary>
       <p>While Bob’s Google app is in “Testing”, Google also needs each person listed as a test user. In Google Cloud, open
         <strong>APIs &amp; Services → OAuth consent screen → Audience</strong> and add their email under <strong>Test users</strong>.</p>
+      <p>Or skip Google: use <strong>Add someone without a Google account</strong> above. If they forget their password, press <strong>New password</strong> next to their name.</p>
     </details>
   </main>
 </body>
