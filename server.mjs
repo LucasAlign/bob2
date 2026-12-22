@@ -8,7 +8,7 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, eventsStarting, unreadMail } from './google.mjs';
+import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, unreadMail } from './google.mjs';
 import { approvalStore } from './approvals.mjs';
 import { outlookCalendar } from './outlook-calendar.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
@@ -30,7 +30,7 @@ import { easyPassword, guessLimit, hashPassword, longestPassword, passwordMatche
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
-import { alertStore, eventLead } from './alerts.mjs';
+import { alertStore, eventLead, worthAlerting } from './alerts.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -167,8 +167,9 @@ setTimeout(deliverReminders, 1000).unref();
 // Mailboxes Bob can sort without a computer being on. Outlook on the person's own PC isn't included.
 function mailSources(session, demo = false) {
   const sources = [];
-  if (activeToken(session.mail)) {
-    const token = session.mail.value;
+  const gmail = gmailToken(session);
+  if (gmail) {
+    const token = gmail.value;
     sources.push({ source: 'gmail', label: 'Gmail', unread: (known, limit) => unreadMail(token, known, limit).catch(error => {
       if (error.status === 401) clearToken(session, token);
       throw error;
@@ -194,6 +195,8 @@ function sortMail(session, demo) {
 }
 
 // Every couple of minutes, for people with notifications on: sort new email, then send what matters.
+// Like email, calendars that need the person's own computer aren't checked in the background.
+const alertCalendars = session => calendarSources(session).filter(({ key }) => linkedMail.get(key)?.provider !== outlookPc);
 const googleSignins = session => ['google', 'mail', 'calendar'].filter(service => session[service]?.refresh);
 async function checkAlerts(account) {
   if (!account.delivery.devices().length) return;
@@ -210,8 +213,11 @@ async function checkAlerts(account) {
       await sortMail(session);
       await alerts.email(triage, send);
     }
-    const calendar = activeToken(session.calendar) ? session.calendar : activeToken(session.google) ? session.google : null;
-    if (calendar && alerts.on('calendar')) await alerts.calendar(await eventsStarting(calendar.value, Date.now(), Date.now() + eventLead + 2 * 60000), send);
+    const calendars = alertCalendars(session);
+    if (calendars.length && alerts.on('calendar')) {
+      const { events } = await readEvents(session, { start: Date.now(), end: Date.now() + eventLead + 2 * 60000 }, calendars);
+      await alerts.calendar(events.filter(worthAlerting), send);
+    }
   } finally { vault.sync(session); }
 }
 let checkingAlerts = false;
@@ -692,8 +698,7 @@ function calendarError(session, source, error, fallback) {
 }
 
 // Events from every connected calendar. `trouble` says which ones could not be read.
-async function readEvents(session, { start, end }) {
-  const sources = calendarSources(session);
+async function readEvents(session, { start, end }, sources = calendarSources(session)) {
   if (!sources.length) throw problem(401, noCalendar);
   const results = await Promise.allSettled(sources.map(source => source.box.events({ start, end })));
   const failed = [];
@@ -1427,7 +1432,7 @@ async function apiRoutes(req, res, path, session) {
     return send(res, 200, { due: checkins.due().map(withDelivery), upcoming: checkins.upcoming().map(withDelivery), devices: delivery.devices().length });
   }
   if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
-    alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: Boolean(activeToken(session.calendar) || activeToken(session.google)) } });
+    alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 } });
   if (path === '/api/sorted' && req.method === 'GET') return send(res, 200, { emails: triage.list(), ai: modelConfigured() });
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
@@ -1635,7 +1640,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/disconnect-search') {
     session.mail = null;
     session.drive = null;
-    triage.forget('gmail');
+    if (!gmailToken(session)) triage.forget('gmail');
     return send(res, 200, { disconnected: true });
   }
   function queue(fields) {
@@ -1831,6 +1836,7 @@ async function apiRoutes(req, res, path, session) {
     session.google = null;
     session.calendar = null;
     session.oauth = null;
+    if (!gmailToken(session)) triage.forget('gmail');
     return send(res, 200, { disconnected: true });
   }
   if (path === '/api/start') {
