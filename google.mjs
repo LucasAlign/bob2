@@ -216,6 +216,16 @@ export async function readMessage(token, id) {
   };
 }
 
+// Unread inbox email from the last two days that isn't `known` yet, for sorting. Gmail's own Promotions and
+// Social tabs are included: those are the easy ones to skip.
+export async function unreadMail(token, known, limit) {
+  const url = new URL(messageBase.replace(/\/$/, ''));
+  url.search = new URLSearchParams({ q: 'in:inbox is:unread newer_than:2d', maxResults: '50', fields: 'messages(id)' });
+  const { messages = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  const fresh = messages.filter(({ id }) => !known(id)).slice(0, limit);
+  return Promise.all(fresh.map(({ id }) => readMessage(token, id)));
+}
+
 const allowedLabels = new Set(['STARRED', 'UNREAD', 'INBOX', 'IMPORTANT']);
 export async function modifyMessage(token, id, add = [], remove = []) {
   const addLabelIds = add.filter(label => allowedLabels.has(label));
@@ -358,6 +368,16 @@ const eventEnd = (event, timeZone) => event.date ? calendarWindow('home', timeZo
 export function eventsIn({ start, end, timeZone, events, limit = Infinity }) {
   return events.map(event => ({ event, start: eventStart(event, timeZone), end: eventEnd(event, timeZone) }))
     .filter(row => row.start < end && row.end > start).sort((a, b) => a.start - b.start).slice(0, limit).map(row => row.event);
+}
+
+// Timed events on the main calendar that start between two moments, for "starting soon" alerts.
+export async function eventsStarting(token, from, to) {
+  const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+  url.search = new URLSearchParams({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(),
+    singleEvents: 'true', orderBy: 'startTime', maxResults: '20', fields: 'items(id,summary,start,location,attendees(self,responseStatus))' });
+  const { items = [] } = await googleRequest(url, { headers: { Authorization: 'Bearer ' + token } });
+  return items.filter(item => item.start?.dateTime && !item.attendees?.some(guest => guest.self && guest.responseStatus === 'declined'))
+    .map(item => ({ id: item.id, title: item.summary || 'Untitled event', start: item.start.dateTime, location: item.location || '' }));
 }
 
 const eventColors = { grape: '3', mint: '2', sky: '9', amber: '6', rose: '4' };
