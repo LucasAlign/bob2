@@ -181,7 +181,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
     icon.setAttribute('aria-hidden', 'true');
     const body = make('div');
     const title = make('h3', item.title);
-    const where = item.source === 'email' ? 'From ' + sender(item.detail) :
+    const where = item.source === 'email' ? 'From ' + sender(item.detail) + (item.mailbox ? ' · in ' + item.mailbox : '') :
       item.source === 'drive' ? 'In Google Drive' : item.folder ? 'In ' + item.folder : 'On your computer';
     const about = where => [kindNames[item.kind] ?? 'File', where, (item.source === 'email' ? 'received ' : 'changed ') + when(item.date)].filter(Boolean).join(' · ');
     const meta = make('p', about(where));
@@ -363,7 +363,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
     const view = make('article');
     view.className = 'email-view';
     const subject = make('h3', message.subject);
-    const meta = make('p', 'From ' + message.from + ' · ' + when(message.date));
+    const meta = make('p', 'From ' + message.from + ' · ' + when(message.date) + (message.mailbox ? ' · in ' + message.mailbox : ''));
     meta.className = 'find-meta';
     const people = make('p', [message.to && 'To ' + message.to, message.cc && 'Cc ' + message.cc].filter(Boolean).join(' · '));
     people.className = 'find-meta';
@@ -418,10 +418,11 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
     const others = [...new Set(((message.to ?? '') + ' ' + (message.cc ?? '')).toLowerCase().match(/[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])]
       .filter(address => address !== message.address?.toLowerCase() && address !== message.mailbox?.toLowerCase() && address !== message.me?.toLowerCase());
     const replyAll = () => reply(others);
-    const forward = () => email({ recipient: '', subject: 'Fwd: ' + message.subject,
+    const inGmail = message.url ? message.url.startsWith('https://mail.google.com/') : !message.mailbox;
+    const forward = () => email({ recipient: '', mailbox: message.account, subject: 'Fwd: ' + message.subject,
       body: '\n\n---------- Forwarded message ----------\nFrom: ' + message.from + '\nSubject: ' + message.subject + '\n\n' + message.body, forward: true,
       files: (message.attachments ?? []).map(file => ({ id, file: file.ref, name: file.name, size: file.size })) });
-    const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], message.mailbox ? 'Starred.' : 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
+    const star = () => state.starred ? change([], ['STARRED'], 'Removed the star.', 'Star is back.') : change(['STARRED'], [], !inGmail ? 'Starred.' : 'Starred. You’ll find it under Starred in Gmail.', 'Removed the star.');
     const read = () => state.unread ? change([], ['UNREAD'], 'Marked as read.', 'Marked as unread again.') : change(['UNREAD'], [], 'Marked as unread.', 'Marked as read again.');
     // After these the email is somewhere else, so the buttons make way for Undo.
     async function away(op, folder) {
@@ -468,7 +469,7 @@ export function createFinder({ api, filesAccess, answer, status, content, make, 
     }
     draw();
     const back = plan ? button('Back to results', () => find(plan)) : null;
-    const gmail = make('a', message.mailbox ? 'Open in Outlook' : 'Open in Gmail');
+    const gmail = make('a', inGmail ? 'Open in Gmail' : 'Open in Outlook');
     gmail.href = message.url;
     gmail.target = '_blank';
     gmail.rel = 'noopener noreferrer';

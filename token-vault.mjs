@@ -39,7 +39,7 @@ export function sealer(key) {
 }
 
 function tokenStore(db, seal, open) {
-  const signature = token => token ? token.value + ':' + token.expires + ':' + (token.refresh ? 1 : 0) : '';
+  const signature = token => token ? token.value + ':' + token.expires + ':' + (token.refresh ? 1 : 0) + ':' + (token.email ?? '') : '';
 
   return {
     // Restores saved sign-ins into a session object.

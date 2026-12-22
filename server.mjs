@@ -8,7 +8,8 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, unreadMail } from './google.mjs';
+import { gmailBox } from './gmail-box.mjs';
+import { authorizationUrl, exchangeCode, gmailAddress, gmailLink, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarScope, calendarWindow, eventsIn, googleCalendar, googleConfigured, mailFolders, mailScope, moveMessage, peekMessage, readAttachment, restoreMessage, saveDraft, searchDrive, searchMail, trashMessage, unreadMail } from './google.mjs';
 import { approvalStore } from './approvals.mjs';
 import { emailFiles, fileSize, largestEmail, tooBig } from './email-files.mjs';
 import { outlookCalendar } from './outlook-calendar.mjs';
@@ -108,9 +109,11 @@ const triage = accounts.scoped('triage');
 const linkedMail = accounts.scoped('mail');
 const approvals = accounts.scoped('approvals');
 
-// Non-Gmail mailboxes (Outlook, Yahoo, iCloud, AOL, other) for the current person. See mail-accounts.mjs.
+// Mailboxes besides the main Google connection (more Gmail accounts, Outlook, Yahoo, iCloud, AOL, other) for the
+// current person. See mail-accounts.mjs and gmail-box.mjs.
 const saveLinked = account => linkedMail.save(account.provider, account.email, account.secret, account.id);
 const boxFor = account => {
+  if (account.provider === 'google') return gmailBox(account, saveLinked);
   if (account.provider !== outlookPc) {
     const box = mailbox(account, saveLinked);
     return account.provider === 'microsoft' && hasOutlookCalendar(account) ? { ...box, calendar: outlookCalendar(account, saveLinked) } : box;
@@ -127,7 +130,7 @@ const mailTrouble = (results, verb) => {
   return [failed.length && verb(failed.join(' and ')), ...results.map(result => result.note)].filter(Boolean).join(' ');
 };
 const searchBox = ({ account, box }, plan) => box.search(plan).then(items => ({ items, note: items.note }),
-  error => ({ items: [], ...(error.plain ? { note: error.message } : { failed: account.email }) }));
+  error => ({ items: [], ...(error.plain ? { note: error.message } : error.status === 401 ? { note: account.email + ' needs to be connected again in Connections.' } : { failed: account.email }) }));
 const linkedBoxes = () => linkedMail.list().map(account => ({ account, box: boxFor(account) }));
 function linkedBox(id) {
   const parsed = parseLinkedId(id);
@@ -172,7 +175,7 @@ function mailSources(session, demo = false) {
   const gmail = gmailToken(session);
   if (gmail) {
     const token = gmail.value;
-    sources.push({ source: 'gmail', label: 'Gmail', unread: (known, limit) => unreadMail(token, known, limit).catch(error => {
+    sources.push({ source: 'gmail', label: gmailName(session) || 'Gmail', unread: (known, limit) => unreadMail(token, known, limit).catch(error => {
       if (error.status === 401) clearToken(session, token);
       throw error;
     }) });
@@ -180,6 +183,7 @@ function mailSources(session, demo = false) {
   for (const { account, box } of linkedBoxes()) {
     if (account.provider === outlookPc) continue;
     sources.push({ source: account.id, label: account.email, async unread(known, limit) {
+      if (box.unread) return box.unread(known, limit);
       const items = (await box.search({ inbox: true })).filter(item => item.unread && item.date > Date.now() - 2 * 86400000 && !known(item.id));
       return Promise.all(items.slice(0, limit).map(async item => ({ ...await box.read(parseLinkedId(item.id).ref), id: item.id })));
     } });
@@ -199,12 +203,14 @@ function sortMail(session, demo) {
 // Every couple of minutes, for people with notifications on: sort new email, then send what matters.
 // Like email, calendars that need the person's own computer aren't checked in the background.
 const alertCalendars = session => calendarSources(session).filter(({ key }) => linkedMail.get(key)?.provider !== outlookPc);
+const endedGoogle = () => linkedMail.list().filter(account => account.provider === 'google' && account.secret.broken).map(account => account.email);
 const googleSignins = session => ['google', 'mail', 'calendar'].filter(service => session[service]?.refresh);
 async function checkAlerts(account) {
   if (!account.delivery.devices().length) return;
   const session = sessionFor(account);
   const send = (message, { ttl }) => delivery.send(message, { ...pushOptions, ttl });
   const before = googleSignins(session);
+  const lostBefore = endedGoogle();
   await refreshTokens(session);
   try {
     // Without this, alerts would just quietly stop when Google asks for a new sign-in.
@@ -219,6 +225,9 @@ async function checkAlerts(account) {
     if (calendars.length && alerts.on('calendar')) {
       const { events } = await readEvents(session, { start: Date.now(), end: Date.now() + eventLead + 2 * 60000 }, calendars);
       await alerts.calendar(events.filter(worthAlerting), send);
+    }
+    for (const email of endedGoogle().filter(email => !lostBefore.includes(email))) {
+      await send({ title: '🔌 Bob lost touch with ' + email, body: 'Tap to connect it again, so Bob can keep watching its email and calendar.', tag: 'bob-google-' + email, url: '/#connections' }, { ttl: 86400 });
     }
   } finally { vault.sync(session); }
 }
@@ -560,7 +569,7 @@ async function findOnline(session, input) {
     tasks.push((async () => {
       const gmail = gmailToken(session);
       if (gmail) {
-        try { sources.mail = { connected: true, items: await searchMail(gmail.value, query || 'in:inbox') }; }
+        try { sources.mail = { connected: true, items: inGmail(session, await searchMail(gmail.value, query || 'in:inbox')) }; }
         catch (error) {
           if (error.status === 401) clearToken(session, gmail.value);
           sources.mail = { connected: error.status !== 401, error: 'Bob could not read Gmail just now.' };
@@ -611,7 +620,7 @@ async function mailMessage(session, input) {
     return { ...message, demo: true, address: emailAddress(message.from), messageId: '', references: '' };
   }
   try {
-    const message = await readMessage(gmail.value, id);
+    const [message] = inGmail(session, [await readMessage(gmail.value, id)]);
     return { ...message, address: emailAddress(message.from) };
   } catch (error) {
     if (error.status === 401) clearToken(session, gmail.value);
@@ -769,8 +778,9 @@ async function trashMail(session, { emails, demo }) {
 // Every calendar the person connected, behind the same methods (see googleCalendar and outlook-calendar.mjs).
 function calendarSources(session) {
   const token = calendarToken(session);
+  const name = (linkedMail.list().some(account => account.provider === 'google') && token?.email) || 'Google Calendar';
   return [
-    ...(token ? [{ key: 'google', name: 'Google Calendar', box: googleCalendar(token), token, writable: true }] : []),
+    ...(token ? [{ key: 'google', name, box: googleCalendar(token, { name }), token, writable: true }] : []),
     ...linkedBoxes().filter(({ box }) => box.calendar).map(({ account, box }) => ({ key: account.id, name: account.email, box: box.calendar, writable: canWrite(account, box) })),
   ];
 }
@@ -995,7 +1005,7 @@ function agentTools(session, { demo, timeZone, found = new Map(), foundFiles = n
         const others = linkedBoxes();
         const token = gmailToken(session);
         if (demo && !token && !others.length) return noted({ items: demoMailSearch(session, query, inbox) });
-        const gmail = token ? guard(token, 'Gmail', async token => ({ items: await searchMail(token, query, inbox) })) : null;
+        const gmail = token ? guard(token, 'Gmail', async token => ({ items: inGmail(session, await searchMail(token, query, inbox)) })) : null;
         const linked = others.map(row => searchBox(row, inbox ? { inbox } : planFromQuery(query)));
         if (!gmail && !linked.length) return { error: 'Email is not connected.' };
         const [main, ...rest] = await Promise.all([gmail ?? { items: [] }, ...linked]);
@@ -1077,8 +1087,14 @@ async function agentRoute(session, input) {
     const result = await runAgent({
       request, history, facts, work: input.work, now, timeZone, demo, mode, runs, image, pages,
       connections: { calendar: calendarSources(session).length > 0, mail: Boolean(gmailToken(session)) || linkedMail.list().length > 0, drive: activeToken(session.drive),
+        senders: demo ? [] : senders(session).map(row => row.email),
         computer: !online(session) ? null : allFiles(session) ? 'all' : 'usual' },
       run: agentTools(session, { demo, timeZone, found, foundFiles }),
+    });
+    // The address to send from, only when it is one of theirs.
+    if (result?.actions) result.actions = result.actions.map(({ from, ...action }) => {
+      const sender = from && senders(session).find(row => row.email === from);
+      return sender ? { ...action, mailbox: sender.id } : action;
     });
     // Name the emails and files a proposal is about, and drop any Bob didn't actually see.
     if (result?.actions) result.actions = result.actions.flatMap(action => {
@@ -1207,6 +1223,12 @@ const calendarToken = session => [session.google, session.calendar].find(token =
   [session.calendar, session.google].find(activeToken) ?? null;
 const gmailToken = session => allows(session.google, mailScope) ? session.google : activeToken(session.mail) ? session.mail : null;
 const sendingToken = session => activeToken(session.google) ? session.google : allows(session.mail, mailScope) ? session.mail : null;
+// The main Gmail address, when there are other accounts to tell it apart from.
+const gmailName = session => linkedMail.list().length ? gmailToken(session)?.email : undefined;
+const inGmail = (session, rows) => rows.map(row => ({ ...row, url: gmailLink(row.url, gmailToken(session)?.email), ...(gmailName(session) ? { mailbox: gmailName(session) } : {}) }));
+// Every address the person can send from. The first one is used unless they pick another.
+const senders = session => [...(sendingToken(session) ? [{ id: 'gmail', email: sendingToken(session).email ?? 'Your Gmail' }] : []),
+  ...writableMail().map(account => ({ id: account.id, email: account.email }))];
 function sendingFrom(session) {
   const token = sendingToken(session);
   if (!token) throw problem(401, 'Connect Google or another email account in Connections to continue' + (signInRequired ? '.' : ', or use demo mode.'));
@@ -1448,12 +1470,14 @@ async function commit(session, input) {
   const files = filesOf(session).get(input.files);
   if (files.length && mailboxId && !boxFor(linkedMail.get(mailboxId)).canAttach) throw plainProblem('Bob can’t attach files in that mailbox yet. Attach them in the email program there.');
   // Only the ids travel with the approval. A file never changes under its id.
-  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name, files: files.map(file => file.id) };
+  const email = { id, recipient, demo, mailboxId, threadId, inReplyTo, references, replyTo, subject, body, cc, bcc, file: job.preview.file?.name, files: files.map(file => file.id),
+    ...(demo || mailboxId ? {} : { sender: sendingToken(session)?.email }) };
   if (input.send !== true) return deliverEmail(session, email, false);
   if (!demo && !mailboxId) sendingFrom(session);
-  const from = mailboxId ? linkedMail.get(mailboxId)?.email : demo ? '' : 'your Gmail';
+  const from = mailboxId ? linkedMail.get(mailboxId)?.email : demo ? '' : sendingToken(session).email ?? 'your Gmail';
+  const several = !demo && senders(session).length > 1;
   return approvals.ask('send-email', email, {
-    title: 'Send this email ' + (files.length === 1 ? 'with ' + files[0].name + ' ' : files.length ? 'with ' + files.length + ' files ' : '') + 'to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
+    title: 'Send this email ' + (files.length === 1 ? 'with ' + files[0].name + ' ' : files.length ? 'with ' + files.length + ' files ' : '') + (several ? 'from ' + from + ' ' : '') + 'to ' + [recipient, ...cc, ...bcc].join(', ') + ' now?',
     lines: [from && 'From: ' + from, 'To: ' + recipient, cc.length && 'Cc: ' + cc.join(', '), bcc.length && 'Bcc: ' + bcc.join(', '), 'Subject: ' + subject,
       ...files.map(file => 'Attached: ' + file.name + ' (' + fileSize(file.content.length) + ')')], yes: 'Yes, send it',
   });
@@ -1480,6 +1504,8 @@ async function deliverEmail(session, email, sending) {
 async function deliver(session, email, sending) {
   if (email.mailboxId && !email.demo) return deliverLinked(session, email, sending);
   const token = email.demo ? null : sendingFrom(session);
+  // The question named an address. If another account took its place since, that yes doesn't cover it.
+  if (email.sender && token?.email !== email.sender) throw problem(409, 'Your Gmail connection changed since Bob asked, so nothing was sent. Press Send again.');
   const title = sending ? 'Sent email to ' + email.recipient : email.file ? 'Follow up with ' + email.recipient + ' about ' + email.file :
     'Email draft for ' + email.recipient;
   const mode = email.demo ? 'demo' : 'live';
@@ -1514,7 +1540,8 @@ async function deliver(session, email, sending) {
     db.exec('ROLLBACK');
     throw error;
   }
-  return { id: email.id, title, mode, draftId, status: 'saved', sent };
+  const from = !email.demo && senders(session).length > 1 ? token.email : undefined;
+  return { id: email.id, title, mode, draftId, status: 'saved', sent, ...(from ? { from } : {}) };
 }
 
 // The same steps for Outlook, Yahoo, iCloud, and other linked mailboxes.
@@ -1577,6 +1604,12 @@ async function refreshTokens(session) {
       .finally(() => { delete session.refreshing[service]; });
     await session.refreshing[service];
   }));
+  // Connections from before Bob could use several accounts don't say which address they are.
+  const main = session.google;
+  if (allows(main, mailScope) && !main.email && session.addressAsked !== main.value) {
+    session.addressAsked = main.value;
+    try { main.email = await gmailAddress(main.value); } catch { /* Everything works without it. */ }
+  }
 }
 
 async function api(req, res, path) {
@@ -1631,14 +1664,14 @@ async function apiRoutes(req, res, path, session) {
   }
   if (req.method === 'GET' && path === '/api/status') {
     return send(res, 200, {
-      googleConfigured, googleConnected: activeToken(session.google),
+      googleConfigured, googleConnected: activeToken(session.google), googleEmail: session.google?.email ?? null,
       // Connected before Bob could change everything: works as before until it is connected again.
       googleNeedsReconnect: needsReconnect(session),
       calendarConnected: calendarSources(session).length > 0, googleCalendarConnected: Boolean(calendarToken(session)),
       modelConfigured: modelConfigured(), modelProvider: aiProvider() === 'anthropic' ? 'Claude' : aiProvider() === 'openai' ? 'OpenAI' : null,
       mailSearchConnected: Boolean(gmailToken(session)), separateSearch: Boolean(activeToken(session.mail) || activeToken(session.drive)),
       otherMail: linkedMail.list().map(account => ({ id: account.id, provider: account.provider, email: account.email,
-        ...(account.provider === 'microsoft' ? { calendar: hasOutlookCalendar(account) } : {}), ...(canWrite(account) ? {} : { readOnly: true }) })),
+        ...(account.provider === 'microsoft' ? { calendar: hasOutlookCalendar(account) } : {}), ...(account.secret.broken ? { reconnect: true } : {}), ...(canWrite(account) ? {} : { readOnly: true }) })),
       microsoftConfigured,
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)),
@@ -1680,6 +1713,7 @@ async function apiRoutes(req, res, path, session) {
     }));
     return send(res, 200, { calendars: lists.flat() });
   }
+  if (req.method === 'GET' && path === '/api/mail/senders') return send(res, 200, { senders: senders(session) });
   if (req.method === 'GET' && path === '/api/approvals') return send(res, 200, { approvals: approvals.recent() });
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
   // A file the person picked for an email, sent as it is with its name in the address.
@@ -1777,7 +1811,7 @@ async function apiRoutes(req, res, path, session) {
     if (!query && !inbox) throw problem(400, 'Enter something to look for.');
     const sources = {};
     const requests = [];
-    if (inbox || input.provider !== 'drive') requests.push(['mail', gmailToken(session), () => searchMail(gmailToken(session).value, query, inbox)]);
+    if (inbox || input.provider !== 'drive') requests.push(['mail', gmailToken(session), async () => inGmail(session, await searchMail(gmailToken(session).value, query, inbox))]);
     if (!inbox && input.provider !== 'mail') requests.push(['drive', session.drive, () => searchDrive(session.drive.value, query)]);
     await Promise.all(requests.map(async ([name, token, run]) => {
       if (!activeToken(token)) { sources[name] = { connected: false }; return; }
@@ -1901,9 +1935,11 @@ async function apiRoutes(req, res, path, session) {
     const recipient = text(input.recipient, 254).toLowerCase();
     if (!emailPattern.test(recipient)) throw problem(400, 'Enter a valid recipient email address.');
     const demo = input.demo === true;
-    // Which mailbox sends: the one the email being answered came from, else Gmail, else the first linked account.
+    // Which mailbox sends: the one the person picked or the email being answered came from, else Gmail, else the first linked account.
     const linked = demo ? [] : writableMail();
     let mailboxId = linked.find(account => account.id === input.mailbox)?.id;
+    // Never quietly from another address than the one they chose.
+    if (!demo && !mailboxId && input.mailbox && input.mailbox !== 'gmail' && !linkedMail.get(text(input.mailbox, 16))) throw problem(409, 'The account you wanted to send from is no longer connected. Choose another one.');
     if (!demo && !mailboxId && !sendingToken(session)) mailboxId = linked[0]?.id;
     if (!demo && !mailboxId && !sendingToken(session) && linkedMail.list().length) throw problem(409, readOnlyMessage);
     if (!demo && !mailboxId) sendingFrom(session);
@@ -2181,15 +2217,17 @@ async function route(req, res, url, path) {
       }
       return redirect(res, '/?mail=connected');
     }
-    if (['/auth/google', '/auth/calendar', '/auth/mail', '/auth/drive'].includes(path)) {
+    if (['/auth/google', '/auth/google/add', '/auth/calendar', '/auth/mail', '/auth/drive'].includes(path)) {
       if (!googleConfigured) throw problem(503, 'Google is not configured on this server.');
       const session = browser();
       const verifier = randomBytes(48).toString('base64url');
       const state = random();
-      const service = path === '/auth/google' ? 'combined' : path.slice('/auth/'.length);
+      const service = { '/auth/google': 'combined', '/auth/google/add': 'another' }[path] ?? path.slice('/auth/'.length);
+      // Connecting an account again suggests that account. Adding one lets the person pick.
+      const again = service === 'another' ? linkedMail.get(text(url.searchParams.get('account'), 16))?.email : service === 'combined' ? session.google?.email : undefined;
       session.oauth = { state, verifier, service, expires: Date.now() + 10 * minutes };
       const challenge = createHash('sha256').update(verifier).digest('base64url');
-      return redirect(res, authorizationUrl(origin, state, challenge, service));
+      return redirect(res, authorizationUrl(origin, state, challenge, service, { email: again, choose: service === 'another' && !again }));
     }
     if (path === '/auth/callback') {
       const session = browser();
@@ -2201,12 +2239,12 @@ async function route(req, res, url, path) {
       }
       try {
         const token = await exchangeCode(origin, code, pending.verifier, pending.service);
-        const service = pending.service === 'combined' ? 'google' : pending.service;
-        session[service] = { ...token, refresh: token.refresh ?? session[service]?.refresh };
+        if (['combined', 'another'].includes(pending.service)) return redirect(res, '/?google=' + await connectGoogle(session, token, pending.service === 'another'));
+        session[pending.service] = { ...token, refresh: token.refresh ?? session[pending.service]?.refresh };
         vault.sync(session);
       }
       catch { return redirect(res, '/?google=error'); }
-      return redirect(res, '/?google=' + (pending.service === 'combined' ? 'connected' : pending.service));
+      return redirect(res, '/?google=' + pending.service);
     }
     if (path === '/helper/BobHelper.cmd') return helperSetup(req, res);
     if (path === '/admin') {
@@ -2219,6 +2257,27 @@ async function route(req, res, url, path) {
     res.writeHead(200, { 'Content-Type': file[1] });
     res.end(readFileSync(new URL(file[0], import.meta.url)));
   }
+}
+
+// One Google account is the main one. Any other is kept next to it, with its own email and calendars, so
+// connecting a second account never replaces the first.
+async function connectGoogle(session, token, adding) {
+  const email = adding ? await gmailAddress(token.value) : await gmailAddress(token.value).catch(() => undefined);
+  const main = session.google;
+  const linked = email && linkedMail.list().find(account => account.email === email && account.provider !== outlookPc);
+  const known = linked?.provider === 'google';
+  const beside = email && main?.email !== email && (adding ? known || main || session.mail || session.calendar : main?.email);
+  if (beside) {
+    const refresh = token.refresh ?? (known ? linked.secret.refresh : undefined);
+    if (!refresh) throw new Error('Google did not allow Bob to stay connected.');
+    linkedMail.save('google', email, { ...token, refresh }, linked?.id);
+    return 'added';
+  }
+  if (known) { linkedMail.remove(linked.id); triage.forget(linked.id); }
+  if (main?.email && email && main.email !== email) triage.forget('gmail');
+  session.google = { ...token, refresh: token.refresh ?? main?.refresh, ...(email ? { email } : {}) };
+  vault.sync(session);
+  return 'connected';
 }
 
 function signIn(res) {

@@ -469,7 +469,8 @@ body[data-screen=home].side-open .side { display: flex; }
 .mail-field { display: grid; gap: .35rem; font-size: 1.08rem; font-weight: 600; margin: .8rem 0; }
 .mail-field input { font-size: 1.15rem; padding: .7rem .8rem; }
 .other-mail-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
-.other-mail-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
+.other-mail-list { grid-template-columns: minmax(0, 1fr); }
+.other-mail-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
 
 /* The yes-or-no question before sending, deleting, or telling guests. */
 .approval-dialog h2 { font-size: 1.4rem; margin-top: 0; overflow-wrap: anywhere; }
@@ -481,3 +482,4 @@ body[data-screen=home].side-open .side { display: flex; }
 .email-attached { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .4rem; }
 .email-attached li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .35rem .35rem .35rem .8rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--raised); }
 .email-attached span { min-width: 0; overflow-wrap: anywhere; }
+.other-mail-list span { flex: 1 1 11rem; min-width: 0; overflow-wrap: anywhere; }

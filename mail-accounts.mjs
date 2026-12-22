@@ -125,7 +125,8 @@ async function specialFolder(client, use) {
 // Turns the assistant's Gmail-style query ("from:alex roof newer_than:7d") into the same plan Find uses,
 // so other mailboxes can search for it too.
 export function planFromQuery(query, now = Date.now()) {
-  const plan = { terms: [], person: '', since: null, until: null, sentByMe: false };
+  // Gmail itself understands the query as it is.
+  const plan = { terms: [], person: '', since: null, until: null, sentByMe: false, query: String(query ?? '') };
   const day = value => { const time = Date.parse(value.replaceAll('/', '-')); return Number.isFinite(time) ? new Date(time).toISOString() : null; };
   for (const [, minus, key, quoted, group, word] of String(query ?? '').matchAll(/(-)?(?:(\w+):)?(?:"([^"]*)"|[({]([^)}]*)[)}]|([^\s"(){}]+))/g)) {
     const value = (quoted ?? group ?? word ?? '').trim();
