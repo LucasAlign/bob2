@@ -86,7 +86,9 @@ Bob understands fuzzy dates such as last week, a month ago, two weeks ago, in Oc
 
 **On the computer.** Run the updated companion (version 4). Press Enter at the first question to let Bob search Documents, Desktop, Downloads, and Pictures, or type one folder path. Bob matches words in file names and inside .txt, .md, and .docx files, and shows a preview of documents. File contents are read on the PC; only the name, folder, date, and a short preview are sent to Bob.
 
-**In email.** An open email has big buttons: **Reply**, **Reply to everyone**, **Forward**, **Star**, **Mark as read**, **Move out of inbox**, **Move to a folder**, **Spam**, and **Delete**, plus a button for each attached file. You can also say “reply”, “star it”, “delete it”, or “mark it as read”. Everything except sending has **Undo**. To send, press **Send…**, then **Yes, send it** on the question that names who gets it; **Save as a draft** keeps it in Drafts instead. **Add Cc or Bcc** is in the email form. Deleting asks first and moves the email to the Trash; Bob never empties the Trash. Bob can't attach files to an email yet.
+**In email.** An open email has big buttons: **Reply**, **Reply to everyone**, **Forward**, **Star**, **Mark as read**, **Move out of inbox**, **Move to a folder**, **Spam**, and **Delete**, plus a button for each attached file. You can also say “reply”, “star it”, “delete it”, or “mark it as read”. Everything except sending has **Undo**. To send, press **Send…**, then **Yes, send it** on the question that names who gets it; **Save as a draft** keeps it in Drafts instead. **Add Cc or Bcc** is in the email form. Deleting asks first and moves the email to the Trash; Bob never empties the Trash.
+
+**Attaching files.** Press **Attach a file** in the email form and pick one or more files, or drag them onto the form. On a phone this also offers photos and the camera. **Forward** keeps the files from the original email. The question before sending names the file, or how many there are. One email can carry up to 18 MB in up to 20 files, because most email services stop at about 25 MB and files grow by a third on the way. Files wait in the server's memory only, for up to 12 hours, and are dropped once the email is sent or saved. If Bob restarts in between, it asks for them again and sends nothing without them. Attaching isn't available for Outlook on a Windows PC.
 
 Demo mode includes sample files and emails, so you can try all of this without Google or the companion.
 
@@ -257,13 +259,17 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 
 ### Outlook on a Windows PC, without a Microsoft key
 
-**Connections → Use Outlook on my computer** reads the mail already in the classic Outlook program (such as Outlook 2019) through the Bob helper. It needs no Microsoft setup.
+**Connections → Use Outlook on my computer** uses the mail and calendar already in the classic Outlook program (such as Outlook 2019) through the Bob helper. It needs no Microsoft setup.
 
 1. On the PC that has Outlook, sign in to Bob and press **Use Outlook on my computer**. If the helper isn't running yet, Bob walks through setting it up first.
 2. A question from Bob appears on that PC, naming the mailboxes and the Bob account. Press **Yes**. No answer within two minutes counts as No.
 3. Ask Bob something like "find the email from Dana about the roof."
 
-- **Read only:** Bob can search, read, and open an email in Outlook on the PC. It never sends, changes, moves, or deletes one. To answer an email, press **Open in Outlook to reply**.
+- **Email:** Bob can search, read, star, archive, move, reply, save drafts, send, and move an email to Deleted Items. It never empties Deleted Items.
+- **Calendar:** the helper can list, add, change, move, and delete events in each account's main calendar, and answer invitations. Events other people organize can only be answered or removed. Guests on a repeating event have to be changed in Outlook. So does taking a guest off an event.
+- **A Yes given before Bob could make changes** still covers reading only. Press **Use Outlook on my computer** again to see the new question. The helper itself checks this, not just the server.
+- **Undoing a delete** puts the email back in its old folder, or in the Inbox if the helper has restarted since.
+- **If the helper stops halfway through a change,** Bob says it isn't sure whether the change happened. It never tries it a second time by itself.
 - **What is searched:** the person's own accounts in Outlook, in every mail folder except Deleted, Junk, and Drafts. Shared mailboxes and archive files are left out. Matching emails are sent to that person's Bob to show them, and to the AI provider when the AI answers. Bob doesn't store them.
 - **The PC has to be on** with the helper running (the **B** by the clock). Bob says so when it can't reach it.
 - **Not supported:** the "new Outlook" and Outlook in a web browser.
@@ -272,7 +278,7 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 - **To stop:** press **Disconnect** next to the account in Connections.
 - **Updating an older helper:** press **Set up my computer** and open the new file. After that it updates itself each time Windows starts.
 
-The helper code is tested against a pretend Outlook when PowerShell 7 is installed (`BOB_TEST_PWSH` can point to it); otherwise those two tests are skipped.
+The helper code is tested against a pretend Outlook when PowerShell 7 is installed (`BOB_TEST_PWSH` can point to it); otherwise those tests are skipped.
 
 ## Enable Gmail and Google Calendar
 
