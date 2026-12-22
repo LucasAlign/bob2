@@ -1427,10 +1427,10 @@ function wrongAddress(req, res) {
     const health = req.url === '/' || req.url === '/healthz';
     res.writeHead(health ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>Open Bob at its address</title><body style="font-family:system-ui,sans-serif;background:#101111;color:#f2eee8;' +
+      '<title>Open Bob at its address</title><body style="font-family:system-ui,sans-serif;background:#f5f3ef;color:#1f1c19;' +
       'display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:32rem;padding:2rem">' +
       '<h1 style="font-size:1.4rem">Bob runs at a different address</h1><p>For sign-in and security checks to work, open Bob at ' +
-      '<a style="color:#e6c79c" href="' + safe + '/">' + safe + '</a>.</p><p style="color:#bdb5aa">To use this address instead, ' +
+      '<a style="color:#6f4126" href="' + safe + '/">' + safe + '</a>.</p><p style="color:#5d554b">To use this address instead, ' +
       'set <code>BOB_ORIGIN</code> to it and restart Bob.</p></main></body>');
   }
   return send(res, 400, { error: 'Open Bob at ' + origin + '.' });
