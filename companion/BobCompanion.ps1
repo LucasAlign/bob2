@@ -463,6 +463,14 @@ function Read-OutlookMail([string]$Ref) {
         inInbox = ($item.Parent.EntryID -eq $found.Mailbox.Store.GetDefaultFolder(6).EntryID) }
 }
 
+# Just enough of each email to ask the person about it. One that is gone is left out.
+function Get-MailTitles([string[]]$Refs) {
+    return @{ items = @(foreach ($ref in $Refs) {
+        try { $item = (Get-OutlookItem $ref).Item } catch { if ("$_" -eq 'mail-gone') { continue }; throw }
+        @{ ref = $ref; subject = [string]$item.Subject; from = (Get-SenderText $item); date = (Get-UtcText $item.ReceivedTime) }
+    }) }
+}
+
 function Show-OutlookMail([string]$Ref) {
     $item = (Get-OutlookItem $Ref).Item
     $item.Display($false)
@@ -538,12 +546,20 @@ function Get-OutlookFolders {
 
 function Move-OutlookMailTo([string]$Ref, [string]$FolderRef) {
     $found = Get-OutlookItem $Ref -Full
-    $entry, $key = $FolderRef.Split('-')
-    if ($key -ne $found.Mailbox.Key) { throw 'mail-folder' }
+    $store = $found.Mailbox.Store
     $folder = $null
-    try { $folder = $found.Item.Session.GetFolderFromID($entry, $found.Mailbox.Store.StoreID) } catch { }
+    if ($FolderRef -eq 'inbox') { $folder = $store.GetDefaultFolder(6) }
+    elseif ($FolderRef -eq 'spam') { $folder = $store.GetDefaultFolder(23) }
+    else {
+        $entry, $key = $FolderRef.Split('-')
+        if ($key -ne $found.Mailbox.Key) { throw 'mail-folder' }
+        try { $folder = $found.Item.Session.GetFolderFromID($entry, $store.StoreID) } catch { }
+    }
     if (!$folder -or $folder.DefaultItemType -ne 0) { throw 'mail-folder' }
-    return Get-MailState (Move-OutlookMail $found.Item $folder) $found.Mailbox
+    $back = [string]$found.Item.Parent.EntryID + '-' + $found.Mailbox.Key
+    $state = Get-MailState (Move-OutlookMail $found.Item $folder) $found.Mailbox
+    $state.back = $back
+    return $state
 }
 
 function Select-OutlookMailbox($Session, [string]$Address) {
@@ -645,17 +661,24 @@ function Get-EventGuests($Item) {
     }
 }
 
-function Get-EventData($Item, $Mailbox) {
+function Get-EventData($Item, $Mailbox, [switch]$Every) {
     $ref = [string]$Item.EntryID + '-' + $Mailbox.Key
+    $series = ''
     # Every day of a repeating event has the same id in Outlook, so its start time tells them apart.
-    if ($Item.IsRecurring) { $ref += '-' + ([DateTime]$Item.Start).ToString('yyyyMMddHHmm') }
+    # -Every is the whole series, which has no day of its own.
+    if ($Item.IsRecurring -and !$Every) { $series = $ref; $ref += '-' + ([DateTime]$Item.Start).ToString('yyyyMMddHHmm') }
     $notes = [string]$Item.Body
     if ($notes.Length -gt 4000) { $notes = $notes.Substring(0, 4000) }
     # 0 is the person's own event, 1 a meeting they organize, and anything else somebody else's or a cancelled one.
     $status = [int]$Item.MeetingStatus
     $data = @{ ref = $ref; version = (Get-EventVersion $Item); mailbox = $Mailbox.Address; title = [string]$Item.Subject; location = [string]$Item.Location
         notes = $notes.Trim(); repeats = [bool]$Item.IsRecurring; guests = @(Get-EventGuests $Item)
-        invited = ($status -gt 1); editable = ($status -eq 0 -or ($status -eq 1 -and !$Item.IsRecurring)) }
+        invited = ($status -gt 1); editable = (!$Every -and ($status -eq 0 -or ($status -eq 1 -and !$Item.IsRecurring)))
+        removable = ($status -ne 1 -or !$Item.IsRecurring); series = $series; free = ([int]$Item.BusyStatus -eq 0) }
+    if ($status -gt 1) {
+        $data.organizer = [string]$Item.Organizer
+        $data.response = [string]@{ 2 = 'tentative'; 3 = 'accepted'; 4 = 'declined' }[[int]$Item.ResponseStatus]
+    }
     if ($Item.AllDayEvent) {
         $data.date = ([DateTime]$Item.Start).ToString('yyyy-MM-dd')
         $data.endDate = ([DateTime]$Item.End).ToString('yyyy-MM-dd')
@@ -691,13 +714,13 @@ function Get-OutlookEvent([string]$Ref, [string]$Version, [switch]$Any) {
     $parts = $Ref.Split('-')
     $found = Get-OutlookItem ($parts[0] + '-' + $parts[1]) -Full -Class 26
     $item = $found.Item
+    $every = $false
     if ($parts.Count -gt 2) {
         $start = [DateTime]::ParseExact($parts[2], 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture)
         try { $item = $item.GetRecurrencePattern().GetOccurrence($start) } catch { throw 'mail-repeats' }
-    } elseif ($item.IsRecurring) { throw 'mail-repeats' }
-    if ($Any) { return [pscustomobject]@{ Item = $item; Mailbox = $found.Mailbox } }
-    if ((Get-EventVersion $item) -ne $Version) { throw 'mail-changed' }
-    return [pscustomobject]@{ Item = $item; Mailbox = $found.Mailbox }
+    } else { $every = [bool]$item.IsRecurring }
+    if (!$Any -and (Get-EventVersion $item) -ne $Version) { throw 'mail-changed' }
+    return [pscustomobject]@{ Item = $item; Mailbox = $found.Mailbox; Every = $every }
 }
 
 function Save-OutlookEvent($Request) {
@@ -706,6 +729,7 @@ function Save-OutlookEvent($Request) {
         $found = Get-OutlookEvent ([string]$event.ref) ([string]$event.version)
         $item = $found.Item
         $mailbox = $found.Mailbox
+        if ($found.Every) { throw 'mail-repeats' }
         if ($item.MeetingStatus -gt 1) { throw 'mail-invited' }
         if ($item.MeetingStatus -eq 1 -and $item.IsRecurring) { throw 'mail-meeting' }
     } else {
@@ -730,10 +754,12 @@ function Save-OutlookEvent($Request) {
     }
     # Left out means "leave the guests as they are".
     if ($null -ne $event.guests) { Set-EventGuests $item @($event.guests | Where-Object { $_ }) $mailbox }
+    # Guests get the invitation or the update, but only when the person approved that in Bob.
+    $guests = $item.MeetingStatus -eq 1 -and @(Get-EventGuests $item).Count -gt 0
+    if ($guests -and !$event.notify) { throw 'mail-guests' }
     $item.Save()
     $data = Get-EventData $item $mailbox
-    # Guests get the invitation or the update. The person approved that in Bob.
-    if ($item.MeetingStatus -eq 1) { $item.Send() }
+    if ($guests) { $item.Send() }
     return @{ event = $data }
 }
 
@@ -750,10 +776,11 @@ function Set-EventGuests($Item, [string[]]$Guests, $Mailbox) {
     Set-SendingAccount $Item $Mailbox
 }
 
-function Remove-OutlookEvent([string]$Ref, [string]$Version) {
+function Remove-OutlookEvent([string]$Ref, [string]$Version, [bool]$Notify) {
     $item = (Get-OutlookEvent $Ref $Version).Item
     if ($item.MeetingStatus -eq 1 -and $item.IsRecurring) { throw 'mail-meeting' }
-    if ($item.MeetingStatus -eq 1) {
+    if ($item.MeetingStatus -eq 1 -and @(Get-EventGuests $item).Count -gt 0) {
+        if (!$Notify) { throw 'mail-guests' }
         # Tells the guests it is cancelled.
         $item.MeetingStatus = 5
         $item.Send()
@@ -1008,6 +1035,8 @@ while ($true) {
                         $lastResult.mail = Invoke-Outlook { Find-OutlookMail $job.mail }
                     } elseif ($job.action -eq 'mail-read') {
                         $lastResult.mail = Invoke-Outlook { Read-OutlookMail ([string]$job.mail.ref) }
+                    } elseif ($job.action -eq 'mail-peek') {
+                        $lastResult.mail = Invoke-Outlook { Get-MailTitles @($job.mail.refs) }
                     } elseif ($job.action -eq 'mail-open') {
                         Invoke-Outlook { Show-OutlookMail ([string]$job.mail.ref) }
                         $lastResult.opened = $true
@@ -1016,7 +1045,7 @@ while ($true) {
                     } elseif ($job.action -eq 'mail-event-get') {
                         $lastResult.mail = Invoke-Outlook {
                             $found = Get-OutlookEvent ([string]$job.mail.ref) '' -Any
-                            @{ event = (Get-EventData $found.Item $found.Mailbox) }
+                            @{ event = (Get-EventData $found.Item $found.Mailbox -Every:$found.Every) }
                         }
                     } elseif ($job.action -eq 'mail-folders') {
                         $lastResult.mail = Invoke-Outlook { Get-OutlookFolders }
@@ -1033,7 +1062,7 @@ while ($true) {
                                 'mail-draft' { Save-OutlookDraft $job.mail }
                                 'mail-send' { Send-OutlookMail $job.mail }
                                 'mail-event-save' { Save-OutlookEvent $job.mail }
-                                'mail-event-delete' { Remove-OutlookEvent ([string]$job.mail.ref) ([string]$job.mail.version) }
+                                'mail-event-delete' { Remove-OutlookEvent ([string]$job.mail.ref) ([string]$job.mail.version) ([bool]$job.mail.notify) }
                             }
                         }
                     } elseif ($job.action -eq 'mail-forget') {

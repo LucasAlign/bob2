@@ -7,7 +7,7 @@ class FakeMail {
     [int]$Class = 43; [string]$EntryID; [string]$Subject; [string]$SenderName; [string]$SenderEmailAddress; [string]$SenderEmailType = 'SMTP'
     [string]$To = 'Gary'; [string]$Body; [DateTime]$ReceivedTime; [bool]$UnRead; [int]$FlagStatus; $Parent; $PropertyAccessor; $GetInspector
     [string]$CC; [string]$BCC; [int]$BodyFormat; $Session; $Folder; $Recipients = [FakeRecipients]::new()
-    [string]$Location; [DateTime]$Start; [DateTime]$End; [bool]$AllDayEvent; [bool]$IsRecurring; [int]$MeetingStatus; [DateTime]$LastModificationTime = [DateTime]'2026-01-01'
+    [string]$Location; [DateTime]$Start; [DateTime]$End; [bool]$AllDayEvent; [bool]$IsRecurring; [int]$MeetingStatus; [int]$BusyStatus = 2; [string]$Organizer; [int]$ResponseStatus; [DateTime]$LastModificationTime = [DateTime]'2026-01-01'
     [void] Note([string]$what) { Add-Content -LiteralPath $env:FAKE_CHANGES -Value ($what + '|' + $this.Subject + '|' + $this.To + '|' + $this.CC + '|' + ($this.Body -replace '\r?\n', '/') + '|' + $this.Parent.EntryID) }
     [void] Save() { $this.LastModificationTime = $this.LastModificationTime.AddMinutes(1); $this.Note('save') }
     [void] Send() { $this.Note('send'); [void]$this.Parent.Items.Remove($this) }
@@ -23,6 +23,8 @@ class FakeMail {
     }
     [object] Reply() { $new = [FakeMail]@{ Subject = 'RE: ' + $this.Subject; EntryID = '9' * 40; Parent = $this.Parent; Session = $this.Session }; $new.Recipients.Owner = $new; $this.Session.All += $new; return $new }
     [object] Respond([int]$kind, [bool]$a, [bool]$b) { return [FakeMail]@{ Subject = "answer $kind " + $this.Subject; Parent = $this.Parent } }
+    [object] GetRecurrencePattern() { return $this }
+    [object] GetOccurrence([DateTime]$start) { if ($start -ne $this.Start) { throw 'No such day' }; return [FakeMail]@{ Class = 26; EntryID = $this.EntryID; Subject = $this.Subject + ' (one day)'; IsRecurring = $true; Start = $this.Start; End = $this.End; Parent = $this.Parent; LastModificationTime = $this.LastModificationTime } }
     [void] Display([bool]$modal) { Set-Content -LiteralPath $env:FAKE_OPENED -Value $this.Subject }
 }
 class FakeAccessor { [string] GetProperty([string]$name) { return 'dana@sbra.example' } }
@@ -114,8 +116,9 @@ $own = New-Store 'store-gary' @(
     @{ Folder = 'Inbox'; EntryID = 'D' * 40; Subject = 'Lunch'; SenderName = 'Lee'; SenderEmailAddress = 'lee@x.example'; Body = 'Sandwiches'; ReceivedTime = $now.AddDays(-1) },
     @{ Folder = 'Inbox'; EntryID = 'F' * 40; Class = 53; Subject = 'Roof meeting invite'; ReceivedTime = $now },
     @{ Folder = 'Calendar'; EntryID = '1' * 40; Class = 26; Subject = 'Dentist'; Location = 'Main St'; Body = 'Bring card'; Start = $now.Date.AddDays(1).AddHours(9); End = $now.Date.AddDays(1).AddHours(10) },
-    @{ Folder = 'Calendar'; EntryID = '2' * 40; Class = 26; Subject = 'Board meeting'; MeetingStatus = 3; Start = $now.Date.AddDays(2).AddHours(9); End = $now.Date.AddDays(2).AddHours(10) },
-    @{ Folder = 'Calendar'; EntryID = '3' * 40; Class = 26; Subject = 'Holiday'; AllDayEvent = $true; Start = $now.Date.AddDays(3); End = $now.Date.AddDays(4) })
+    @{ Folder = 'Calendar'; EntryID = '2' * 40; Class = 26; Subject = 'Board meeting'; MeetingStatus = 3; Organizer = 'Pat'; ResponseStatus = 5; Start = $now.Date.AddDays(2).AddHours(9); End = $now.Date.AddDays(2).AddHours(10) },
+    @{ Folder = 'Calendar'; EntryID = '3' * 40; Class = 26; Subject = 'Holiday'; AllDayEvent = $true; Start = $now.Date.AddDays(3); End = $now.Date.AddDays(4) },
+    @{ Folder = 'Calendar'; EntryID = '4' * 40; Class = 26; Subject = 'Walk'; IsRecurring = $true; BusyStatus = 0; Start = $now.Date.AddDays(1).AddHours(7); End = $now.Date.AddDays(1).AddHours(8) })
 # Someone else's mailbox that is open in Outlook but isn't one of this person's accounts.
 $null = New-Store 'store-boss' @(@{ Folder = 'Inbox'; EntryID = 'E' * 40; Subject = 'Secret roof'; SenderName = 'Boss'; SenderEmailAddress = 'b@b.example'; Body = 'roof'; ReceivedTime = $now })
 $fake.Accounts = @([pscustomobject]@{ SmtpAddress = 'gary@sbra.example'; DeliveryStore = $own })

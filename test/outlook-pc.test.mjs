@@ -295,7 +295,12 @@ test('the real helper script changes email only after the wider Yes', { skip: no
   const back = await box.restore(bare(trashed.id));
   assert.equal(back.inInbox, false, 'it goes back where it was, which was Archive');
   const inbox = await box.move(bare(back.id), folders[0].id);
-  assert.equal(inbox.inInbox, true);
+  assert.deepEqual([inbox.inInbox, inbox.back], [true, folders[1].id]);
+  const [peeked, ...more] = await box.peek([bare(inbox.id), '0'.repeat(40) + bare(inbox.id).slice(40)]);
+  assert.deepEqual([peeked.id, peeked.title, more.length], [inbox.id, 'Roof estimate', 0], 'an email that is gone is left out');
+  const spam = await box.move(bare(inbox.id), 'spam');
+  assert.deepEqual([spam.inInbox, spam.back], [false, folders[0].id]);
+  Object.assign(inbox, await box.move(bare(spam.id), 'inbox'));
 
   const before = changes().length;
   await box.send({ recipient: 'dana@sbra.example', cc: ['lee@x.example'], subject: 'Re: Roof estimate', body: 'Yes.\nThanks!', replyTo: bare(inbox.id) });
@@ -321,13 +326,13 @@ test('the real helper script reads and changes the calendar', { skip: noPwsh }, 
   const range = { start: Date.now(), end: Date.now() + 7 * 86400000 };
   const events = await box.calendar.events(range);
   const byTitle = title => events.find(event => event.title === title);
-  assert.deepEqual(events.map(event => event.title).sort(), ['Board meeting', 'Dentist', 'Holiday']);
+  assert.deepEqual(events.map(event => event.title).sort(), ['Board meeting', 'Dentist', 'Holiday', 'Walk']);
   const dentist = byTitle('Dentist');
   assert.deepEqual([dentist.location, dentist.notes, dentist.editable, dentist.calendar, dentist.guests], ['Main St', 'Bring card', true, 'gary@sbra.example', []]);
   assert.equal(Date.parse(dentist.endDateTime) - Date.parse(dentist.dateTime), 3600000);
   assert.match(byTitle('Holiday').date, /^\d{4}-\d\d-\d\d$/);
   const board = byTitle('Board meeting');
-  assert.deepEqual([board.invited, board.editable, board.guests.map(guest => guest.email)], [true, false, ['pat@x.example']]);
+  assert.deepEqual([board.invited, board.organizer, board.editable, board.removable, board.guests.map(guest => guest.email)], [true, 'Pat', false, true, ['pat@x.example']]);
   await assert.rejects(box.calendar.save({ ...board, id: bare(board.id), title: 'Mine now' }), /Somebody else organizes/);
   await box.calendar.respond(bare(board.id), 'accepted');
   assert.match(changes().at(-1), /^send\|answer 3 Board meeting/);
@@ -341,9 +346,23 @@ test('the real helper script reads and changes the calendar', { skip: noPwsh }, 
   const day = await box.calendar.save({ title: 'Trip', notes: '', location: '', date: '2027-03-01', endDate: '2027-03-03' });
   assert.deepEqual([day.title, day.date, day.endDate], ['Trip', '2027-03-01', '2027-03-03']);
   assert.ok(!changes().some(line => line.startsWith('send|Trip')), 'nobody is emailed about an event without guests');
-  const party = await box.calendar.save({ title: 'Party', notes: '', location: '', dateTime: later, endDateTime: moved.endDateTime, guests: ['pat@x.example'] });
+  const plan = { title: 'Party', notes: '', location: '', dateTime: later, endDateTime: moved.endDateTime, guests: [{ email: 'pat@x.example' }] };
+  const quiet = changes().length;
+  await assert.rejects(box.calendar.save(plan), /guests in Outlook who would be emailed/);
+  assert.equal(changes().length, quiet, 'nobody is emailed without the person’s Yes');
+  const party = await box.calendar.save({ ...plan, notify: true });
   assert.match(changes().at(-1), /^send\|Party/);
   assert.equal(party.guests[0].email, 'pat@x.example');
   await box.calendar.remove(bare(dentist.id), moved.version);
   assert.match(changes().at(-1), /^delete\|Dentist/);
+
+  // One day of a repeating event, or all of them.
+  const walk = byTitle('Walk');
+  assert.deepEqual([walk.repeats, walk.free, bare(walk.id).startsWith(bare(walk.series) + '-')], [true, true, true]);
+  const every = await box.calendar.get(bare(walk.series));
+  assert.deepEqual([every.id, every.series, every.repeats, every.editable, every.removable], [walk.series, undefined, true, false, true]);
+  await box.calendar.remove(bare(walk.id), walk.version);
+  assert.match(changes().at(-1), /^delete\|Walk \(one day\)/);
+  await box.calendar.remove(bare(every.id), every.version);
+  assert.match(changes().at(-1), /^delete\|Walk\|/);
 });

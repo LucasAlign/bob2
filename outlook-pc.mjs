@@ -9,7 +9,6 @@ export const outlookHelperVersion = 6;
 // The first helper that can change things and use the calendar.
 export const outlookFullVersion = 8;
 export const readOnlyMessage = 'Bob is only allowed to read email in Outlook on your computer. To let it do more, press “Use Outlook on my computer” in Connections and answer Yes there.';
-const calendarMessage = 'Bob isn’t allowed to use the Outlook calendar yet. Press “Use Outlook on my computer” in Connections and answer Yes there.';
 
 const reasons = {
   'mail-consent': 'Bob needs your OK to read Outlook on this computer. Connect Outlook on your computer again in Connections.',
@@ -19,6 +18,7 @@ const reasons = {
   'mail-recipient': 'Outlook didn’t accept that email address. Nothing was sent.',
   'mail-unsure': 'The Bob helper was interrupted, so Bob isn’t sure this went through. Look in Outlook before you try again.',
   'mail-meeting': 'Bob can’t make that change to a meeting with other people. Change it in Outlook, so everyone gets the update.',
+  'mail-guests': 'This event has guests in Outlook who would be emailed, so nothing was changed. Refresh the calendar and try again.',
   'mail-invited': 'Somebody else organizes this event, so Bob can’t change it.',
   'mail-notinvited': 'This event isn’t an invitation, so there is nothing to answer.',
   'mail-folder': 'That folder isn’t there any more. Pick another one.',
@@ -70,7 +70,8 @@ function cleanEvent(row) {
   return times ? [{ ref: row.ref, version: words(row.version, 40), title: words(row.title, 180) || 'Untitled event', notes: words(row.notes, 4000),
     location: words(row.location, 300), color: 'sky', invited: row.invited === true,
     guests: (Array.isArray(row.guests) ? row.guests : []).slice(0, 100).map(guest => ({ email: words(guest?.email, 254).toLowerCase(), name: words(guest?.name, 120), response: words(guest?.response, 20) })),
-    repeats: row.repeats === true, editable: row.editable === true, ...times }] : [];
+    repeats: row.repeats === true, series: refPattern.test(row.series ?? '') ? row.series : '', editable: row.editable === true, removable: row.removable === true,
+    ...(row.invited === true ? { organizer: words(row.organizer, 200), response: words(row.response, 20) } : {}), ...(row.free === true ? { free: true } : {}), ...times }] : [];
 }
 
 const broken = { error: 'Outlook on your computer sent an answer Bob couldn’t read. Look in Outlook before you try again.' };
@@ -80,6 +81,7 @@ export function helperAnswer(action, input) {
   if (input.error) return { error: helperProblem(input) };
   const mail = input.mail ?? {};
   if (action === 'mail-search') return { items: (Array.isArray(mail.items) ? mail.items : []).slice(0, 10).flatMap(cleanItem), partial: mail.partial === true };
+  if (action === 'mail-peek') return { items: (Array.isArray(mail.items) ? mail.items : []).slice(0, 20).flatMap(cleanItem) };
   if (action === 'mail-read') {
     const { ref, title, snippet, detail, ...rest } = cleanItem({ ...mail, ref: '0'.repeat(16) + '-' + '0'.repeat(12) })[0];
     return { message: { ...rest, subject: title, from: detail, to: words(mail.to, 500), cc: words(mail.cc, 500), inInbox: mail.inInbox === true,
@@ -91,7 +93,7 @@ export function helperAnswer(action, input) {
   }
   if (action === 'mail-calendar') return { events: (Array.isArray(mail.events) ? mail.events : []).slice(0, 300).flatMap(cleanEvent), partial: mail.partial === true };
   if (['mail-modify', 'mail-trash', 'mail-restore', 'mail-move'].includes(action)) {
-    return refPattern.test(mail.ref ?? '') ? { message: { ref: mail.ref, unread: mail.unread === true, starred: mail.starred === true, inInbox: mail.inInbox === true } } : broken;
+    return refPattern.test(mail.ref ?? '') ? { message: { ref: mail.ref, unread: mail.unread === true, starred: mail.starred === true, inInbox: mail.inInbox === true, ...(refPattern.test(mail.back ?? '') ? { back: mail.back } : {}) } } : broken;
   }
   if (action === 'mail-draft') return refPattern.test(mail.ref ?? '') ? { ref: mail.ref } : broken;
   if (action === 'mail-folders') return { folders: (Array.isArray(mail.folders) ? mail.folders : []).slice(0, 200).filter(row => refPattern.test(row?.ref ?? '')).map(row => ({ ref: row.ref, name: words(row.name, 200) })) };
@@ -119,8 +121,8 @@ export function outlookPcBox(account, ask) {
     return ask(action, input);
   };
   const id = ref => linkedId(account.id, ref);
-  const moved = ({ message: { ref, ...state } }) => ({ id: id(ref), ...state });
-  const event = ({ ref, ...row }) => ({ id: id(ref), calendar: account.email, account: account.id, ...row, editable: canWrite && row.editable });
+  const moved = ({ message: { ref, back, ...state } }) => ({ id: id(ref), ...state, ...(back ? { back: id(back) } : {}) });
+  const event = ({ ref, series, ...row }) => ({ id: id(ref), calendar: account.email, account: account.id, ...row, ...(series ? { series: id(series) } : {}) });
   const message = ({ recipient, cc = [], bcc = [], subject, body, replyTo }) => ({ recipient, cc, bcc, subject, body, replyTo, mailbox: account.email });
   const refOf = value => value ? parseLinkedId(value)?.ref : undefined;
   return {
@@ -136,6 +138,9 @@ export function outlookPcBox(account, ask) {
       const { message } = await ask('mail-read', { ref });
       return { id: id(ref), account: account.id, readOnly: !canWrite, onComputer: true, messageId: '', references: '', ...message };
     },
+    async peek(refs) {
+      return (await ask('mail-peek', { refs })).items.map(({ ref, title, detail, date }) => ({ id: id(ref), title, detail, date }));
+    },
     open: ref => ask('mail-open', { ref }),
     modify: (ref, add, remove) => change('mail-modify', { ref, add, remove }).then(moved),
     // Moves to Deleted Items; nothing is erased. restore() puts it back where it was.
@@ -145,32 +150,37 @@ export function outlookPcBox(account, ask) {
       if (!canWrite) throw plainProblem(readOnlyMessage);
       return (await ask('mail-folders', {})).folders.map(row => ({ id: id(row.ref), name: row.name }));
     },
-    move: (ref, folder) => change('mail-move', { ref, folder: refOf(folder) }).then(moved),
+    // `folder` is one of folders(), 'inbox', or 'spam'. `back` in the answer is the folder it came from.
+    move: (ref, folder) => change('mail-move', { ref, folder: ['inbox', 'spam'].includes(folder) ? folder : refOf(folder) }).then(moved),
     draft: input => change('mail-draft', message(input)).then(result => id(result.ref)),
     send: (input, draftId) => change('mail-send', { ...message(input), draft: refOf(draftId) })
       .then(result => result.waiting ? { note: 'It’s in the Outbox in Outlook on your computer and goes out once Outlook is online.' } : {}),
-    calendar: {
-      canWrite,
+    // Reading the calendar needs the wider Yes too, so there is none before that.
+    calendar: canWrite ? {
       // Everything between two times (milliseconds).
       async events({ start, end }) {
-        if (!canWrite) throw plainProblem(calendarMessage);
         const { events, partial } = await ask('mail-calendar', { start: new Date(start).toISOString(), end: new Date(end).toISOString() });
         return Object.assign(events.map(event), partial ? { note: 'There are more events in Outlook than Bob can show at once.' } : {});
       },
       async get(ref) {
-        if (!canWrite) throw plainProblem(calendarMessage);
         return event((await ask('mail-event-get', { ref })).event);
       },
       // `input` is Bob's usual event. With an id (the ref on its own), it changes that event, and only that day of a
-      // repeating one. Guests are emailed the invitation or the update, so approval comes first.
+      // repeating one. Guests are only emailed with `notify`, which stands for the person's approval. Without it,
+      // the helper refuses to change an event that has guests.
       save(input, { move = false } = {}) {
-        const { title, notes, location, date, endDate, dateTime, endDateTime, version, guests } = input;
+        const { title, notes, location, date, endDate, dateTime, endDateTime, version, guests, notify } = input;
         return change('mail-event-save', { move, mailbox: account.email,
-          event: { ref: input.id || undefined, version, guests: guests?.map(guest => guest.email ?? guest), title, notes, location, date, endDate, dateTime, endDateTime } }).then(result => event(result.event));
+          event: { ref: input.id || undefined, version, notify: notify === true, guests: guests?.map(guest => guest.email ?? guest), title, notes, location, date, endDate, dateTime, endDateTime } }).then(result => event(result.event));
       },
-      remove: (ref, version) => change('mail-event-delete', { ref, version }).then(() => ({ removed: true })),
-      // 'accepted', 'tentative', or 'declined'. Emails the organizer.
-      respond: (ref, answer) => change('mail-event-answer', { ref, answer }).then(() => ({ answered: answer })),
-    },
+      // The ref of a series deletes every date of it.
+      remove: (ref, version, { notify = false } = {}) => change('mail-event-delete', { ref, version, notify }).then(() => ({ removed: true })),
+      // 'accepted', 'tentative', or 'declined'. Emails the organizer. Once that is done, failing to read the event
+      // again is not a problem to report.
+      async respond(ref, answer) {
+        await change('mail-event-answer', { ref, answer });
+        return answer === 'declined' ? null : this.get(ref).catch(() => null);
+      },
+    } : undefined,
   };
 }
