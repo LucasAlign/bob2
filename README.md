@@ -102,7 +102,19 @@ Say "remind me to call Mom at 5" or "remind me to take my pills tomorrow morning
 
 Reminders and check-ins are listed under Memory, where you can pause, resume, or remove them, and see whether each reminder reached your phone.
 
-**Reminders with Bob closed.** Under Memory → Reminders on your phone, press **Send reminders to this phone**. Bob's server then pushes each due reminder to that phone or computer (Web Push), even with every Bob tab closed, retries if the notification service is down, and never sends the same reminder twice. On iPhone, add Bob to the Home Screen first (Share → Add to Home Screen) and open it from there. Set `BOB_VAPID_PRIVATE_KEY` in production secrets so phones stay signed up across redeploys; otherwise Bob makes a key in its data folder. "Sent" means the phone's notification service accepted it, not that you saw it. See [docs/milestone-1.md](docs/milestone-1.md).
+## Notifications and sorted email
+
+Bob offers **Turn on notifications** on the main screen, and **Tools → Notifications** has a switch for each kind, a test button, and the list of devices. Notifications are sent by Bob's server (Web Push), so they arrive with every Bob tab closed. On iPhone, add Bob to the Home Screen first (Share → Add to Home Screen) and open it from there. "Sent" means the phone's notification service accepted it, not that you saw it. Set `BOB_VAPID_PRIVATE_KEY` in production secrets so phones stay signed up across redeploys. See [docs/milestone-1.md](docs/milestone-1.md).
+
+Bob can tell you about:
+
+- **Reminders** you asked for (always on), retried if the notification service is down and never sent twice.
+- **Important email**, with a one-line summary. Tapping it opens the email.
+- **A morning roundup** after 8 am of what needs you and what can wait. Email that arrives between 9 pm and 8 am waits for it.
+- **Calendar events** on your main Google calendar, about 15 minutes before they start.
+- **Bob's check-ins**, such as "How did the dentist go?"
+
+**Tools → Sorted email** (or "Sort my email") lists new email under Needs you, Can wait, and You can skip these. *Skip this sender* and *This sender matters* teach Bob about a sender. Likely scams are flagged and never sent as important. Sorting only reads: it never sends, moves, deletes, or marks an email. While notifications are on, Bob checks every two minutes and sends the text of new unread email to the configured AI to sort it; turn off both email switches to stop that. One-line summaries are kept in your own database for 14 days. Without an AI key, Bob only separates obvious mass mail. Outlook read from your own Windows PC isn't sorted yet.
 
 ## Show Bob a photo or a link
 

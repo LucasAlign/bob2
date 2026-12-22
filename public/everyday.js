@@ -5,7 +5,7 @@ import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase
 import { createFinder } from './find.js';
 import { parseFind } from './find-query.js';
 import { byTopic } from './topics.js';
-import { turnOnPhoneReminders } from './push.js';
+import { turnOnNotifications } from './push.js';
 import { cacheFact, conversation, draftEmail, factFrom, facts, forgetFact, localHeadsUp, matchFact, recordTurn, rememberFact, userName, workSnapshot } from './conversation.js';
 
 // Common misspellings and texting shortcuts, fixed before Bob reads a request.
@@ -148,6 +148,9 @@ export function intentFor(request, now = new Date()) {
   if (fact) return { kind: 'remember', fact };
   const reminder = reminderIntent(phrase, now);
   if (reminder) return reminder;
+  const polite = phrase.replace(/[’‘]/g, "'").replace(/^(?:(?:can|could|would|will) you |please |hey bob[, ]+|bob[, ]+)+/i, '');
+  if (/^(?:turn (?:on|off)|enable|disable|stop|start|change|set up|open|show(?: me)?)\s+(?:the |my |all )?(?:push )?(?:notifications?|alerts?)(?: settings?)?[.!?]?$|^(?:notify|alert) me[.!?]?$|^(?:push )?notifications?[.!?]?$/i.test(polite)) return { kind: 'view', view: 'notifications' };
+  if (/^(?:sort|triage|go through|sift through|prioriti[sz]e)\s+(?:through )?(?:my |the )?(?:new )?(?:e-?mails?|inbox|mail)(?: for me)?[.!?]?$|^(?:what'?s|what is|which e-?mails? (?:is|are)|show me what'?s)\s+important\s*(?:in my (?:e-?mails?|inbox|mail))?[.!?]?$|^(?:open|show(?: me)?)\s+(?:my |the )?(?:sorted|important) (?:e-?mails?|mail)[.!?]?$/i.test(polite)) return { kind: 'view', view: 'sorted' };
   const work = productivityIntent(phrase, now);
   if (work) return work;
   const grant = /\b(?:grant applications?|grant forms?|apply for (?:a |the )?grant|(?:train|teach)\b.+\b(?:organizations?|nonprofits?)|organi[sz]ation profiles?)\b/i.test(phrase);
@@ -901,7 +904,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const message = '⏰ Okay! I’ll remind you to ' + yours(intent.text) + ' ' + whenLabel(checkIn.due) + '.';
     // If no phone gets reminders yet, offer it right here: otherwise it only shows while Bob is open.
     const reach = await api('push').catch(() => ({ devices: [true] }));
-    const phone = reach.devices?.length ? [] : [button('Send it to my phone too', async () => answer(await turnOnPhoneReminders()))];
+    const phone = reach.devices?.length ? [] : [button('Send it to my phone too', async () => answer(await turnOnNotifications()))];
     answer(message, button('Undo', async () => {
       await api('checkins/remove', { id: checkIn.id });
       answer('Okay, no reminder.');

@@ -30,6 +30,8 @@
       <summary>Tools</summary>
       <nav aria-label="Bob tools">
         <a href="#today" data-open-view="today">Today</a>
+        <a href="#sorted" data-open-view="sorted">Sorted email</a>
+        <a href="#notifications" data-open-view="notifications">Notifications</a>
         <a href="#projects" data-open-view="projects">Projects &amp; tasks</a>
         <a href="#work-search" data-open-view="work-search">Search work</a>
         <a href="#notes" data-open-view="notes">Notes</a>
@@ -62,6 +64,7 @@
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
         <button class="quiet" type="button" data-request="What’s new in my email?">✉️ What’s new in my email?</button>
+        <button class="quiet" type="button" data-request="Sort my email">📬 Sort my email</button>
         <button class="quiet" type="button" id="suggest-reminder">⏰ Set a reminder</button>
         <button class="quiet" type="button" id="suggest-letter">📷 Explain a letter or bill</button>
         <button class="quiet more-ideas" type="button" id="more-ideas" aria-expanded="false" aria-controls="extra-ideas">More ideas</button>
@@ -79,6 +82,7 @@
     <div id="transcript" class="transcript" aria-label="Earlier in this conversation" hidden></div>
     <div id="heads-up" class="heads-up" aria-live="polite" hidden></div>
     <div id="checkins" class="checkins" aria-live="polite" hidden></div>
+    <div id="push-offer" class="checkin-card push-offer" role="region" aria-label="Notifications" hidden></div>
     <p id="request-turn" class="request-turn" hidden></p>
     <section class="panel home-panel" id="answer" aria-labelledby="answer-heading" hidden>
       <h2 id="answer-heading" class="sr-only">Bob’s answer</h2>
@@ -289,7 +293,7 @@
           <h3>Reminders and check-ins</h3>
           <p class="muted">Reminders you asked for, and times Bob plans to ask how something went.</p>
           <ul id="memory-checkins" class="work-list"></ul>
-          <div id="push-panel" class="push-panel"></div>
+          <p><a href="#notifications" data-open-view="notifications">Choose what Bob notifies you about</a></p>
         </section>
         <section>
           <h3>Remembered grant answers</h3>
@@ -374,6 +378,27 @@
         <p id="packet-status" role="status"></p>
       </form>
     </dialog>
+    <section class="panel" id="sorted" data-view hidden aria-labelledby="sorted-title">
+      <div class="panel-heading">
+        <h2 id="sorted-title">Sorted email</h2>
+        <button class="quiet" type="button" id="sorted-refresh">Check again</button>
+      </div>
+      <p class="muted">Bob reads your new email and sorts it. It never sends, moves, or deletes anything here.</p>
+      <p id="sorted-status" role="status"></p>
+      <div id="sorted-groups"></div>
+    </section>
+    <section class="panel" id="notifications" data-view hidden aria-labelledby="notifications-title">
+      <h2 id="notifications-title">Notifications</h2>
+      <p class="muted">Bob can reach you on this phone or computer, even when Bob is closed. Email waits until morning if it comes in between 9 pm and 8 am.</p>
+      <div id="push-top" class="push-top"></div>
+      <p id="push-status" role="status"></p>
+      <h3>What to tell you about</h3>
+      <p class="muted">Reminders you ask for always come through.</p>
+      <div id="push-kinds"></div>
+      <p id="push-missing"></p>
+      <h3>Devices that get them</h3>
+      <ul id="push-devices" class="work-list"></ul>
+    </section>
     <section class="panel" id="activity" data-view hidden aria-labelledby="activity-title">
       <h2 id="activity-title">Activity</h2>
       <button type="button" class="quiet" id="calendar-undo" hidden>Undo last calendar move</button>

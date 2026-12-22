@@ -60,7 +60,7 @@ export function deliveryStore(db, clock = Date.now) {
     },
 
     // One pass: push every due reminder to every device that hasn't accepted it yet.
-    async tick({ checkins, keys, subject, retryMs = [minute, 5 * minute, 15 * minute, 60 * minute] }) {
+    async tick({ checkins, keys, subject, followUps = false, retryMs = [minute, 5 * minute, 15 * minute, 60 * minute] }) {
       checkins.advanceRepeats();
       const now = clock();
       const targets = devices();
@@ -75,7 +75,7 @@ export function deliveryStore(db, clock = Date.now) {
           }
         }
       }
-      for (const row of checkins.deliverable(now - giveUpAfter)) {
+      for (const row of checkins.deliverable(now - giveUpAfter, followUps)) {
         for (const device of targets) {
           // A device turned on later doesn't get a backlog of old reminders.
           if (row.due < device.created - lateAfter) continue;
@@ -87,8 +87,9 @@ export function deliveryStore(db, clock = Date.now) {
           // Marked first, so a crash mid-send retries in a couple of minutes instead of never.
           record(row.id, row.due, device.id, { status: 'sending', attempts, next_try: now + 2 * minute });
           const late = now - row.due > lateAfter;
-          const message = { title: '⏰ Reminder from Bob', body: (late ? '(Late) ' : '') + row.text, tag: 'bob-' + row.id,
-            id: row.id, due: row.due, url: '/', actions: true };
+          const message = row.kind === 'reminder'
+            ? { title: '⏰ Reminder from Bob', body: (late ? '(Late) ' : '') + row.text, tag: 'bob-' + row.id, id: row.id, due: row.due, url: '/', actions: true }
+            : { title: '💬 Bob', body: row.text, tag: 'bob-' + row.id, url: '/' };
           const result = await sendPush(device, message, keys, { subject, topic: row.id.replace(/-/g, '').slice(0, 32) });
           const after = clock();
           if (result.ok) {
@@ -112,11 +113,26 @@ export function deliveryStore(db, clock = Date.now) {
       return results;
     },
 
+    // Sends one alert to every device now. True once at least one device's push service accepted it.
+    async send(message, { keys, subject, ttl }) {
+      const targets = devices();
+      const results = await Promise.all(targets.map(async device => {
+        const result = await sendPush(device, message, keys, { subject, ttl });
+        if (result.gone) db.prepare('DELETE FROM push_devices WHERE id = ?').run(device.id);
+        else if (result.ok) db.prepare('UPDATE push_devices SET last_ok = ?, failures = 0 WHERE id = ?').run(clock(), device.id);
+        else db.prepare('UPDATE push_devices SET failures = failures + 1 WHERE id = ?').run(device.id);
+        return result.ok;
+      }));
+      return results.includes(true);
+    },
+
+    removeAll: () => db.prepare('DELETE FROM push_devices').run(),
+
     // A test message to every device, sent right away. Results say what the push service answered.
     async test({ keys, subject }) {
       const results = [];
       for (const device of devices()) {
-        const result = await sendPush(device, { title: 'Bob', body: 'This is how Bob’s reminders will look.', tag: 'bob-test', url: '/' },
+        const result = await sendPush(device, { title: 'Bob', body: 'It works! This is how Bob’s notifications will look.', tag: 'bob-test', url: '/' },
           keys, { subject, ttl: 600 });
         if (result.gone) db.prepare('DELETE FROM push_devices WHERE id = ?').run(device.id);
         else if (result.ok) db.prepare('UPDATE push_devices SET last_ok = ?, failures = 0 WHERE id = ?').run(clock(), device.id);

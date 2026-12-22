@@ -62,8 +62,9 @@ export function checkinStore(db, clock = Date.now) {
     due: () => db.prepare(`SELECT ${fields} FROM checkins WHERE done = 0 AND paused = 0 AND due <= ? ORDER BY due LIMIT 10`).all(clock()),
     upcoming: () => db.prepare(`SELECT ${fields} FROM checkins WHERE done = 0 AND (due > ? OR paused = 1) ORDER BY due LIMIT 30`).all(clock()),
     // Reminders the server should deliver now (not paused, due, and not older than the cutoff).
-    deliverable: since => db.prepare(`SELECT ${fields} FROM checkins WHERE done = 0 AND paused = 0 AND kind = 'reminder' AND due <= ? AND due > ? ORDER BY due LIMIT 50`)
-      .all(clock(), since),
+    // Bob's own check-ins ("How did the dentist go?") are included when the person wants those too.
+    deliverable: (since, followUps = false) => db.prepare(`SELECT ${fields} FROM checkins WHERE done = 0 AND paused = 0 AND (kind = 'reminder' OR ?) AND due <= ? AND due > ? ORDER BY due LIMIT 50`)
+      .all(followUps ? 1 : 0, clock(), since),
     // A repeating reminder that was never answered moves on to its latest time, so the next one still goes out.
     advanceRepeats() {
       for (const row of db.prepare(`SELECT ${fields} FROM checkins WHERE done = 0 AND repeat != '' AND due <= ?`).all(clock())) {

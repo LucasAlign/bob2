@@ -8,7 +8,7 @@ const { DatabaseSync } = await import('node:sqlite');
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent } from './google.mjs';
+import { authorizationUrl, exchangeCode, signedInPerson, refreshAccess, readMessage, modifyMessage, sendDraft, emailAddress, availability, calendarBrief, googleConfigured, saveDraft, searchDrive, searchMail, writeCalendarEvent, eventsStarting, unreadMail } from './google.mjs';
 import { interpretWithModel, modelConfigured } from './model.mjs';
 import { aiProvider } from './ai.mjs';
 import { prepareRegistration, previewPublicPage } from './browser-use.mjs';
@@ -28,6 +28,8 @@ import { easyPassword, guessLimit, hashPassword, longestPassword, passwordMatche
 import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
+import { alertStore, eventLead } from './alerts.mjs';
+import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
 import { backupTarget, missingProductionSecrets, restoreIfEmpty, snapshotter } from './backup.mjs';
@@ -86,7 +88,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), mail: mailAccounts(database, secrets) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), triage: triageStore(database), mail: mailAccounts(database, secrets) };
   },
 });
 accounts.openAll();
@@ -97,6 +99,8 @@ const jobs = accounts.scoped('jobs');
 const companion = accounts.scoped('companion');
 const checkins = accounts.scoped('checkins');
 const delivery = accounts.scoped('delivery');
+const alerts = accounts.scoped('alerts');
+const triage = accounts.scoped('triage');
 const linkedMail = accounts.scoped('mail');
 
 // Non-Gmail mailboxes (Outlook, Yahoo, iCloud, AOL, other) for the current person. See mail-accounts.mjs.
@@ -144,7 +148,7 @@ async function deliverReminders() {
   try {
     for (const account of accounts.all()) {
       await accounts.run(account, async () => {
-        try { await account.delivery.tick({ checkins: account.checkins, ...pushOptions }); }
+        try { await account.delivery.tick({ checkins: account.checkins, followUps: account.alerts.on('checkin'), ...pushOptions }); }
         catch (error) { console.error('Reminder delivery:', error.message); }
       });
     }
@@ -152,6 +156,67 @@ async function deliverReminders() {
 }
 setInterval(deliverReminders, Number(process.env.BOB_REMINDER_TICK_MS) || 15000).unref();
 setTimeout(deliverReminders, 1000).unref();
+
+// Mailboxes Bob can sort without a computer being on. Outlook on the person's own PC isn't included.
+function mailSources(session, demo = false) {
+  const sources = [];
+  if (activeToken(session.mail)) {
+    const token = session.mail.value;
+    sources.push({ source: 'gmail', label: 'Gmail', unread: (known, limit) => unreadMail(token, known, limit).catch(error => {
+      if (error.status === 401) clearToken(session, token);
+      throw error;
+    }) });
+  }
+  for (const { account, box } of linkedBoxes()) {
+    if (account.provider === outlookPc) continue;
+    sources.push({ source: account.id, label: account.email, async unread(known, limit) {
+      const items = (await box.search({ inbox: true })).filter(item => item.unread && item.date > Date.now() - 2 * 86400000 && !known(item.id));
+      return Promise.all(items.slice(0, limit).map(async item => ({ ...await box.read(parseLinkedId(item.id).ref), id: item.id })));
+    } });
+  }
+  if (demo && !sources.length) sources.push({ source: 'demo', label: 'Sample email', unread: async (known, limit) =>
+    [...demoMailbox(session).values()].filter(message => message.inInbox && message.unread && !known(message.id)).slice(0, limit) });
+  return sources;
+}
+
+// One sorting pass at a time per person, whether Bob or the person started it.
+function sortMail(session, demo) {
+  session.sorting ??= triage.run(mailSources(session, demo), { facts: companion.memories().map(row => row.text) })
+    .finally(() => { session.sorting = null; });
+  return session.sorting;
+}
+
+// Every couple of minutes, for people with notifications on: sort new email, then send what matters.
+const googleSignins = session => ['google', 'mail', 'calendar'].filter(service => session[service]?.refresh);
+async function checkAlerts(account) {
+  if (!account.delivery.devices().length) return;
+  const session = sessionFor(account);
+  const send = (message, { ttl }) => delivery.send(message, { ...pushOptions, ttl });
+  const before = googleSignins(session);
+  await refreshTokens(session);
+  try {
+    // Without this, alerts would just quietly stop when Google asks for a new sign-in.
+    if (before.some(service => !session[service])) {
+      await send({ title: '🔌 Bob lost touch with Google', body: 'Tap to connect Google again, so Bob can keep watching your email and calendar.', tag: 'bob-google', url: '/#connections' }, { ttl: 86400 });
+    }
+    if (alerts.on('email') || alerts.on('roundup')) {
+      await sortMail(session);
+      await alerts.email(triage, send);
+    }
+    const calendar = activeToken(session.calendar) ? session.calendar : activeToken(session.google) ? session.google : null;
+    if (calendar && alerts.on('calendar')) await alerts.calendar(await eventsStarting(calendar.value, Date.now(), Date.now() + eventLead + 2 * 60000), send);
+  } finally { vault.sync(session); }
+}
+let checkingAlerts = false;
+setInterval(async () => {
+  if (checkingAlerts) return;
+  checkingAlerts = true;
+  try {
+    for (const account of accounts.all()) {
+      await accounts.run(account, () => checkAlerts(account)).catch(error => console.error('Alerts:', error.message));
+    }
+  } finally { checkingAlerts = false; }
+}, Number(process.env.BOB_ALERT_TICK_MS) || 120000).unref();
 
 // Sign in with Google is required whenever Google is set up. Without Google (local demo), each browser
 // gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
@@ -225,6 +290,7 @@ const files = new Map([
   ['/checkins.js', ['public/checkins.js', 'text/javascript; charset=utf-8']],
   ['/photo.js', ['public/photo.js', 'text/javascript; charset=utf-8']],
   ['/push.js', ['public/push.js', 'text/javascript; charset=utf-8']],
+  ['/alerts-ui.js', ['public/alerts-ui.js', 'text/javascript; charset=utf-8']],
   ['/sw.js', ['public/sw.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
   ['/icon-192.png', ['public/icon-192.png', 'image/png']],
@@ -624,6 +690,7 @@ function endAccess(key) {
   const account = key && accounts.find(key);
   if (!account) return;
   account.db.prepare('DELETE FROM logins').run();
+  account.delivery.removeAll(); // Their phones stop getting notifications too.
   const session = browsers.get(key);
   if (!session) return account.db.prepare('DELETE FROM paired_devices').run();
   codes.delete(session.code);
@@ -991,7 +1058,9 @@ async function apiRoutes(req, res, path, session) {
     const withDelivery = row => ({ ...row, delivery: row.kind === 'reminder' ? delivery.summary(row.id, row.due) : null });
     return send(res, 200, { due: checkins.due().map(withDelivery), upcoming: checkins.upcoming().map(withDelivery), devices: delivery.devices().length });
   }
-  if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices() });
+  if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
+    alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: Boolean(activeToken(session.calendar) || activeToken(session.google)) } });
+  if (path === '/api/sorted' && req.method === 'GET') return send(res, 200, { emails: triage.list(), ai: modelConfigured() });
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
   }
@@ -1164,6 +1233,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/disconnect-search') {
     session.mail = null;
     session.drive = null;
+    triage.forget('gmail');
     return send(res, 200, { disconnected: true });
   }
   function queue(fields) {
@@ -1271,6 +1341,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/mail-accounts/remove') {
     const provider = linkedMail.get(text(input.id, 16))?.provider;
     if (!linkedMail.remove(text(input.id, 16))) throw problem(404, 'That email account is already disconnected.');
+    triage.forget(text(input.id, 16));
     // Also withdraw the permission saved on the computer, when it is reachable. Without an account here, Bob never asks it for email anyway.
     if (provider === outlookPc) askHelper(session, 'mail-forget').catch(() => {});
     return send(res, 200, { removed: true });
@@ -1297,7 +1368,23 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/checkins/done') return send(res, 200, { done: checkins.done(text(input.id, 64)) });
   if (path === '/api/checkins/snooze') return send(res, 200, { snoozed: checkins.snooze(text(input.id, 64), input.minutes) });
   if (path === '/api/checkins/pause') return send(res, 200, { paused: input.paused !== false, changed: checkins.pause(text(input.id, 64), input.paused !== false) });
+  if (path === '/api/sorted/refresh') {
+    const sources = mailSources(session, input.demo === true);
+    const trouble = sources.length ? await sortMail(session, input.demo === true) : [];
+    return send(res, 200, { emails: triage.list(), ai: modelConfigured(), connected: sources.length > 0, trouble,
+      outlookOnPc: linkedMail.list().some(account => account.provider === outlookPc) });
+  }
+  if (path === '/api/sorted/done') return send(res, 200, { changed: triage.done(text(input.id, 1500), input.done !== false) });
+  if (path === '/api/sorted/sender') {
+    triage.rule(text(input.address, 254).toLowerCase(), text(input.level, 10));
+    return send(res, 200, { emails: triage.list() });
+  }
+  if (path === '/api/push/settings') {
+    alerts.turn(text(input.kind, 20), input.on === true);
+    return send(res, 200, { alerts: alerts.settings() });
+  }
   if (path === '/api/push/subscribe') {
+    if (input.timeZone) alerts.setTimeZone(calendarZone(input.timeZone));
     const device = delivery.subscribe(input.subscription, input.label);
     if (!device) throw problem(400, 'This browser’s notification setup wasn’t accepted. Try again.');
     return send(res, 200, { device, devices: delivery.devices() });
