@@ -67,6 +67,14 @@ globalThis.fetch = async (input, options = {}) => {
     return json({ access_token: 'token', refresh_token: 'refresh', expires_in: 3600, scope: params.get('code') === 'limited' ? old : all });
   }
   if (!['gmail.googleapis.com', 'www.googleapis.com'].includes(url.hostname)) return realFetch(input, options);
+  if (url.pathname === '/upload/gmail/v1/users/me/drafts') {
+    // Two parts, like Gmail expects: what conversation it belongs to, then the email itself.
+    const boundary = /boundary="(.+)"/.exec(options.headers['Content-Type'])[1];
+    const [, about, email] = String(options.body).split('--' + boundary);
+    const id = 'd' + (state.drafts.size + 1);
+    state.drafts.set(id, 'Thread: ' + JSON.parse(about.split('\r\n\r\n')[1]).message.threadId + '\r\n' + email.slice(email.indexOf('\r\n\r\n') + 4));
+    return json({ id });
+  }
   const body = options.body ? JSON.parse(options.body) : null;
   return url.hostname === 'gmail.googleapis.com' ? gmail(url.pathname.replace('/gmail/v1/users/me', ''), method, body) : calendar(url, method, body, options.headers ?? {});
 };
