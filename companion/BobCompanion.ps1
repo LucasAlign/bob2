@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep this file plain ASCII: Windows PowerShell misreads other characters in a downloaded script.
-$helperVersion = 5
+$helperVersion = 6
 $arrow = ' ' + [char]0x203A + ' '
 $Server = $Server.TrimEnd('/')
 $uri = [Uri]$Server
@@ -217,12 +217,40 @@ function New-OutlookApp {
 
 function Open-OutlookSession {
     $app = New-OutlookApp
-    try {
-        $session = $app.GetNamespace('MAPI')
-        # Uses the normal Outlook profile and never shows a sign-in window.
-        $session.Logon('', '', $false, $false)
-        return $session
-    } catch { throw 'outlook-closed' }
+    $session = $app.GetNamespace('MAPI')
+    # Uses the normal Outlook profile and never shows a sign-in window.
+    try { $session.Logon('', '', $false, $false) }
+    catch { if (Test-OutlookBusy $_) { throw } else { throw 'outlook-closed' } }
+    return $session
+}
+
+# The Windows error number behind a failed Outlook call, such as 80080005.
+function Get-ErrorNumber($Failure) { return '{0:X8}' -f $Failure.Exception.GetBaseException().HResult }
+
+function Test-OutlookBusy($Failure) { return @('80010001', '8001010A') -contains (Get-ErrorNumber $Failure) }
+
+# Outlook turns other programs away for a moment while it is busy, so try a few times.
+function Invoke-Outlook([scriptblock]$Work) {
+    for ($try = 1; ; $try++) {
+        try { return & $Work }
+        catch {
+            if ($try -ge 4 -or !(Test-OutlookBusy $_)) { throw }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+# What went wrong, as one of the reasons Bob can explain. Only a refusal by Outlook itself is "blocked".
+function Get-OutlookReason($Failure) {
+    if ($Failure.Exception.Message -match '^(?:mail|outlook)-[a-z]+$') { return $Failure.Exception.Message }
+    switch (Get-ErrorNumber $Failure) {
+        '80004004' { return 'outlook-blocked' }
+        '80040154' { return 'outlook-missing' }
+        '80080005' { return 'outlook-unreachable' }
+        '80070005' { return 'outlook-unreachable' }
+        { @('80010001', '8001010A') -contains $_ } { return 'outlook-busy' }
+    }
+    return 'outlook-error'
 }
 
 function Get-ShortHash([string]$Value) {
@@ -247,12 +275,13 @@ function Get-OutlookMailboxes($Session) {
 
 function Confirm-Outlook([string]$Message) {
     # Yes/No, "No" preselected, on top of other windows. Closes by itself after two minutes, which counts as No.
+    try { [Media.SystemSounds]::Exclamation.Play() } catch { }
     return (New-Object -ComObject WScript.Shell).Popup($Message, 120, 'Bob', 4 + 32 + 256 + 4096 + 65536) -eq 6
 }
 
 # The answer is saved for this Windows user, this Bob account, and these mailboxes only.
 function Connect-Outlook([string]$Person) {
-    $mailboxes = @(Get-OutlookMailboxes (Open-OutlookSession))
+    $mailboxes = @(Invoke-Outlook { Get-OutlookMailboxes (Open-OutlookSession) })
     if ($mailboxes.Count -eq 0) { throw 'outlook-empty' }
     $names = ($mailboxes | ForEach-Object { '    ' + $_.Address }) -join "`n"
     $question = "Let Bob read the email in Outlook on this computer?`n`n$names`n`n" +
@@ -260,6 +289,7 @@ function Connect-Outlook([string]$Person) {
         "Bob can search and read these emails. It cannot send, change, or delete them. " +
         "The emails Bob finds are sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
         "You can stop this any time in Bob, under Connections."
+    Write-Host 'Bob is asking to read Outlook. A small window called "Bob" should be on this screen. Press Yes in it.' -ForegroundColor Yellow
     if (!(Confirm-Outlook $question)) { throw 'mail-declined' }
     New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
     Set-Content -LiteralPath $consentPath -Value (@($token.Split('.')[0]) + @($mailboxes | ForEach-Object { $_.Key }))
@@ -339,7 +369,7 @@ function Find-OutlookMail($Request) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $found = [Collections.Generic.List[object]]::new()
     $partial = $false
-    $failed = $false
+    $failed = $null
     foreach ($mailbox in Get-AllowedMailboxes (Open-OutlookSession)) {
         $store = $mailbox.Store
         $folders = if ($sent) { @($store.GetDefaultFolder(5)) } elseif ($Request.mode -ne 'search') { @($store.GetDefaultFolder(6)) } else { @(Get-MailFolders $store) }
@@ -376,13 +406,13 @@ function Find-OutlookMail($Request) {
                     if ($person -and $who.IndexOf($person, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $score += 3 }
                     $found.Add([pscustomobject]@{ Item = $item; Date = $date; Score = $score; From = $from; Mailbox = $mailbox })
                 }
-            } catch { $failed = $true }
+            } catch { if (Test-OutlookBusy $_) { throw }; $failed = $_ }
         }
     }
-    if ($failed -and $found.Count -eq 0) { throw 'outlook-blocked' }
+    if ($failed -and $found.Count -eq 0) { throw $failed }
     $best = @($found | Sort-Object @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Date'; Descending = $true } | Select-Object -First 10)
     return @{
-        partial = ($partial -or $failed)
+        partial = ($partial -or [bool]$failed)
         items = @(foreach ($row in $best) {
             $snippet = ([string]$row.Item.Body -replace '\s+', ' ').Trim()
             if ($snippet.Length -gt 300) { $snippet = $snippet.Substring(0, 300) }
@@ -496,14 +526,13 @@ while ($true) {
                             @{ id = $id; name = $file.Name; folder = $place; modified = $file.LastWriteTimeUtc.ToString('o'); preview = $preview; size = [int64]$file.Length }
                         })
                     } elseif ($job.action -eq 'mail-connect') {
-                        Write-Host 'Bob is asking to read Outlook. Look for the question on your screen.'
                         $lastResult.addresses = @(Connect-Outlook ([string]$job.mail.person))
                     } elseif ($job.action -eq 'mail-search') {
-                        $lastResult.mail = Find-OutlookMail $job.mail
+                        $lastResult.mail = Invoke-Outlook { Find-OutlookMail $job.mail }
                     } elseif ($job.action -eq 'mail-read') {
-                        $lastResult.mail = Read-OutlookMail ([string]$job.mail.ref)
+                        $lastResult.mail = Invoke-Outlook { Read-OutlookMail ([string]$job.mail.ref) }
                     } elseif ($job.action -eq 'mail-open') {
-                        Show-OutlookMail ([string]$job.mail.ref)
+                        Invoke-Outlook { Show-OutlookMail ([string]$job.mail.ref) }
                         $lastResult.opened = $true
                     } elseif ($job.action -eq 'mail-forget') {
                         Remove-Item -LiteralPath $consentPath -ErrorAction SilentlyContinue
@@ -527,7 +556,13 @@ while ($true) {
                 } catch {
                     Write-Warning $_.Exception.Message
                     $lastResult.error = $true
-                    if ($_.Exception.Message -match '^(?:mail|outlook)-[a-z]+$') { $lastResult.reason = $_.Exception.Message }
+                    if ($job.action -like 'mail-*') {
+                        $lastResult.reason = Get-OutlookReason $_
+                        if ($lastResult.reason -ne $_.Exception.Message) {
+                            $lastResult.detail = $_.Exception.GetBaseException().Message + ' (' + (Get-ErrorNumber $_) + ', line ' + $_.InvocationInfo.ScriptLineNumber + ')'
+                            Write-Warning $lastResult.detail
+                        }
+                    }
                 }
                 if ($job.action -like 'mail-*') {
                     # Let go of Outlook so it can close normally.

@@ -1,6 +1,6 @@
 # Runs the real companion/BobCompanion.ps1 against a pretend Outlook, so its Outlook code can be tested
 # without Windows. Usage: pwsh fake-outlook.ps1 -Server <url> -Code <pairing code> -Folder <dir> [-Answer No]
-param([string]$Server, [string]$Code, [string]$Folder, [string]$Answer = 'Yes')
+param([string]$Server, [string]$Code, [string]$Folder, [string]$Answer = 'Yes', [string]$Fail = '')
 $ErrorActionPreference = 'Stop'
 
 class FakeMail {
@@ -75,7 +75,7 @@ $fake.Accounts = @([pscustomobject]@{ SmtpAddress = 'gary@sbra.example'; Deliver
 
 # Everything from the real helper, with only the two Windows-only functions swapped out.
 $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../companion/BobCompanion.ps1') -Raw
-$swaps = "function New-OutlookApp { return [FakeApp]@{ Session = `$fake } }`n" +
+$swaps = "function New-OutlookApp { if ('$Fail') { `$script:calls++; if ('$Fail' -ne '80010001' -or `$script:calls -lt 3) { throw [Runtime.InteropServices.COMException]::new('Pretend failure', [Convert]::ToInt32('$Fail', 16)) } }; return [FakeApp]@{ Session = `$fake } }`n" +
     "function Confirm-Outlook([string]`$Message) { Set-Content -LiteralPath `$env:FAKE_QUESTION -Value `$Message; return '$Answer' -eq 'Yes' }`n"
 $source = $source.Replace('# Remember the connection (encrypted', $swaps + '# Remember the connection (encrypted')
 . ([scriptblock]::Create($source)) -Server $Server -Code $Code -Folder $Folder

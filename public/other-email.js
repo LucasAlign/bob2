@@ -83,7 +83,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
         window.dispatchEvent(new Event('bob:helper'));
         return;
       }
-      status.textContent = 'Look at the screen of ' + computer + '. Bob is asking if it may read Outlook. Press Yes there.';
+      status.textContent = 'Look at the screen of ' + computer + '. A small window called “Bob” should appear there within a few seconds. Press Yes in it. If you don’t see it, look behind your other windows.';
       const { connected } = await waitForWindows(api, id, 155000);
       status.textContent = '🎉 Bob can now read ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
       await refresh();

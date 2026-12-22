@@ -239,6 +239,7 @@ In **Connections → Outlook and other email**, people press **Connect Outlook**
 - **The PC has to be on** with the helper window open. Bob says so when it can't reach it.
 - **Not supported:** the "new Outlook" and Outlook in a web browser.
 - **If Outlook asks whether a program may access email information,** press **Allow**. Outlook normally only asks when it thinks the antivirus is off or out of date. Bob does not go around that question.
+- **If Windows can't connect Bob to Outlook,** one of them was probably opened with "Run as administrator". Close both and open them the normal way. For anything unexpected, Bob shows what Windows said, and so does the helper window.
 - **To stop:** press **Disconnect** next to the account in Connections.
 - **Updating an older helper:** close its black window and open **Bob helper setup** again. There is no need to pair again.
 

@@ -62,7 +62,7 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
   context.after(() => { running = false; });
   const helper = (async () => {
     while (running) {
-      const { job } = await device('poll', { version: 5 }, token).catch(() => ({}));
+      const { job } = await device('poll', { version: 6 }, token).catch(() => ({}));
       if (job) { jobs.push(job); await device('result', { id: job.id, ...answers[job.action]() }, token); }
       await new Promise(resolve => setTimeout(resolve, 30));
     }
@@ -129,9 +129,9 @@ test('the helper only uses Outlook calls that read', () => {
 
 const pwsh = process.env.BOB_TEST_PWSH || 'pwsh';
 const noPwsh = spawnSync(pwsh, ['-NoProfile', '-Command', '1']).status !== 0 && 'PowerShell is not installed';
-const fakeOutlook = (context, dir, origin, code, answer) => {
+const fakeOutlook = (context, dir, origin, code, answer, fail = '') => {
   const env = { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_FILTERS: join(dir, 'filters'), FAKE_OPENED: join(dir, 'opened'), FAKE_QUESTION: join(dir, 'question') };
-  const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Answer', answer], { env });
+  const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Answer', answer, ...(fail ? ['-Fail', fail] : [])], { env });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
   context.after(() => { child.kill(); if (process.env.BOB_TEST_VERBOSE) console.log(output); });
@@ -170,4 +170,15 @@ test('the real helper script reads nothing when the person says No', { skip: noP
   await untilOnline(status);
   assert.match((await result((await post('mail-accounts/outlook-pc')).body.id)).error, /Nobody pressed Yes/);
   assert.equal(existsSync(env.FAKE_FILTERS), false);
+});
+
+test('the real helper script says what really went wrong instead of asking for a permission nobody can see', { skip: noPwsh, concurrency: true }, async context => {
+  await Promise.all([['80080005', /Run as administrator/], ['80004004', /press Allow/], ['80070057', /No question is waiting there\. Windows said: Pretend failure \(80070057, line \d+\)/], ['80010001', null]].map(async ([fail, message]) => {
+    const { dir, origin, post, status, result } = await startBob(context);
+    fakeOutlook(context, dir, origin, (await post('pair')).body.code, 'Yes', fail);
+    await untilOnline(status);
+    const answer = await result((await post('mail-accounts/outlook-pc')).body.id);
+    if (message) assert.match(answer.error, message);
+    else assert.deepEqual(answer, { connected: 'gary@sbra.example' }, 'a busy Outlook is asked again');
+  }));
 });
