@@ -343,7 +343,7 @@
     <dialog id="helper-dialog" aria-labelledby="helper-title">
       <div id="helper-setup">
         <h2 id="helper-title" tabindex="-1">One more step: let Bob find things on your computer</h2>
-        <p class="helper-lead">Install the small Bob helper so you can ask things like “find the article I wrote last week.” It only looks in your Documents, Desktop, Downloads, and Pictures, and it never changes or deletes anything.</p>
+        <p class="helper-lead">Install the small Bob helper so you can ask things like “find the article I wrote last week.” It starts with your Documents, Desktop, Downloads, and Pictures, and only looks. You decide later whether it may use the rest of your computer.</p>
         <p id="helper-not-windows" class="helper-warning" hidden>The helper works on Windows computers. Open Bob on your Windows computer to set it up there.</p>
         <a id="helper-download" class="primary big-button helper-download" href="/helper/BobHelper.cmd" download>Download the helper</a>
         <ol class="helper-steps">
@@ -362,6 +362,8 @@
         <p class="helper-lead">Bob can now look through your files. Try asking:</p>
         <p class="helper-example">“Find the article I wrote last week”</p>
         <p class="muted">Bob now runs quietly in the background and starts by itself with Windows. Look for the <strong>B</strong> by the clock. Right-click it to stop Bob.</p>
+        <p>Right now Bob only searches Documents, Desktop, Downloads, and Pictures.</p>
+        <button id="helper-all-files" class="quiet big-button" type="button">Let Bob use all my files</button>
         <div class="helper-actions">
           <button id="helper-try" class="primary big-button" type="button">Try it now</button>
           <button id="helper-close" class="quiet big-button" type="button">Done</button>
@@ -575,6 +577,11 @@
         <button id="copy" class="quiet" type="button">Copy code</button>
         <p class="muted">The code expires in five minutes.</p>
       </div>
+      <h3 id="files-title">Files on my computer</h3>
+      <p id="files-about" class="muted"></p>
+      <button id="files-allow" class="primary" type="button">Let Bob use all my files</button>
+      <button id="files-stop" class="quiet" type="button" hidden>Go back to only searching my usual folders</button>
+      <p id="files-status" role="status"></p>
       <p id="connection-message" role="status"></p>
     </section>
     <section class="panel calendar-panel" id="calendar" data-view hidden aria-labelledby="calendar-title">

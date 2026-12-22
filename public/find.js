@@ -24,7 +24,7 @@ export function when(date, now = new Date()) {
 
 const sender = from => String(from ?? '').replace(/\s*<[^>]+>\s*$/, '').replace(/^"|"$/g, '') || from;
 
-export function createFinder({ api, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, setFollowUp, showError }) {
+export function createFinder({ api, filesAccess, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, setFollowUp, showError }) {
   let search = 0;
   let lastShown = null;
   let lastSummary;
@@ -32,6 +32,19 @@ export function createFinder({ api, answer, status, content, make, button, say, 
   // "Open it", "the second one", "that email": opens one of the results that are on screen right now.
   async function pick(phrase, voice = false) {
     if (!lastShown?.node.isConnected || !lastShown.items.length) return false;
+    // "Move it to Taxes", "delete the second one".
+    const change = phrase.trim().replace(/[.!?]+$/, '').match(/^(?:please )?(?:(move|put) (.+?)(?: (?:in|into|to) (?:my |the )?(.+?)(?: folder)?)?|(?:delete|throw away|get rid of|recycle) (.+))$/i);
+    if (change) {
+      const chosen = pickIndex(change[2] ?? change[4], lastShown.items);
+      const target = chosen === null ? null : lastShown.items[chosen];
+      if (!target?.change) return false;
+      try {
+        if (!change[1]) await target.change.remove();
+        else if (!change[3]) await target.change.move();
+        else if (await filesAllowed(target)) await target.change.moveTo(change[3]);
+      } catch (error) { showError(error); }
+      return true;
+    }
     const index = pickIndex(phrase, lastShown.items);
     if (index === null) return false;
     const item = lastShown.items[index];
@@ -69,6 +82,97 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     } catch (error) { showError(error); }
   }
 
+  // Reads, moves, and deletes need the person's Yes on the computer. Asks for it there if it's missing.
+  async function filesAllowed(item) {
+    if (item?.demo) { status.textContent = 'In demo mode Bob doesn’t change or read files. With your PC connected, it would work now.'; return false; }
+    return filesAccess ? filesAccess.ensure(message => { status.textContent = message; }) : true;
+  }
+
+  // `folder` is one from the list ({ ref }) or a name the person said ({ name }).
+  async function changeFiles(op, ids, folder) {
+    if (!await filesAllowed()) return null;
+    const what = items => items.length === 1 ? '“' + items[0].name + '”' : items.length + ' files';
+    if (op === 'delete') {
+      const result = await withApproval(api, await api('file/delete', { ids, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      return result && { message: result.problem || 'Moved ' + what(result.items) + ' to the Recycle Bin on your computer.', items: result.items };
+    }
+    const result = await api('file/move', { ids, ...(folder.ref ? { folder: folder.ref } : { folderName: folder.name }) });
+    const moved = result.items.map(file => file.id);
+    return { message: result.problem || 'Moved ' + what(result.items) + ' to ' + result.items[0].folder + '.', items: result.items, undo: () => api('file/undo', { ids: moved }) };
+  }
+
+  async function readHere(item, plan) {
+    if (!await filesAllowed(item)) return;
+    answer('Reading “' + item.title + '”…');
+    const file = await api('file/read', { id: item.id });
+    const view = make('article');
+    view.className = 'email-view';
+    const meta = make('p', 'In ' + file.folder + ' · changed ' + when(file.modified));
+    meta.className = 'find-meta';
+    const words = make('div', file.text);
+    words.className = 'email-body';
+    view.append(make('h3', file.name), meta, words, ...(file.cut ? [make('p', 'This is the beginning. Open the file to see the rest.')] : []));
+    const row = make('div');
+    row.className = 'email-actions';
+    row.append(big('Open it on my computer', () => openFile(item), true), ...(plan ? [button('Back to results', () => find(plan))] : []));
+    view.append(row);
+    answer('Here’s what it says.', view);
+  }
+
+  // Move and Delete for one result. What happened, with Undo, shows under its buttons.
+  function fileButtons(item, plan, nowIn) {
+    const area = make('div');
+    area.className = 'email-undo';
+    const guard = work => async () => { try { await work(); } catch (error) { showError(error); } };
+    const buttons = make('div');
+    buttons.className = 'find-actions';
+    const note = (message, undo) => {
+      status.textContent = message;
+      area.replaceChildren(make('p', message), ...(undo ? [button('Undo', guard(async () => {
+        const { items } = await undo();
+        nowIn(items[0].folder);
+        area.replaceChildren(make('p', 'Okay, it’s back in ' + items[0].folder + '.'));
+        status.textContent = 'Okay, I put it back.';
+      }))] : []));
+    };
+    const moved = done => {
+      if (!done) return;
+      nowIn(done.items[0].folder);
+      note(done.message, done.undo);
+    };
+    const move = guard(async () => {
+      if (!await filesAllowed(item)) return;
+      status.textContent = 'Getting your folders…';
+      const { folders } = await api('file/folders', {});
+      status.textContent = 'Choose a folder.';
+      const select = make('select');
+      select.setAttribute('aria-label', 'Folder');
+      select.append(...folders.map(folder => new Option(folder.name, folder.ref)));
+      area.replaceChildren(select, big('Move it', guard(async () => {
+        const done = await changeFiles('move', [item.id], { ref: select.value });
+        moved(done);
+      }), true), button('Cancel', () => { area.replaceChildren(); status.textContent = ''; }));
+      select.focus();
+    });
+    const moveThere = guard(async () => {
+      if (!await filesAllowed(item)) return;
+      const done = await changeFiles('move', [item.id], { name: plan.moveTo });
+      moved(done);
+    });
+    const remove = guard(async () => {
+      if (!await filesAllowed(item)) return;
+      const done = await changeFiles('delete', [item.id]);
+      if (!done) { status.textContent = 'Okay, I left it where it is.'; return; }
+      buttons.hidden = true;
+      note(done.message);
+    });
+    item.change = { move, moveTo: name => changeFiles('move', [item.id], { name }).then(moved), remove };
+    buttons.append(big('Open it', () => openFile(item), !plan?.moveTo),
+      ...(plan?.moveTo ? [big('Move to ' + plan.moveTo, moveThere, true)] : []),
+      big('Read it here', guard(() => readHere(item, plan))), big('Move', move), big('Delete', remove));
+    return [buttons, area];
+  }
+
   function card(item, plan) {
     const node = make('article');
     node.className = 'find-card';
@@ -79,7 +183,8 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     const title = make('h3', item.title);
     const where = item.source === 'email' ? 'From ' + sender(item.detail) :
       item.source === 'drive' ? 'In Google Drive' : item.folder ? 'In ' + item.folder : 'On your computer';
-    const meta = make('p', [kindNames[item.kind] ?? 'File', where, (item.source === 'email' ? 'received ' : 'changed ') + when(item.date)].filter(Boolean).join(' · '));
+    const about = where => [kindNames[item.kind] ?? 'File', where, (item.source === 'email' ? 'received ' : 'changed ') + when(item.date)].filter(Boolean).join(' · ');
+    const meta = make('p', about(where));
     meta.className = 'find-meta';
     body.append(title, meta);
     const preview = item.preview || item.snippet;
@@ -99,8 +204,9 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       link.className = 'primary big-button button-link';
       link.addEventListener('click', () => rememberRecent(item));
       actions.append(link);
-    } else actions.append(big('Open it', () => openFile(item), true));
-    body.append(actions);
+    }
+    if (item.source === 'file') body.append(...fileButtons(item, plan, folder => { item.folder = folder; meta.textContent = about('In ' + folder); }));
+    else body.append(actions);
     node.append(icon, body);
     return node;
   }
@@ -123,16 +229,25 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     return row;
   }
 
-  function notes(sources) {
+  function notes(sources, plan) {
     const list = [];
     if (sources.pc === 'none') list.push(['Your computer isn’t connected, so I didn’t look at your files.', 'Connect my computer']);
     if (sources.pc === 'outdated') list.push(['Your computer helper is out of date, so I could only match file names.', 'Update the helper']);
+    if (sources.partial) list.push(['There’s a lot on your computer, so I didn’t get through all of it. If it’s not here, it may still be there.']);
+    if (sources.usual) list.push(['I only looked in Documents, Desktop, Downloads, and Pictures.', 'Look on my whole computer']);
     if (sources.mail === 'none') list.push(['Your email isn’t connected, so I didn’t look there.', 'Connect my email']);
     if (sources.mailNote) list.push([sources.mailNote]);
     return list.map(([text, label]) => {
       const note = make('p', text + ' ');
       note.className = 'find-note';
       if (!label) return note;
+      if (sources.usual && label === 'Look on my whole computer') {
+        note.append(button(label, async () => {
+          try { if (await filesAccess.connect(message => { status.textContent = message; })) await find(plan); }
+          catch (error) { showError(error); }
+        }));
+        return note;
+      }
       const helper = label !== 'Connect my email';
       note.append(button(label, () => helper ? window.dispatchEvent(new Event('bob:helper')) : openView('connections')));
       return note;
@@ -157,7 +272,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     // What was on screen, in words, so a follow-up like "how much was it?" has something to go on.
     lastSummary = [message, ...visible.map((item, index) => (index + 1) + '. ' + item.title + ' (' + (item.source === 'email' ? 'email from ' + item.detail : item.folder ? 'file in ' + item.folder : 'file') +
       (item.date ? ', ' + when(item.date) : '') + ')' + ((item.preview || item.snippet) ? ': ' + String(item.preview || item.snippet).slice(0, 300) : ''))].join('\n');
-    answer(message, cards, ...(all.length ? [make('p', 'Not it?')] : []), refine(plan, all, strong && count === 3 ? 1 : shown.length), ...notes(sources));
+    answer(message, cards, ...(all.length ? [make('p', 'Not it?')] : []), refine(plan, all, strong && count === 3 ? 1 : shown.length), ...notes({ ...sources, usual: sources.usual && !strong }, plan));
     if (!all.length) {
       setFollowUp(async reply => {
         const again = parseFind(reply);
@@ -189,11 +304,15 @@ export function createFinder({ api, answer, status, content, make, button, say, 
           const started = await api('find/files', { plan, demo });
           if (started.connected === false) { sources.pc = 'none'; return; }
           if (started.outdated) sources.pc = 'outdated';
+          sources.usual = started.canAskWhole === true;
+          if (started.whole) status.textContent = 'Looking through your whole computer. This can take up to a minute…';
           let files = started.files ?? [];
           let job;
           if (started.id) {
             job = started.id;
-            files = (await waitForWindows(api, started.id)).files ?? [];
+            const result = await waitForWindows(api, started.id, 105000);
+            files = result.files ?? [];
+            sources.partial = result.partial === true;
           }
           items.push(...files.map(file => ({ ...file, source: 'file', title: file.name, detail: file.folder, date: Date.parse(file.modified),
             job, demo: started.demo === true, trusted: !started.outdated })));
@@ -376,7 +495,10 @@ export function createFinder({ api, answer, status, content, make, button, say, 
     });
   }
 
-  return { find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail, changeMail, pick, summary: () => { const text = lastSummary; lastSummary = undefined; return text; } };
+  // "Move the roof estimate file to Taxes": finds it first, so the person can see it's the right one.
+  const findToChange = ({ op, what, folder }, voice) => find({ ...parseFind('find ' + what), source: 'files', ...(op === 'move' ? { moveTo: folder } : {}) }, voice);
+
+  return { changeFiles, findToChange, find: (request, voice) => find(parseFind(request), voice), findPlan: find, openEmail, changeMail, pick, summary: () => { const text = lastSummary; lastSummary = undefined; return text; } };
 }
 
 export { kindOf };

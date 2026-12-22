@@ -128,6 +128,12 @@ $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../companion/Bob
 $swaps = "function New-OutlookApp { if ('$Fail') { `$script:calls++; if ('$Fail' -ne '80010001' -or `$script:calls -lt 3) { throw [Runtime.InteropServices.COMException]::new('Pretend failure', [Convert]::ToInt32('$Fail', 16)) } }; return [FakeApp]@{ Session = `$fake } }`n" +
     "function Confirm-Outlook([string]`$Message) { Set-Content -LiteralPath `$env:FAKE_QUESTION -Value `$Message; return '$Answer' -eq 'Yes' }`n" +
     "function Set-SendingAccount { }`n"
+# A folder stands in for the C: drive, and another for the Recycle Bin.
+if ($env:FAKE_DRIVE) {
+    $swaps += "function Get-FixedDrives { return @(`$env:FAKE_DRIVE) }`n" +
+        "function Send-ToRecycleBin(`$File) { if (`$env:FAKE_NOBIN -and (Test-Path -LiteralPath `$env:FAKE_NOBIN)) { throw 'files-bin' }; [IO.File]::Move(`$File.FullName, (Join-Path `$env:FAKE_BIN `$File.Name)) }`n" +
+        "function Invoke-Item { param(`$LiteralPath) Set-Content -LiteralPath `$env:FAKE_OPENED -Value `$LiteralPath }`n"
+}
 $source = $source.Replace('# Remember the connection (encrypted', $swaps + '# Remember the connection (encrypted')
 if (!$Mode) { . ([scriptblock]::Create($source)) -Server $Server -Code $Code -Folder $Folder; return }
 

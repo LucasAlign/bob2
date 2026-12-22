@@ -21,9 +21,10 @@ import { grantJobs } from './grant-jobs.mjs';
 import { runAgent } from './agent.mjs';
 import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
-import { gmailQuery, rankResults } from './public/find-query.js';
+import { gmailQuery, parseFind, rankResults } from './public/find-query.js';
 import { sealer, tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
 import { helperAnswer, helperProblem, outlookBasics, outlookChanges, outlookFullVersion, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage, unsureProblem } from './outlook-pc.mjs';
+import { chooseFolder, cleanFile, fileAnswer, filesHelperVersion, filesProblem, fileText, lateAnswer } from './computer-files.mjs';
 import { guessProvider, hasOutlookCalendar, imapProviders, imapSettings, mailAccounts, mailbox, microsoftAuthorizationUrl, microsoftConfigured, microsoftExchange, parseLinkedId, planFromQuery, verifyImap } from './mail-accounts.mjs';
 import { accountStore } from './accounts.mjs';
 import { accessList, normalEmail, normalName } from './access.mjs';
@@ -300,6 +301,7 @@ const files = new Map([
   ['/attach.js', ['public/attach.js', 'text/javascript; charset=utf-8']],
   ['/find.js', ['public/find.js', 'text/javascript; charset=utf-8']],
   ['/conversation.js', ['public/conversation.js', 'text/javascript; charset=utf-8']],
+  ['/computer-files.js', ['public/computer-files.js', 'text/javascript; charset=utf-8']],
   ['/helper.js', ['public/helper.js', 'text/javascript; charset=utf-8']],
   ['/topics.js', ['public/topics.js', 'text/javascript; charset=utf-8']],
   ['/checkins.js', ['public/checkins.js', 'text/javascript; charset=utf-8']],
@@ -332,16 +334,17 @@ async function askHelper(session, action, mail) {
   if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed, so I couldn’t look in Outlook there.');
   const changes = outlookChanges.has(action);
   if (!(session.device.version >= (outlookBasics.has(action) ? outlookHelperVersion : outlookFullVersion))) throw plainProblem(helperTooOld);
+  // Never picked up means nothing happened. Once picked up, a change may have gone through.
+  return helperJob(session, { action, mail }, 75000, taken => changes && taken ? unsureProblem.message : helperProblem());
+}
+
+async function helperJob(session, fields, wait, late) {
   const id = randomUUID();
-  const wait = 75000;
   let timer;
   try {
     const result = await new Promise(resolve => {
-      session.jobs.set(id, { id, action, mail, deadline: Date.now() + wait, finish: resolve });
-      timer = setTimeout(() => {
-        // Never picked up means nothing happened. Once picked up, a change may have gone through.
-        resolve(changes && session.jobs.get(id)?.taken ? { error: unsureProblem.message } : { error: helperProblem() });
-      }, wait);
+      session.jobs.set(id, { ...fields, id, deadline: Date.now() + wait, finish: resolve });
+      timer = setTimeout(() => resolve({ error: late(session.jobs.get(id)?.taken) }), wait);
     });
     if (result.error) throw plainProblem(result.error);
     return result;
@@ -350,6 +353,92 @@ async function askHelper(session, action, mail) {
     session.jobs.delete(id);
   }
 }
+
+// The same for files on the computer. Reading, moving, and deleting also need the person's Yes there.
+const allFiles = session => session.device?.files === 'all' && session.device.version >= filesHelperVersion;
+async function askFiles(session, action, file = {}, wait = 45000) {
+  if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed, so I can’t get to your files there.');
+  if (!(session.device.version >= filesHelperVersion)) throw plainProblem(helperTooOld);
+  if (!allFiles(session)) throw plainProblem(filesProblem('files-consent'));
+  return helperJob(session, { action, file }, wait, taken => lateAnswer(action, taken));
+}
+
+// Files that came up in this person's searches. Nothing else on the computer can be read, moved, or deleted.
+function noteFiles(session, files) {
+  session.files ??= new Map();
+  for (const file of files) { session.files.delete(file.id); session.files.set(file.id, file); }
+  for (const id of session.files.keys()) { if (session.files.size <= 500) break; session.files.delete(id); }
+}
+function knownFile(session, id) {
+  const file = session.files?.get(text(id, 36));
+  if (!file) throw plainProblem(filesProblem('files-gone'));
+  return file;
+}
+async function readFile(session, id) {
+  const file = knownFile(session, id);
+  const { data } = await askFiles(session, 'file-read', { id: file.id }, 75000);
+  return { ...publicFile(file), ...await fileText(file.name, data) };
+}
+const publicFile = ({ id, name, folder, modified }) => ({ id, name, folder, modified });
+
+// Moves files into one folder, chosen from the list or named. Stops at the first problem and says so.
+async function moveFiles(session, input) {
+  const files = fileList(session, input);
+  let ref = text(input.folder, 36);
+  if (!ref) ref = chooseFolder((await askFiles(session, 'file-folders')).folders, text(input.folderName, 200)).ref;
+  return eachFile(files, async file => {
+    const { file: moved } = await askFiles(session, 'file-move', { id: file.id, folder: ref });
+    noteFiles(session, [moved]);
+    return publicFile(moved);
+  }, 'moved');
+}
+async function undoMove(session, input) {
+  return eachFile(fileList(session, input), async file => {
+    const { file: back } = await askFiles(session, 'file-undo', { id: file.id });
+    noteFiles(session, [back]);
+    return publicFile(back);
+  }, 'put back');
+}
+function fileList(session, input) {
+  const ids = [...new Set((Array.isArray(input.ids) ? input.ids : []).map(id => text(id, 36)))].filter(Boolean);
+  if (!ids.length) throw problem(400, 'Choose a file.');
+  if (ids.length > 20) throw problem(400, 'Bob changes up to 20 files at a time, so you can check each one.');
+  return ids.map(id => knownFile(session, id));
+}
+async function eachFile(files, work, done) {
+  const items = [];
+  for (const file of files) {
+    try { items.push(await work(file)); }
+    catch (error) {
+      if (!items.length) throw error;
+      return { items, problem: 'Only ' + items.length + ' of the ' + files.length + ' files were ' + done + '. “' + file.name + '”: ' + error.message };
+    }
+  }
+  return { items };
+}
+
+function askToDeleteFiles(session, input) {
+  const files = fileList(session, input);
+  if (!allFiles(session)) throw plainProblem(filesProblem('files-consent'));
+  const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: safeZone(input.timeZone) });
+  const one = files.length === 1;
+  return approvals.ask('file-delete', { files, computer: session.device.hash }, {
+    title: one ? 'Delete this file?' : 'Delete these ' + files.length + ' files?',
+    lines: [...files.map(file => '“' + file.name + '” in ' + file.folder + ', changed ' + day.format(new Date(file.modified))),
+      (one ? 'It goes' : 'They go') + ' to the Recycle Bin on ' + session.device.name + '. You can get ' + (one ? 'it' : 'them') + ' back from there until the bin is emptied.'],
+    yes: one ? 'Yes, delete it' : 'Yes, delete them',
+  });
+}
+async function deleteFiles(session, { files, computer }) {
+  if (session.device && session.device.hash !== computer) throw plainProblem(filesProblem('files-gone'));
+  return eachFile(files, async file => {
+    // The helper checks that this is still the file the person was asked about.
+    await askFiles(session, 'file-delete', { id: file.id, name: file.name, folder: file.folder, size: file.size, modified: Date.parse(file.modified) });
+    session.files.delete(file.id);
+    return publicFile(file);
+  }, 'deleted');
+}
+
 const helperTooOld = 'The Bob helper on your computer needs an update. Press “Set up my computer” in Connections there and open the new file.';
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -427,7 +516,11 @@ function findFiles(session, input, queue) {
   if (online(session)) {
     const version = session.device.version;
     if (version >= 4) {
-      return { id: queue({ action: 'search', terms: plan.terms, kinds: plan.kinds, since: plan.since, until: plan.until, device: session.device }) };
+      const whole = allFiles(session);
+      const id = queue({ action: 'search', terms: plan.terms, kinds: plan.kinds, since: plan.since, until: plan.until, device: session.device, ...(whole ? { seconds: 60 } : {}) });
+      // A whole computer takes longer than the usual folders.
+      if (whole) session.jobs.get(id).deadline = Date.now() + 100000;
+      return { id, whole, canAskWhole: !whole && version >= filesHelperVersion };
     }
     const keyword = plan.terms[0] || plan.kinds[0] || '';
     if (!keyword) return { connected: true, outdated: true };
@@ -851,6 +944,7 @@ async function respondToEvent(session, { source: key, ref, answer }) {
 const approvedActions = {
   'send-email': (session, action) => deliverEmail(session, action, true),
   'mail-trash': trashMail,
+  'file-delete': deleteFiles,
   'event-save': (session, action) => writeEvent(session, action, true),
   'event-delete': deleteEvent,
   'event-respond': respondToEvent,
@@ -862,7 +956,7 @@ async function approve(session, id) {
   catch (error) { approvals.failed(id); throw error; }
 }
 
-function agentTools(session, { demo, timeZone, found = new Map() }) {
+function agentTools(session, { demo, timeZone, found = new Map(), foundFiles = new Map() }) {
   // Emails Bob really saw this turn. It can only propose changes to these.
   const noted = result => { for (const row of result.items ?? []) if (row.id) found.set(row.id, { id: row.id, title: row.title, detail: row.detail }); return result; };
   const guard = async (token, label, work) => {
@@ -907,6 +1001,25 @@ function agentTools(session, { demo, timeZone, found = new Map() }) {
         const [main, ...rest] = await Promise.all([gmail ?? { items: [] }, ...linked]);
         const error = [main.error, mailTrouble(rest, names => 'Could not read ' + names + '.')].filter(Boolean).join(' ');
         return noted({ items: [...(main.items ?? []), ...rest.flatMap(result => result.items)].slice(0, 12), ...(error ? { error } : {}) });
+      }
+      case 'search_computer': {
+        if (!online(session)) return { error: 'The computer is off or not connected.' };
+        if (!(session.device.version >= 4)) return { error: 'The helper on the computer needs an update.' };
+        const plan = parseFind(text(args.query, 160), new Date());
+        try {
+          const result = await helperJob(session, { action: 'search', terms: plan.terms, kinds: plan.kinds, since: plan.since, until: plan.until, seconds: 25 }, 50000, () => lateAnswer());
+          for (const file of result.files) foundFiles.set(file.id, file);
+          return { items: result.files.map(({ id, name, folder, modified, preview }) => ({ id, name, folder, modified, preview })),
+            searched: allFiles(session) ? 'the whole computer' : 'only Documents, Desktop, Downloads, and Pictures', ...(result.partial ? { note: 'There was not enough time to look everywhere.' } : {}) };
+        } catch (error) { return { error: error.message }; }
+      }
+      case 'read_file': {
+        const id = text(args.id, 36);
+        if (!foundFiles.has(id)) return { error: 'Search for the file first.' };
+        try {
+          const file = await readFile(session, id);
+          return { ...file, text: file.text.slice(0, 10000), ...(file.cut || file.text.length > 10000 ? { note: 'This is only the beginning of the file.' } : {}) };
+        } catch (error) { return { error: error.message }; }
       }
       case 'search_drive': return guard(session.drive, 'Google Drive', async token => ({ items: await searchDrive(token, text(args.query, 160)) }));
       case 'find_meeting_times': {
@@ -960,15 +1073,18 @@ async function agentRoute(session, input) {
     // Links the person pasted are read first, so Bob can talk about the page.
     const pages = mode === 'ask' ? await readLinks(request) : [];
     const found = new Map();
+    const foundFiles = new Map();
     const result = await runAgent({
       request, history, facts, work: input.work, now, timeZone, demo, mode, runs, image, pages,
-      connections: { calendar: calendarSources(session).length > 0, mail: Boolean(gmailToken(session)) || linkedMail.list().length > 0, drive: activeToken(session.drive) },
-      run: agentTools(session, { demo, timeZone, found }),
+      connections: { calendar: calendarSources(session).length > 0, mail: Boolean(gmailToken(session)) || linkedMail.list().length > 0, drive: activeToken(session.drive),
+        computer: !online(session) ? null : allFiles(session) ? 'all' : 'usual' },
+      run: agentTools(session, { demo, timeZone, found, foundFiles }),
     });
-    // Name the emails a proposal is about, and drop any Bob didn't actually see.
+    // Name the emails and files a proposal is about, and drop any Bob didn't actually see.
     if (result?.actions) result.actions = result.actions.flatMap(action => {
-      if (action.type !== 'mail') return [action];
-      const items = action.ids.map(id => found.get(id)).filter(Boolean);
+      if (action.type !== 'mail' && action.type !== 'file') return [action];
+      const items = action.ids.map(id => action.type === 'mail' ? found.get(id) : foundFiles.get(id)).filter(Boolean)
+        .map(item => action.type === 'mail' ? item : { id: item.id, title: item.name, detail: item.folder });
       return items.length ? [{ ...action, items }] : [];
     });
     if (!result) return { unavailable: true };
@@ -1120,6 +1236,7 @@ function removeDevice(session) {
   if (session.device) devices.delete(session.device.hash);
   session.account.db.prepare('DELETE FROM paired_devices WHERE session = ?').run(session.id);
   session.device = null;
+  session.files = null;
   for (const job of session.jobs.values()) {
     if (!job.result) settle(job, { error: 'Windows disconnected. Pair again and retry.' });
   }
@@ -1164,10 +1281,23 @@ function helperSetup(req, res) {
   res.end(body);
 }
 
+function pairedDevice(req) {
+  const token = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);
+  if (!token) return null;
+  const device = devices.get(tokenHash(token[1]));
+  if (device) return device;
+  const account = accounts.find(token[2]);
+  const restored = account && sessionFor(account).device;
+  return restored?.hash === tokenHash(token[1]) ? restored : null;
+}
+
 async function deviceRoute(req, res, path) {
   if (req.method !== 'POST') throw problem(405, 'Use POST.');
+  // Only a computer that was just asked to read a file may send something that long.
+  const sender = path === '/device/result' ? pairedDevice(req) : null;
+  const reading = sender && [...sender.session.jobs.values()].some(job => job.action === 'file-read' && job.taken && !job.result && job.deadline > Date.now());
   // An email read from Outlook on the computer can be longer than other answers.
-  const input = await json(req, path === '/device/result' ? 200000 : undefined);
+  const input = await json(req, reading ? 8_500_000 : path === '/device/result' ? 200000 : undefined);
   if (path === '/device/pair') {
     const code = text(input.code, 48).toLowerCase().replace(/\s/g, '');
     const entry = codes.get(code);
@@ -1186,13 +1316,7 @@ async function deviceRoute(req, res, path) {
     session.device = device;
     return send(res, 200, { token });
   }
-  const token = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);
-  let device = token && devices.get(tokenHash(token[1]));
-  if (!device && token) {
-    const account = accounts.find(token[2]);
-    const restored = account && sessionFor(account).device;
-    if (restored?.hash === tokenHash(token[1])) device = restored;
-  }
+  const device = pairedDevice(req);
   if (!device) throw problem(401, 'Pair this computer again.');
   device.seen = Date.now();
   if (path === '/device/poll') {
@@ -1201,11 +1325,12 @@ async function deviceRoute(req, res, path) {
       device.version = input.version;
       device.session.account.db.prepare('UPDATE paired_devices SET version = ? WHERE token_hash = ?').run(device.version, device.hash);
     }
+    device.files = input.files === 'all' ? 'all' : 'usual';
     const next = [...device.session.jobs.values()].find(job => !job.result && job.deadline > Date.now());
     if (next) next.taken = true;
     return send(res, 200, { job: next ? {
       id: next.id, keyword: next.keyword, action: next.action, recent: next.recent, fileId: next.fileId,
-      terms: next.terms, kinds: next.kinds, since: next.since, until: next.until, mail: next.mail,
+      terms: next.terms, kinds: next.kinds, since: next.since, until: next.until, mail: next.mail, seconds: next.seconds, file: next.file,
     } : null });
   }
   if (path === '/device/result') {
@@ -1217,6 +1342,13 @@ async function deviceRoute(req, res, path) {
         settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses, device.version >= outlookFullVersion) : answer);
         return send(res, 200, { received: true });
       }
+      if (/^files?-/.test(job.action ?? '')) {
+        const answer = fileAnswer(job.action, input);
+        if (answer.allowed) device.files = 'all';
+        if (job.action === 'files-forget' && !answer.error) device.files = 'usual';
+        settle(job, answer);
+        return send(res, 200, { received: true });
+      }
       if (job.action === 'open' || job.action === 'open-folder') {
         const error = job.action === 'open-folder' ? 'Windows could not open Bob’s folder. Check that it still exists.' :
           'Windows could not open that file. Search again if it moved.';
@@ -1224,16 +1356,9 @@ async function deviceRoute(req, res, path) {
         return send(res, 200, { received: true });
       }
       if (job.action === 'search') {
-        const files = Array.isArray(input.files) ? input.files.slice(0, 20).flatMap(item => {
-          const name = text(item?.name, 256);
-          const id = text(item?.id, 36);
-          const modified = Date.parse(item?.modified);
-          return name && /^[a-f0-9-]{36}$/.test(id) && Number.isFinite(modified) ? [{
-            id, name, folder: text(item?.folder, 300), modified: new Date(modified).toISOString(),
-            preview: text(item?.preview, 400).replace(/\s+/g, ' '), size: Number.isSafeInteger(item?.size) ? item.size : undefined,
-          }] : [];
-        }) : [];
-        job.result = input.error ? { error: 'Windows could not finish the search.' } : { files };
+        const files = Array.isArray(input.files) ? input.files.slice(0, 20).flatMap(cleanFile) : [];
+        noteFiles(device.session, files);
+        settle(job, input.error ? { error: 'Windows could not finish the search.' } : { files, partial: input.partial === true });
         return send(res, 200, { received: true });
       }
       if (job.action === 'find') {
@@ -1516,7 +1641,9 @@ async function apiRoutes(req, res, path, session) {
         ...(account.provider === 'microsoft' ? { calendar: hasOutlookCalendar(account) } : {}), ...(canWrite(account) ? {} : { readOnly: true }) })),
       microsoftConfigured,
       driveSearchConnected: activeToken(session.drive) ?? false,
-      device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
+      device: session.device ? { name: session.device.name, online: Boolean(online(session)),
+        // Whether the person let Bob use every drive. Known only while the helper is running.
+        allFiles: allFiles(session), canUseAllFiles: session.device.version >= filesHelperVersion } : null,
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
       account: (({ email, name, login, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, login: login ?? null, guest: guest === '1',
         admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
@@ -1727,6 +1854,29 @@ async function apiRoutes(req, res, path, session) {
     if (!file || search.device !== session.device) throw problem(409, 'Find the file again before opening it.');
     return send(res, 202, { id: queue({ action: 'open', fileId: file.id }) });
   }
+  // The helper asks the person at the computer, and the browser waits for the answer.
+  if (path === '/api/files/connect') {
+    if (!online(session)) return send(res, 200, { needsHelper: true });
+    if (!(session.device.version >= filesHelperVersion)) throw problem(409, helperTooOld);
+    const waiting = [...session.jobs.values()].find(job => job.action === 'files-connect' && !job.result && job.deadline > Date.now());
+    if (waiting) return send(res, 202, { id: waiting.id, computer: session.device.name });
+    const { email, name, login } = profileOf(session.account);
+    const id = queue({ action: 'files-connect', file: { person: text(name || email || login, 100).replace(/\s+/g, ' ') || 'this browser' } });
+    session.jobs.get(id).deadline = Date.now() + 150000;
+    return send(res, 202, { id, computer: session.device.name });
+  }
+  if (path === '/api/files/forget') {
+    if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed. Turn it on, then try again.');
+    // Stops here right away, and the saved Yes on the computer goes too.
+    session.device.files = 'usual';
+    await helperJob(session, { action: 'files-forget' }, 45000, () => lateAnswer());
+    return send(res, 200, { forgotten: true });
+  }
+  if (path === '/api/file/read') return send(res, 200, await readFile(session, input.id));
+  if (path === '/api/file/folders') return send(res, 200, await askFiles(session, 'file-folders'));
+  if (path === '/api/file/move') return send(res, 200, await moveFiles(session, input));
+  if (path === '/api/file/undo') return send(res, 200, await undoMove(session, input));
+  if (path === '/api/file/delete') return send(res, 200, askToDeleteFiles(session, input));
   if (path === '/api/open-folder') {
     if (!online(session)) throw problem(409, 'Connect your Windows companion first.');
     if (!(session.device.version >= 3)) throw problem(409, 'Restart and pair the updated Windows companion.');

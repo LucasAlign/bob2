@@ -86,6 +86,15 @@ Bob understands fuzzy dates such as last week, a month ago, two weeks ago, in Oc
 
 **On the computer.** Run the updated companion (version 4). Press Enter at the first question to let Bob search Documents, Desktop, Downloads, and Pictures, or type one folder path. Bob matches words in file names and inside .txt, .md, and .docx files, and shows a preview of documents. File contents are read on the PC; only the name, folder, date, and a short preview are sent to Bob.
 
+**The whole computer.** Under **Connections → Files on my computer**, press **Let Bob use all my files** (it's also offered after setup and when a search finds nothing). A Yes/No window appears on the computer itself, and nothing changes until someone presses Yes there. Then Bob can:
+
+- **Search every drive** in the computer, looking in the usual folders first. It stops after about a minute and says so if it didn't get through everything. USB sticks and network drives aren't searched.
+- **Read a file:** press **Read it here**, or ask “what does the roof estimate say?” PDF, Word, Excel, PowerPoint, OpenDocument, and text files up to 6 MB. Not scans, photos, or old .doc and .xls files.
+- **Move a file:** press **Move** and pick a folder, or say “move it to Taxes”. **Undo** puts it back, until the helper restarts. A file with the same name is never replaced; the moved one becomes “Letter (2)”.
+- **Delete a file,** only after the approval question. It goes to the Recycle Bin. If Windows would erase it for good instead (bin turned off, too small, or missing on that drive), Bob leaves it alone.
+
+Bob stays out of Windows and program folders, hidden folders, browser and program data (`AppData`), and other people's folders. It can find a file whose name suggests passwords, but never reads it or shows a preview. Only files that came up in a search can be read, moved, or deleted. It works with documents, spreadsheets, slides, and photos, not programs, music, or videos. **Go back to only searching my usual folders** takes the permission back, and so does **Disconnect Windows**. The helper checks the permission itself (`Test-FileAccess`), so the server can't skip it. The words in a file are sent to Bob, and to the AI provider when the AI answers; Bob doesn't store the file.
+
 **In email.** An open email has big buttons: **Reply**, **Reply to everyone**, **Forward**, **Star**, **Mark as read**, **Move out of inbox**, **Move to a folder**, **Spam**, and **Delete**, plus a button for each attached file. You can also say “reply”, “star it”, “delete it”, or “mark it as read”. Everything except sending has **Undo**. To send, press **Send…**, then **Yes, send it** on the question that names who gets it; **Save as a draft** keeps it in Drafts instead. **Add Cc or Bcc** is in the email form. Deleting asks first and moves the email to the Trash; Bob never empties the Trash.
 
 **Attaching files.** Press **Attach a file** in the email form and pick one or more files, or drag them onto the form. On a phone this also offers photos and the camera. **Forward** keeps the files from the original email. The question before sending names the file, or how many there are. One email can carry up to 18 MB in up to 20 files, because most email services stop at about 25 MB and files grow by a third on the way. Files wait in the server's memory only, for up to 12 hours, and are dropped once the email is sent or saved. If Bob restarts in between, it asks for them again and sends nothing without them. Attaching isn't available for Outlook on a Windows PC.
@@ -247,7 +256,7 @@ When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people si
 
 ## How approval works
 
-Sending email, deleting email or events, answering invitations, and any calendar change that emails guests go through one step on the server (`approvals.mjs`):
+Sending email, deleting email, events, or files on the computer, answering invitations, and any calendar change that emails guests go through one step on the server (`approvals.mjs`):
 
 1. The route doesn't act. It saves the exact action, sealed, in the person's own database and answers `{ approval: { id, title, lines, yes } }`.
 2. The page shows that question in the server's words (`public/approvals.js`).
@@ -308,7 +317,7 @@ Bob checks the primary calendar and attempts to check the recipient's free/busy 
 
 ## Windows and phone
 
-The companion searches only the selected folder and its subfolders and skips links and junctions. It returns filenames, relative subfolder names, and modification times. File contents stay on the PC. **Open on Windows** uses the file's default app on the paired PC. Bob pairs one Windows companion per browser session. Pairing survives a Bob restart: the server keeps only a hash of the helper's token, and the helper saves its token for the Windows user (encrypted with DPAPI) under `%LOCALAPPDATA%\Bob`, so reopening the helper reconnects without a new code. **Disconnect Windows** removes the pairing for good. Pair again after upgrading from the proposal pilot.
+Until the person allows the whole computer, the companion searches only the selected folder and its subfolders. It skips links and junctions, and returns filenames, folder names, modification times, and a short preview of text and Word files. **Open on Windows** uses the file's default app on the paired PC. Bob pairs one Windows companion per browser session. Pairing survives a Bob restart: the server keeps only a hash of the helper's token, and the helper saves its token for the Windows user (encrypted with DPAPI) under `%LOCALAPPDATA%\Bob`, so reopening the helper reconnects without a new code. **Disconnect Windows** removes the pairing for good. Pair again after upgrading from the proposal pilot.
 
 With no API key, Bob uses browser speech, built-in request patterns, and your dictated wording. File search uses names, common file types, and a yesterday filter. The proposal workflow uses a template.
 

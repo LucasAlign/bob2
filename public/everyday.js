@@ -188,6 +188,8 @@ export function intentFor(request, now = new Date()) {
   // "Connect to Outlook", "use Gary's Outlook on this computer": starts connecting it, so the question really appears.
   const outlook = command.match(/^(?:i (?:want|need|would like)(?: you)? to |help me )?(?:connect|link|hook up|add|set up|use|access)\s+(?:bob |you |yourself )?(?:up )?(?:to |with )?(?:(?:my|the|an?|his|her|their|\w+['’]?s)\s+)?(?:work )?(?:microsoft )?outlook((?:\s+(?:office|2019|e-?mails?|account|mail|inbox|program|app))*(?:\s+(?:on|from)\s+(?:my|this|the|his|her|their|\w+['’]?s)\s+(?:computer|pc|laptop|desktop|machine))?)$/i);
   if (outlook) return { kind: 'outlook', computer: /2019|program|computer|pc|laptop|desktop|machine/i.test(outlook[1]) };
+  // "Look through my whole hard drive", "let Bob use all my files": starts asking on the computer.
+  if (/^(?:i (?:want|need|would like)(?: you| bob)? to |let (?:bob|yourself) |help me )?(?:have |get )?(?:full |complete )?(?:access(?: to)?|use|search|look (?:through|thru|at|in)|go through|scan|see)\s+(?:in |on )?(?:all (?:of )?(?:my |the )?(?:files|computer)|everything on my (?:computer|pc)|(?:my |the |this )?(?:(?:whole|entire) (?:computer|pc|laptop|(?:hard )?drive)|hard ?(?:drive|disk)))(?:\s+on (?:my|this) (?:computer|pc|laptop))?$/i.test(command)) return { kind: 'all-files' };
   // "Connect my Yahoo", "link my email", "add my Hotmail account".
   if (/^(?:i (?:want|need|would like) to |help me )?(?:connect|link|hook up|add|set up)\s+(?:to\s+)?(?:my |an? |the )?(?:other |work )?(?:outlook|hotmail|gmail|yahoo|icloud|aol|e-?mail)(?:\s+(?:e-?mail|account|mail|inbox))*$/i.test(command)) return { kind: 'view', view: 'connections' };
   const openTool = command.match(/^(?:open|show(?: me)?|view|go to)\s+(?:my |the )?(.+)$/i)?.[1]?.toLowerCase();
@@ -244,6 +246,7 @@ export function findRequest(phrase) {
   const ask = phrase.replace(/[’‘]/g, "'").replace(/^(?:(?:can|could|would|will) you |please |hey bob[, ]+|bob[, ]+)+/i, '').trim();
   if (/\b(?:calendar|schedule|agenda|meetings?|appointments?|events?)\b/i.test(ask) && !/\b(?:file|document|e-?mail|message|photo|spreadsheet)\b/i.test(ask)) return false;
   if (/^(?:help me )?(?:find|locate|look for|search for|track down|dig up|pull up|bring up)\b/i.test(ask)) return true;
+  if (/^(?:search|look (?:through|thru|in|on))\s+(?:(?:my|the|this|all my)\s+)?(?:(?:whole|entire)\s+)?(?:computer|pc|laptop|files|documents|hard ?(?:drive|disk)|drive)\s+for\b/i.test(ask)) return true;
   if (/\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to) (?:find|locate)\b|\b(?:lost|misplaced)\b/i.test(ask)) return true;
   if (/^where(?:'s| is| are| did (?:i|we) (?:put|save|leave)|’s)\b/i.test(ask)) return true;
   if (/^(?:open|show me)\s+(?:the |my |that |this )?(?:e-?mail|message|letter|article|document|photo|picture|spreadsheet)\b/i.test(ask)) return true;
@@ -252,6 +255,17 @@ export function findRequest(phrase) {
   if (/^(?:did|has|have)\s+(?!i\b|you\b)[\w' ]{1,40}?\s+(?:ever\s+)?(?:e-?mail(?:ed)?|write|written|wrote|send|sent)\s+me\b/i.test(ask)) return true;
   if (/^(?:the|that|my)\s+(?:article|letter|e-?mail|message|document|file|photo|picture|spreadsheet|thing|story|recipe|note)\b.*\bi\s+(?:wrote|sent|made|saved|got|typed|was working on|worked on)\b/i.test(ask)) return true;
   return false;
+}
+
+// "Move the roof estimate file to Taxes", "delete the old budget spreadsheet": only when it is clearly about a file.
+export function fileChange(phrase) {
+  const ask = phrase.replace(/[’‘]/g, "'").replace(/^(?:(?:can|could|would|will) you |please |hey bob[, ]+|bob[, ]+)+/i, '').replace(/[.!?]+$/, '').trim();
+  const about = /\b(?:files?|documents?|spreadsheets?|photos?|pictures?|pdfs?|letters?|articles?|resume|presentations?)\b/i;
+  if (/\b(?:e-?mails?|messages?|inbox|calendar|event|appointment|meeting)\b/i.test(ask)) return null;
+  const move = ask.match(/^(?:move|put)\s+(.+)\s+(?:in|into|to|inside)\s+(?:my |the )?(.+?)(\s+folder)?$/i);
+  if (move && (about.test(move[1]) || move[3])) return { op: 'move', what: move[1], folder: move[2] };
+  const gone = ask.match(/^(?:delete|erase|throw (?:away|out)|get rid of|recycle)\s+(.+)$/i);
+  return gone && about.test(gone[1]) ? { op: 'delete', what: gone[1] } : null;
 }
 
 function productivityIntent(phrase, now) {
@@ -334,7 +348,7 @@ export async function waitForWindows(api, id, wait = 65000) {
   throw new Error('Windows took too long to respond.');
 }
 
-export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, removeEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn }) {
+export function createEveryday({ $, api, filesAccess, refresh, openView, openFolder, getShortcut, prepareEvent, removeEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn }) {
   function make(tag, label) {
     const node = document.createElement(tag);
     if (label) node.textContent = label;
@@ -1012,7 +1026,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     if (voice) say(intent.reply);
   }
 
-  const finder = createFinder({ api, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, showError,
+  const finder = createFinder({ api, filesAccess, answer, status, content, make, button, say, email, demoMode, waitForWindows, openView, showError,
     setFollowUp(fn) { followUp = fn; } });
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const agentPanel = $('agent-reply');
@@ -1043,6 +1057,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       case 'event': return 'Review new event: ' + action.title + (action.when ? ', ' + action.when : '');
       case 'event-edit': return 'Review change to ' + action.title + (action.when ? ' → ' + action.when : '');
       case 'event-delete': return 'Delete event: ' + action.title;
+      case 'file': return (action.op === 'delete' ? 'Delete ' : 'Move ') + (action.items.length === 1 ? '“' + action.items[0].title + '”' : action.items.length + ' files') + (action.op === 'move' ? ' to ' + action.folder : '');
       case 'mail': return mailWords[action.op](action.items.length === 1 ? '“' + action.items[0].title + '”' : action.items.length + ' emails', action.folder);
       case 'task': return 'Review task: ' + action.title + (action.due ? ' (due ' + action.due + ')' : '');
       case 'note': return 'Review note: ' + action.text.slice(0, 60);
@@ -1056,7 +1071,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     move: (what, folder) => 'Move ' + what + ' to ' + folder, star: what => 'Star ' + what, unstar: what => 'Remove the star from ' + what,
     read: what => 'Mark ' + what + ' as read', unread: what => 'Mark ' + what + ' as unread' };
 
-  // Changes to emails that Bob proposed. The person sees which emails, and nothing happens until they press the button.
+  // Changes to emails or files that Bob proposed. The person sees which ones, and nothing happens until they press the button.
   function mailAction(action, runId) {
     const list = make('ul');
     list.className = 'work-list';
@@ -1065,7 +1080,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const act = button(describe(action), async () => {
       act.disabled = true;
       try {
-        const done = await finder.changeMail(action.op, ids, action.folder);
+        const done = action.type === 'file' ? await finder.changeFiles(action.op, ids, { name: action.folder }) : await finder.changeMail(action.op, ids, action.folder);
         if (!done) { act.disabled = false; status.textContent = 'Okay, nothing was changed.'; return; }
         feedback(runId, 'saved');
         answer(done.message, ...(done.undo ? [button('Undo', async () => { try { await done.undo(); answer('Okay, I put it back.'); } catch (error) { showError(error); } })] : []));
@@ -1080,7 +1095,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     switch (action.type) {
       case 'email': return email({ recipient: action.recipient, subject: action.subject, body: action.body }, voice, false, () => feedback(runId, 'saved'));
       case 'event-delete': return editCalendarEvent({ kind: 'event-delete', title: action.title });
-      case 'mail': return mailAction(action, runId);
+      case 'mail':
+      case 'file': return mailAction(action, runId);
       case 'event': return calendarEditor({ kind: 'event', title: action.title, guests: action.guests, ...eventTiming(action.when) });
       case 'event-edit': return editCalendarEvent({ kind: 'event-edit', title: action.title, ...eventTiming(action.when) });
       case 'task': return openProductivity({ kind: 'productivity', action: 'task', title: action.title, due: action.due || undefined }, voice ? say : null);
@@ -1350,6 +1366,10 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         if (handled !== false) return;
       }
       followUp = null;
+      // "What does the letter from the bank say?" is answered from the file or email itself.
+      if (local.kind === 'find' && /^what\b/i.test(effectiveRequest) && modelEnabled() && await agent(effectiveRequest, history, voice)) return;
+      const change = fileChange(effectiveRequest);
+      if (change) { await finder.findToChange(change, voice); summary = finder.summary(); return; }
       if (local.kind === 'find' || local.kind === 'files') { await finder.find(effectiveRequest, voice); summary = finder.summary(); return; }
       if (local.kind === 'inbox') {
         if (modelEnabled() && await agent(effectiveRequest, history, voice)) return;
@@ -1380,6 +1400,11 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         summary = 'Opened Connections to connect Outlook.';
         openView('connections');
         window.dispatchEvent(new CustomEvent('bob:outlook', { detail: { computer: intent.computer } }));
+      } else if (intent.kind === 'all-files') {
+        $('answer').hidden = true;
+        summary = 'Opened Connections to let Bob use all files on the computer.';
+        openView('connections');
+        window.dispatchEvent(new Event('bob:files'));
       } else if (intent.kind === 'folder') {
         answer('Opening Bob’s folder on Windows…');
         await openFolder();

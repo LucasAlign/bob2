@@ -11,6 +11,7 @@ import { grantCenter } from './grant-jobs-ui.js';
 import { memoryView } from './memory.js';
 import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
+import { computerFiles } from './computer-files.js';
 import { checkIns } from './checkins.js';
 import { fitToScreen, followConversation, sidePanel } from './chat-layout.js';
 import { otherEmail } from './other-email.js';
@@ -185,6 +186,7 @@ async function refresh() {
     : 'Set up your computer so Bob can find your files.';
   $('unpair').hidden = !state.device;
   otherMail?.render(state);
+  filesAccess.render(state);
   $('account-row').hidden = !(state.account?.email || state.account?.login);
   $('admin-link').hidden = $('admin-nav').hidden = !state.account?.admin;
   $('account-name').textContent = state.account?.email
@@ -355,7 +357,8 @@ $('calendar-toggle').addEventListener('click', () => {
   showHomeCalendar(show);
 });
 
-const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortcut, openLiveGrant,
+const filesAccess = computerFiles({ api, $, refresh });
+const handle = createEveryday({ $, api, filesAccess, refresh, openView, openFolder, getShortcut, openLiveGrant,
   onTurn: () => renderTranscript(2),
   async openProductivity(intent, speak) {
     if (intent.action === 'workflow') return library.run(intent.name);
@@ -620,7 +623,11 @@ navigator.serviceWorker?.addEventListener('message', event => {
 openView(google || mailLink ? 'connections' : initialView, { navigate: Boolean(google || mailLink), focus: false });
 const helper = helperSetup({
   api, $,
-  onConnected: () => refresh().then(() => otherMail?.helperReady()).catch(() => {}),
+  onConnected: () => refresh().then(() => Promise.all([otherMail?.helperReady(), filesAccess.helperReady()])).catch(() => {}),
+  onAllFiles() {
+    openView('connections');
+    window.dispatchEvent(new Event('bob:files'));
+  },
   ask: request => {
     openView('home');
     $('request').value = request;

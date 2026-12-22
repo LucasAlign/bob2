@@ -48,7 +48,7 @@ test('the one-click helper file pairs this browser without typing a code', async
   const { token } = await pair.json();
   await fetch(origin + '/device/poll', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: '{}' });
   const after = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
-  assert.deepEqual(after.device, { name: 'KITCHEN-PC', online: true });
+  assert.deepEqual(after.device, { name: 'KITCHEN-PC', online: true, allFiles: false, canUseAllFiles: false });
 
   const reuse = await fetch(origin + '/device/pair', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, version: 4 }),
@@ -94,11 +94,11 @@ test('a paired computer stays paired when Bob restarts, and Disconnect really di
   await stop();
   await start();
   const offline = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
-  assert.deepEqual(offline.device, { name: 'KITCHEN-PC', online: false }, 'remembered after restart');
+  assert.deepEqual(offline.device, { name: 'KITCHEN-PC', online: false, allFiles: false, canUseAllFiles: false }, 'remembered after restart');
   const poll = d => fetch(origin + '/device/poll', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: '{}' });
   assert.equal((await poll()).status, 200, 'the helper reconnects with its saved token');
   const back = await (await fetch(origin + '/api/status', { headers: { cookie } })).json();
-  assert.deepEqual(back.device, { name: 'KITCHEN-PC', online: true });
+  assert.deepEqual(back.device, { name: 'KITCHEN-PC', online: true, allFiles: false, canUseAllFiles: false });
 
   await fetch(origin + '/api/unpair', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{}' });
   await stop();
