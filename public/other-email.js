@@ -86,7 +86,7 @@ export function otherEmail({ api, $, refresh, onConnected }) {
       }
       status.textContent = 'Look at the screen of ' + computer + '. A small window called “Bob” should appear there within a few seconds. Press Yes in it. If you don’t see it, look behind your other windows.';
       const { connected } = await waitForWindows(api, id, 155000);
-      status.textContent = '🎉 Bob can now read ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
+      status.textContent = '🎉 Bob can now use ' + connected + ' in Outlook. Try: “Find the email from last week about the bill.”';
       await refresh();
     } catch (error) { status.textContent = error.message; }
     finally { $('outlook-pc').disabled = false; }
@@ -133,12 +133,12 @@ export function otherEmail({ api, $, refresh, onConnected }) {
     helperReady() { if (afterHelper) return connectPc(); },
     render(state) {
       microsoftReady = Boolean(state.microsoftConfigured);
-      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc');
+      pcConnected = (state.otherMail ?? []).some(account => account.provider === 'outlook-pc' && account.write);
       admin = Boolean(state.account?.admin);
       $('other-mail-list').replaceChildren(...(state.otherMail ?? []).map(account => {
         const item = document.createElement('li');
         const label = document.createElement('span');
-        label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer (Bob only reads it)' : '');
+        label.textContent = account.email + (account.provider === 'outlook-pc' ? ' · Outlook on your computer' + (account.write ? '' : ' (Bob only reads it)') : '');
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'quiet';

@@ -20,7 +20,7 @@ import { readLinks } from './links.mjs';
 import { demoFiles, demoMail } from './demo-data.mjs';
 import { gmailQuery, rankResults } from './public/find-query.js';
 import { sealer, tokenServices, tokenVault, vaultKey } from './token-vault.mjs';
-import { helperAnswer, helperProblem, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage } from './outlook-pc.mjs';
+import { helperAnswer, helperProblem, outlookBasics, outlookChanges, outlookFullVersion, outlookHelperVersion, outlookPc, outlookPcBox, plainProblem, readOnlyMessage, unsureProblem } from './outlook-pc.mjs';
 import { guessProvider, imapProviders, imapSettings, mailAccounts, mailbox, microsoftAuthorizationUrl, microsoftConfigured, microsoftExchange, parseLinkedId, planFromQuery, verifyImap } from './mail-accounts.mjs';
 import { accountStore } from './accounts.mjs';
 import { accessList, normalEmail, normalName } from './access.mjs';
@@ -106,8 +106,8 @@ const boxFor = account => {
   const session = browser();
   return outlookPcBox(account, (action, mail) => askHelper(session, action, mail));
 };
-// Mailboxes Bob can write from. Outlook on the person's computer is read only.
-const writableMail = () => linkedMail.list().filter(account => account.provider !== outlookPc);
+// Mailboxes Bob can write from. Outlook on the person's computer only counts once they allowed that there.
+const writableMail = () => linkedMail.list().filter(account => account.provider !== outlookPc || account.secret.write);
 // What to tell the person about mailboxes Bob could not read (or not completely).
 const mailTrouble = (results, verb) => {
   const failed = results.filter(result => result.failed).map(result => result.failed);
@@ -248,14 +248,18 @@ const online = session => session.device && (Date.now() - session.device.seen < 
 // The job is dropped as soon as it is answered, so email text isn't kept here.
 async function askHelper(session, action, mail) {
   if (!online(session)) throw plainProblem('Your computer is off or the Bob helper is closed, so I couldn’t look in Outlook there.');
-  if (!(session.device.version >= outlookHelperVersion)) throw plainProblem(helperTooOld);
+  const changes = outlookChanges.has(action);
+  if (!(session.device.version >= (outlookBasics.has(action) ? outlookHelperVersion : outlookFullVersion))) throw plainProblem(helperTooOld);
   const id = randomUUID();
   const wait = 75000;
   let timer;
   try {
     const result = await new Promise(resolve => {
       session.jobs.set(id, { id, action, mail, deadline: Date.now() + wait, finish: resolve });
-      timer = setTimeout(() => resolve({ error: helperProblem() }), wait);
+      timer = setTimeout(() => {
+        // Never picked up means nothing happened. Once picked up, a change may have gone through.
+        resolve(changes && session.jobs.get(id)?.taken ? { error: unsureProblem.message } : { error: helperProblem() });
+      }, wait);
     });
     if (result.error) throw plainProblem(result.error);
     return result;
@@ -785,7 +789,7 @@ async function deviceRoute(req, res, path) {
     if (!job.result) {
       if (job.action?.startsWith('mail-')) {
         const answer = helperAnswer(job.action, input);
-        settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses) : answer);
+        settle(job, job.action === 'mail-connect' && !answer.error ? connectOutlookPc(device.session.account, answer.addresses, device.version >= outlookFullVersion) : answer);
         return send(res, 200, { received: true });
       }
       if (job.action === 'open' || job.action === 'open-folder') {
@@ -830,13 +834,13 @@ async function deviceRoute(req, res, path) {
 }
 
 // The person pressed Yes on their computer: remember which mailbox it is, in their own database.
-function connectOutlookPc(account, addresses) {
+function connectOutlookPc(account, addresses, full) {
   const email = addresses[0];
   if (!email) return { error: helperProblem({ reason: 'outlook-empty' }) };
   const accountsNow = account.mail.list();
   if (accountsNow.some(row => row.email === email && row.provider !== outlookPc)) return { error: email + ' is already connected to Bob.' };
   // One computer, one Outlook: connecting again replaces the earlier entry.
-  account.mail.save(outlookPc, email, {}, accountsNow.find(row => row.provider === outlookPc)?.id);
+  account.mail.save(outlookPc, email, { write: full }, accountsNow.find(row => row.provider === outlookPc)?.id);
   return { connected: addresses.join(' and ') };
 }
 
@@ -922,9 +926,10 @@ async function commitLinked(res, session, job, subject, body, sending) {
   const title = sending ? 'Sent email to ' + job.recipient + ' from ' + account.email : 'Email draft for ' + job.recipient + ' in ' + account.email;
   db.prepare('INSERT INTO tasks VALUES (?, ?, ?, ?, ?, NULL, ?)').run(job.id, session.id, title, 'live', 'saving', new Date().toISOString());
   let draftId = null;
+  let note;
   try {
     // The person pressed Send on the reviewed email and confirmed it, which is the approval.
-    if (sending) await box.send(message);
+    if (sending) note = (await box.send(message))?.note;
     else draftId = await box.draft(message);
   } catch (error) {
     db.prepare('DELETE FROM tasks WHERE id = ?').run(job.id);
@@ -934,7 +939,7 @@ async function commitLinked(res, session, job, subject, body, sending) {
       'Your email account didn’t confirm the message. Look in your Sent folder before you try again.');
   }
   db.prepare("UPDATE tasks SET status = 'saved', draftId = ? WHERE id = ?").run(draftId, job.id);
-  send(res, 200, { id: job.id, title, mode: 'live', draftId, status: 'saved', sent: sending, from: account.email });
+  send(res, 200, { id: job.id, title, mode: 'live', draftId, status: 'saved', sent: sending, from: account.email, note });
 }
 
 function beginBrowserRun(session, execute, readyMessage) {
@@ -1031,7 +1036,7 @@ async function apiRoutes(req, res, path, session) {
       calendarConnected: activeToken(session.calendar) || activeToken(session.google),
       modelConfigured: modelConfigured(), modelProvider: aiProvider() === 'anthropic' ? 'Claude' : aiProvider() === 'openai' ? 'OpenAI' : null,
       mailSearchConnected: activeToken(session.mail) ?? false,
-      otherMail: linkedMail.list().map(({ id, provider, email }) => ({ id, provider, email })),
+      otherMail: linkedMail.list().map(({ id, provider, email, secret }) => ({ id, provider, email, ...(provider === outlookPc ? { write: secret.write === true } : {}) })),
       microsoftConfigured,
       driveSearchConnected: activeToken(session.drive) ?? false,
       device: session.device ? { name: session.device.name, online: Boolean(online(session)) } : null,
@@ -1278,7 +1283,7 @@ async function apiRoutes(req, res, path, session) {
   // Outlook on the person's computer: the helper asks them there, and the browser waits for the answer.
   if (path === '/api/mail-accounts/outlook-pc') {
     if (!online(session)) return send(res, 200, { needsHelper: true });
-    if (!(session.device.version >= outlookHelperVersion)) throw problem(409, helperTooOld);
+    if (!(session.device.version >= outlookFullVersion)) throw problem(409, helperTooOld);
     const waiting = [...session.jobs.values()].find(job => job.action === 'mail-connect' && !job.result && job.deadline > Date.now());
     if (waiting) return send(res, 202, { id: waiting.id, computer: session.device.name });
     const { email, name, login } = profileOf(session.account);

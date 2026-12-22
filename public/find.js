@@ -254,7 +254,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
       } catch (error) { showError(error); }
     }
 
-    // Outlook on the person's computer is read only in Bob, so the one thing to do is open it there.
+    // Shows an email from Outlook on the person's computer there. When Bob may only read, it is the one thing to do.
     const openThere = async () => {
       status.textContent = 'Opening it on your computer…';
       try { await api('mail/open', { id }); status.textContent = 'It’s open in Outlook on your computer. You can reply there.'; }
@@ -276,6 +276,7 @@ export function createFinder({ api, answer, status, content, make, button, say, 
         big(state.starred ? '★ Starred' : '☆ Star', star),
         big(state.unread ? 'Mark as read' : 'Mark as unread', read),
         ...(state.inInbox ? [big('Move out of inbox', archive)] : []),
+        ...(message.onComputer ? [big('Open in Outlook', openThere)] : []),
       );
     }
     draw();

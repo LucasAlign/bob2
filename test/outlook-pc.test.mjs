@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +20,8 @@ test('asking for Outlook in the conversation starts connecting it', () => {
   assert.notEqual(intentFor('check my outlook').kind, 'outlook');
   assert.notEqual(intentFor('add the outlook for sales to my notes').kind, 'outlook');
 });
+
+const { helperAnswer, outlookPcBox } = await import('../outlook-pc.mjs');
 
 async function startBob(context) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-outlook-pc-'));
@@ -51,7 +54,7 @@ async function startBob(context) {
 
 const ref = 'AB'.repeat(20) + '-0123456789ab';
 
-test('Outlook on the computer: agreed to there, searchable and readable in Bob, never writable', async context => {
+test('Outlook on the computer: agreed to there, then searched, read, answered, and changed from Bob', async context => {
   const { origin, newPerson, post, status, result } = await startBob(context);
   assert.deepEqual((await post('mail-accounts/outlook-pc')).body, { needsHelper: true });
 
@@ -74,17 +77,21 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
     'mail-forget': () => ({}),
   };
   const jobs = [];
+  let version = 6;
   let running = true;
   context.after(() => { running = false; });
   const helper = (async () => {
     while (running) {
-      const { job } = await device('poll', { version: 6 }, token).catch(() => ({}));
+      const { job } = await device('poll', { version }, token).catch(() => ({}));
       if (job) { jobs.push(job); await device('result', { id: job.id, ...answers[job.action]() }, token); }
       await new Promise(resolve => setTimeout(resolve, 30));
     }
   })();
   await new Promise(resolve => setTimeout(resolve, 200));
 
+  assert.equal((await post('mail-accounts/outlook-pc')).status, 409, 'the read-only helper updates before it asks the wider question');
+  version = 8;
+  await new Promise(resolve => setTimeout(resolve, 200));
   answers['mail-connect'] = () => ({ error: true, reason: 'mail-declined' });
   assert.match((await result((await post('mail-accounts/outlook-pc')).body.id)).error, /Nobody pressed Yes/);
   assert.deepEqual((await status()).otherMail, [], 'saying No connects nothing');
@@ -92,7 +99,7 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
   const asked = await post('mail-accounts/outlook-pc');
   assert.equal(asked.body.computer, 'GARY-PC');
   assert.deepEqual(await result(asked.body.id), { connected: 'gary@sbra.example' });
-  assert.deepEqual((await status()).otherMail.map(({ provider, email }) => ({ provider, email })), [{ provider: 'outlook-pc', email: 'gary@sbra.example' }]);
+  assert.deepEqual((await status()).otherMail.map(({ provider, email, write }) => ({ provider, email, write })), [{ provider: 'outlook-pc', email: 'gary@sbra.example', write: true }]);
   const other = await newPerson();
   assert.deepEqual((await status(other)).otherMail, [], 'nobody else sees it');
 
@@ -104,20 +111,20 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
 
   const id = found.items[0].id;
   const opened = await post('mail/message', { id });
-  assert.equal(opened.body.readOnly, true);
+  assert.equal(opened.body.readOnly, false);
   assert.equal(opened.body.address, 'dana@sbra.example');
   assert.equal(opened.body.body.length, 19000, 'long emails fit');
   assert.equal((await post('mail/message', { id }, other)).status, 404);
   assert.equal((await post('mail/open', { id })).body.opened, true);
 
-  const before = jobs.length;
-  const change = await post('mail/modify', { id, add: ['STARRED'] });
-  assert.equal(change.status, 409);
-  assert.match(change.body.error, /only read Outlook/);
-  const write = await post('prepare-email', { recipient: 'dana@sbra.example', mailbox: opened.body.account });
-  assert.equal(write.status, 409);
-  assert.match(write.body.error, /only read Outlook/);
-  assert.equal(jobs.length, before, 'the computer is never asked to change or send anything');
+  answers['mail-modify'] = () => ({ mail: { ref, unread: true, starred: true, inInbox: true } });
+  assert.deepEqual((await post('mail/modify', { id, add: ['STARRED'] })).body, { id, unread: true, starred: true, inInbox: true });
+  answers['mail-send'] = () => ({ mail: { sent: true, waiting: true } });
+  const prepared = await post('prepare-email', { recipient: 'dana@sbra.example', mailbox: opened.body.account, replyTo: id });
+  const sent = await post('commit', { id: prepared.body.id, subject: 'Re: Roof estimate', body: 'Yes please.', send: true });
+  assert.equal(sent.body.sent, true);
+  assert.match(sent.body.note, /Outbox/);
+  assert.deepEqual([jobs.at(-1).action, jobs.at(-1).mail.recipient, jobs.at(-1).mail.body, jobs.at(-1).mail.replyTo], ['mail-send', 'dana@sbra.example', 'Yes please.', ref]);
 
   answers['mail-search'] = () => ({ error: true, reason: 'outlook-closed' });
   assert.match((await post('find/online', { plan: { terms: ['roof'] } })).body.sources.mail.error, /Open Outlook there/);
@@ -135,20 +142,15 @@ test('Outlook on the computer: agreed to there, searchable and readable in Bob, 
   assert.match((await post('find/online', { plan: { terms: ['roof'] } })).body.sources.mail.error, /computer is off/);
 });
 
-test('the helper only uses Outlook calls that read', () => {
-  const script = readFileSync(new URL('../companion/BobCompanion.ps1', import.meta.url), 'utf8');
-  const outlook = script.slice(script.indexOf('# ---------- Outlook'), script.indexOf('# Remember the connection'));
-  assert.ok(outlook.includes('function Show-OutlookMail'));
-  assert.doesNotMatch(outlook, /\.(?:Send|Save|SaveAs|Delete|Move|Copy|Reply|ReplyAll|Forward|CreateItem|SetProperty)\s*\(/);
-  assert.doesNotMatch(outlook, /\.(?:UnRead|FlagStatus)\s*=[^=]/);
+test('the helper script is plain ASCII', () => {
   // Windows PowerShell reads a downloaded script without a byte-order mark as ANSI.
-  assert.match(script, /^[\x00-\x7F]*$/, 'plain ASCII');
+  assert.match(readFileSync(new URL('../companion/BobCompanion.ps1', import.meta.url), 'utf8'), /^[\x00-\x7F]*$/);
 });
 
 const pwsh = process.env.BOB_TEST_PWSH || 'pwsh';
 const noPwsh = spawnSync(pwsh, ['-NoProfile', '-Command', '1']).status !== 0 && 'PowerShell is not installed';
 const fakeOutlook = (context, dir, origin, code, answer, fail = '') => {
-  const env = { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_FILTERS: join(dir, 'filters'), FAKE_OPENED: join(dir, 'opened'), FAKE_QUESTION: join(dir, 'question') };
+  const env = { ...process.env, LOCALAPPDATA: dir, COMPUTERNAME: 'GARY-PC', FAKE_FILTERS: join(dir, 'filters'), FAKE_OPENED: join(dir, 'opened'), FAKE_QUESTION: join(dir, 'question'), FAKE_CHANGES: join(dir, 'changes') };
   const child = spawn(pwsh, ['-NoProfile', '-File', 'test/fixtures/fake-outlook.ps1', '-Server', origin, '-Code', code, '-Folder', dir, '-Answer', answer, ...(fail ? ['-Fail', fail] : [])], { env });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
@@ -164,7 +166,7 @@ test('the real helper script searches a pretend Outlook', { skip: noPwsh }, asyn
   const env = fakeOutlook(context, dir, origin, (await post('pair')).body.code, 'Yes');
   await untilOnline(status);
   assert.deepEqual(await result((await post('mail-accounts/outlook-pc')).body.id), { connected: 'gary@sbra.example' });
-  assert.match(readFileSync(env.FAKE_QUESTION, 'utf8'), /gary@sbra\.example[\s\S]*cannot send, change, or delete/);
+  assert.match(readFileSync(env.FAKE_QUESTION, 'utf8'), /gary@sbra\.example[\s\S]*asks for your OK, in Bob, before it sends/);
 
   const roof = (await post('find/online', { plan: { terms: ["roof'"], since: '2020-01-01T00:00:00Z' } })).body.sources.mail;
   assert.equal(roof.error, undefined);
@@ -233,4 +235,115 @@ test('setup hands over to a background helper that reconnects, updates itself, a
   assert.equal(seen().at(-1), 'Remove-Startup', 'it no longer starts by itself');
   assert.equal(await run('Background'), 0);
   assert.equal(seen().at(-1), 'Show-Notice', 'it says why instead of waiting for a code nobody can see');
+});
+
+// Talks to the real helper script without the rest of Bob, so each Outlook action can be tried on its own.
+async function startHelper(context) {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-helper-'));
+  const jobs = [];
+  const token = 'a'.repeat(32) + '.' + 'b'.repeat(64);
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body || '{}');
+    let answer = {};
+    if (req.url === '/device/pair') answer = { token };
+    if (req.url === '/device/poll') answer = { job: jobs[0] ? { id: jobs[0].id, action: jobs[0].action, mail: jobs[0].mail } : null };
+    if (req.url === '/device/result') jobs.shift().done(input);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); });
+  const env = fakeOutlook(context, dir, 'http://127.0.0.1:' + server.address().port, 'code', 'Yes');
+  let count = 0;
+  const ask = async (action, mail, id = 'job-' + ++count) => {
+    const answer = helperAnswer(action, await new Promise(done => jobs.push({ id, action, mail, done })));
+    if (answer.error) throw new Error(answer.error);
+    return answer;
+  };
+  const changes = () => existsSync(env.FAKE_CHANGES) ? readFileSync(env.FAKE_CHANGES, 'utf8').trim().split(/\r?\n/) : [];
+  return { dir, env, ask, changes, box: outlookPcBox({ id: '0123456789abcdef', email: 'gary@sbra.example', secret: { write: true } }, ask) };
+}
+const bare = id => id.slice('x_0123456789abcdef_'.length);
+
+test('the real helper script changes email only after the wider Yes', { skip: noPwsh }, async context => {
+  const { dir, ask, box, changes } = await startHelper(context);
+  await assert.rejects(box.trash('A'.repeat(40) + '-0123456789ab'), /needs your OK/);
+  await ask('mail-connect', { person: 'Gary' });
+  const saved = readdirSync(join(dir, 'Bob')).find(name => name.startsWith('outlook-'));
+  const consent = readFileSync(join(dir, 'Bob', saved), 'utf8');
+  const [first] = await box.search({ terms: ['estimate'] });
+
+  // A Yes from before, which only covered reading.
+  writeFileSync(join(dir, 'Bob', saved), consent.replace('access=full', ''));
+  assert.equal((await box.search({ terms: ['estimate'] })).length, 1, 'reading still works');
+  await assert.rejects(box.trash(bare(first.id)), /only allowed to read/);
+  await assert.rejects(box.calendar.events({ start: Date.now(), end: Date.now() + 1e9 }), /only allowed to read/);
+  assert.deepEqual(changes(), []);
+  writeFileSync(join(dir, 'Bob', saved), consent);
+
+  const starred = await box.modify(bare(first.id), ['STARRED'], ['UNREAD']);
+  assert.deepEqual([starred.starred, starred.unread, starred.inInbox], [true, false, true]);
+  const archived = await box.modify(bare(first.id), [], ['INBOX']);
+  assert.equal(archived.inInbox, false);
+  const trashed = await box.trash(bare(archived.id));
+  assert.notEqual(trashed.id, archived.id);
+  assert.equal((await box.search({ terms: ['estimate'] })).length, 0);
+  const folders = await box.folders();
+  assert.deepEqual(folders.map(folder => folder.name), ['Inbox', 'Archive', 'Sent', 'Inbox / Projects']);
+  const back = await box.restore(bare(trashed.id));
+  assert.equal(back.inInbox, false, 'it goes back where it was, which was Archive');
+  const inbox = await box.move(bare(back.id), folders[0].id);
+  assert.equal(inbox.inInbox, true);
+
+  const before = changes().length;
+  await box.send({ recipient: 'dana@sbra.example', cc: ['lee@x.example'], subject: 'Re: Roof estimate', body: 'Yes.\nThanks!', replyTo: bare(inbox.id) });
+  assert.match(changes()[before], /^send\|Re: Roof estimate\|dana@sbra\.example\|lee@x\.example\|Yes\.\/Thanks!\|/);
+  await assert.rejects(box.send({ recipient: 'dana@sbra.example; boss@x.example', subject: 'Hi', body: 'Hi' }), /Nothing was sent/);
+  const draft = await box.draft({ recipient: 'lee@x.example', subject: 'Lunch', body: 'Noon?' });
+  assert.match(changes().at(-1), /^save\|Lunch\|lee@x\.example\|/);
+  await box.send({ recipient: 'lee@x.example', subject: 'Lunch', body: 'One?' }, draft);
+  assert.match(changes().at(-1), /^send\|Lunch\|lee@x\.example\|\|One\?\|/, 'what was approved is what goes out');
+
+  // The same job handed over again, as after the helper restarted halfway through, is never done twice.
+  const total = changes().length;
+  const message = { recipient: 'lee@x.example', cc: [], bcc: [], subject: 'Once', body: 'Once' };
+  await ask('mail-send', message, 'same-job');
+  await ask('mail-folders', {});
+  await assert.rejects(ask('mail-send', message, 'same-job'), /isn’t sure/);
+  assert.equal(changes().length, total + 1);
+});
+
+test('the real helper script reads and changes the calendar', { skip: noPwsh }, async context => {
+  const { ask, box, changes } = await startHelper(context);
+  await ask('mail-connect', { person: 'Gary' });
+  const range = { start: Date.now(), end: Date.now() + 7 * 86400000 };
+  const events = await box.calendar.events(range);
+  const byTitle = title => events.find(event => event.title === title);
+  assert.deepEqual(events.map(event => event.title).sort(), ['Board meeting', 'Dentist', 'Holiday']);
+  const dentist = byTitle('Dentist');
+  assert.deepEqual([dentist.location, dentist.notes, dentist.editable, dentist.calendar, dentist.guests], ['Main St', 'Bring card', true, 'gary@sbra.example', []]);
+  assert.equal(Date.parse(dentist.endDateTime) - Date.parse(dentist.dateTime), 3600000);
+  assert.match(byTitle('Holiday').date, /^\d{4}-\d\d-\d\d$/);
+  const board = byTitle('Board meeting');
+  assert.deepEqual([board.invited, board.editable, board.guests.map(guest => guest.email)], [true, false, ['pat@x.example']]);
+  await assert.rejects(box.calendar.save({ ...board, id: bare(board.id), title: 'Mine now' }), /Somebody else organizes/);
+  await box.calendar.respond(bare(board.id), 'accepted');
+  assert.match(changes().at(-1), /^send\|answer 3 Board meeting/);
+
+  const later = new Date(Date.parse(dentist.dateTime) + 7200000).toISOString();
+  const moved = await box.calendar.save({ ...dentist, id: bare(dentist.id), dateTime: later, endDateTime: new Date(Date.parse(later) + 3600000).toISOString() }, { move: true });
+  assert.equal(moved.dateTime, later);
+  assert.equal((await box.calendar.get(bare(dentist.id))).version, moved.version);
+  await assert.rejects(box.calendar.remove(bare(dentist.id), dentist.version), /changed in Outlook/);
+
+  const day = await box.calendar.save({ title: 'Trip', notes: '', location: '', date: '2027-03-01', endDate: '2027-03-03' });
+  assert.deepEqual([day.title, day.date, day.endDate], ['Trip', '2027-03-01', '2027-03-03']);
+  assert.ok(!changes().some(line => line.startsWith('send|Trip')), 'nobody is emailed about an event without guests');
+  const party = await box.calendar.save({ title: 'Party', notes: '', location: '', dateTime: later, endDateTime: moved.endDateTime, guests: ['pat@x.example'] });
+  assert.match(changes().at(-1), /^send\|Party/);
+  assert.equal(party.guests[0].email, 'pat@x.example');
+  await box.calendar.remove(bare(dentist.id), moved.version);
+  assert.match(changes().at(-1), /^delete\|Dentist/);
 });
