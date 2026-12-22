@@ -53,6 +53,16 @@ function modelReply(items) { return Response.json({ status: 'completed', output:
 const respond = (args, id = 'r') => ({ type: 'function_call', call_id: id, name: 'respond', arguments: JSON.stringify({
   reply: '', actions: [], suggestions: [], confidence: 'high', ...args }) });
 
+test('changes to email and events are only proposals, for known operations and invited people the user named', () => {
+  assert.deepEqual(sanitizeActions([
+    { type: 'mail', op: 'delete', ids: ['m1', 'm1', ''] }, { type: 'mail', op: 'forward', ids: ['m1'] }, { type: 'mail', op: 'move', ids: ['m1'], folder: '' },
+    { type: 'event', title: 'Lunch', when: 'Friday', guests: ['LILY@friends.example', 'stranger@evil.example'] },
+  ], 'Invite lily@friends.example'), [
+    { type: 'mail', op: 'delete', ids: ['m1'] }, { type: 'event', title: 'Lunch', when: 'Friday', guests: ['lily@friends.example'] },
+  ]);
+  assert.deepEqual(sanitizeActions([{ type: 'event-delete', title: 'Dentist' }], ''), [{ type: 'event-delete', title: 'Dentist' }]);
+});
+
 test('the agent looks around with read-only tools, then proposes actions for review', async context => {
   const oldKey = process.env.OPENAI_API_KEY;
   context.after(() => { if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey; });
@@ -83,7 +93,7 @@ test('the agent looks around with read-only tools, then proposes actions for rev
   assert.equal(bodies[0].model, 'gpt-5.4');
   assert.equal(bodies[0].store, false);
   assert.equal(bodies[0].tool_choice, 'required');
-  assert.ok(bodies[0].tools.every(tool => ['get_calendar', 'search_email', 'check_inbox', 'search_drive', 'find_meeting_times', 'respond'].includes(tool.name)));
+  assert.ok(bodies[0].tools.every(tool => ['get_calendar', 'search_email', 'read_email', 'check_inbox', 'search_drive', 'find_meeting_times', 'respond'].includes(tool.name)));
   assert.match(bodies[0].input[0].content, /My name is Bryant/);
   assert.match(bodies[0].input[0].content, /Budget \(due 2026-12-10\)/);
   assert.equal(bodies[1].input.filter(item => item.type === 'function_call_output').length, 2);

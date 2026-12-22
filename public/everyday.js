@@ -3,6 +3,7 @@ const emailPattern = /[\w.!#$%&'*+/=?^{}|~-]+@[\w-]+(?:\.[\w-]+)+/i;
 import { grantPrefill, organizationOptions, organizations } from './grants.js';
 import { forgetPhrase, rememberedPhrases, resolvePhrase, savePhrase, validPhrase } from './memory.js';
 import { createFinder } from './find.js';
+import { withApproval } from './approvals.js';
 import { parseFind } from './find-query.js';
 import { byTopic } from './topics.js';
 import { turnOnPhoneReminders } from './push.js';
@@ -198,6 +199,11 @@ export function intentFor(request, now = new Date()) {
     const title = edit[1].replace(/^event\s+(?:called|named)\s+/i, '').replace(/["“”]/g, '').trim();
     return { kind: 'event-edit', title, ...eventTiming(edit[2] ?? '', now) };
   }
+  // "Delete the dentist appointment", "take book club off my calendar". Emails and files are never matched here.
+  const remove = command.match(/^(?:delete|cancel|remove|take)\s+(?:the |my )?(?:(?:event|appointment|meeting)\s+(?:called|named)\s+)?(.+?)(\s+(?:event|appointment|meeting))?(\s+(?:from|off|on)\s+(?:my |the )?calendar)?$/i);
+  if (remove && (remove[2] || remove[3] || /\b(?:event|appointment|meeting)\s+(?:called|named)\b/i.test(command)) && !/\b(?:e-?mails?|messages?|files?)\b/i.test(remove[1])) {
+    return { kind: 'event-delete', title: remove[1].replace(/["“”]/g, '').trim() };
+  }
   const create = command.match(/^(?:schedule|add|create|put|set up|book)\s+(.+)$/i);
   if (create && (/^(?:schedule|book)\b/i.test(command) || /\b(event|appointment|meeting|on (?:my |the )?calendar)\b/i.test(command))) {
     const title = create[1].replace(/^(?:(?:a|an|the)\s+)?event(?:\s+(?:called|named))?\b\s*/i, '')
@@ -324,7 +330,7 @@ export async function waitForWindows(api, id, wait = 65000) {
   throw new Error('Windows took too long to respond.');
 }
 
-export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn }) {
+export function createEveryday({ $, api, refresh, openView, openFolder, getShortcut, prepareEvent, removeEvent, modelEnabled, submitProposal, openLiveGrant, openProductivity, onTurn }) {
   function make(tag, label) {
     const node = document.createElement(tag);
     if (label) node.textContent = label;
@@ -501,6 +507,12 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const matches = result.events.filter(event => event.title.toLowerCase().includes(query));
     if (!matches.length) return answer('I couldn’t find that event in the next 30 days. Try its title or open the calendar.',
       button('Open Calendar', () => openView('calendar')));
+    if (intent.kind === 'event-delete') {
+      const remove = async event => { if (await removeEvent(event)) answer('Deleted “' + event.title + '” from your calendar.'); else status.textContent = 'Okay, nothing was deleted.'; };
+      if (matches.length === 1) { answer('Is this the one?'); return remove(matches[0]); }
+      return answer('Which one should I delete?', ...matches.slice(0, 12).map(event =>
+        button(event.title + ' · ' + (event.date || new Date(event.dateTime).toLocaleString()), () => remove(event).catch(showError))));
+    }
     const choices = matches.map(event => {
       const date = event.date || new Date(event.dateTime).toLocaleString();
       return button(event.title + ' · ' + date, () => calendarEditor(intent, event));
@@ -764,6 +776,17 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     const tidy = notes => draftEmail({ recipient: to.value, subject: '', body: notes, name: userName(facts()) }).body;
     const to = field(form, 'To', { type: 'email', value: intent.recipient, maxLength: 254 });
     const topic = polish ? draftEmail({ subject: intent.subject }).subject : intent.subject;
+    // Copies stay out of the way until someone needs them.
+    const extra = make('div');
+    extra.className = 'email-extra';
+    const cc = field(extra, 'Cc (they get a copy)', { value: (intent.cc ?? []).join(', '), maxLength: 2000 });
+    const bcc = field(extra, 'Bcc (a copy nobody else sees)', { maxLength: 2000 });
+    extra.hidden = !intent.cc?.length;
+    cc.required = bcc.required = false;
+    const more = button('Add Cc or Bcc', () => { extra.hidden = false; more.hidden = true; cc.focus(); });
+    more.hidden = !extra.hidden;
+    form.append(more, extra);
+    const addresses = input => input.value.split(/[\s,;]+/).filter(Boolean);
     const subject = field(form, 'Subject', { value: topic || (intent.body ? 'Quick note' : ''), maxLength: 160 });
     const body = field(form, 'Message', { multiline: true, value: polish && intent.body ? tidy(intent.body) : intent.body, maxLength: 8000 });
     summary = 'I drafted an email for review.' + (subject.value ? '\nSubject: ' + subject.value : '') +
@@ -783,42 +806,57 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     form.append(buttons, confirmRow);
     let id;
     let lockedRecipient;
+    const inputs = [to, cc, bcc, subject, body];
+    const lock = on => { for (const input of inputs) input.readOnly = on; };
     async function commit(sending) {
       const recipient = to.value.trim().toLowerCase();
       if (!id || lockedRecipient !== recipient) {
         ({ id } = await api('prepare-email', { recipient, demo, ...(intent.thread ?? {}) }));
         lockedRecipient = recipient;
       }
-      const result = await api('commit', { id, subject: subject.value, body: body.value, send: sending });
-      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + recipient + (result.from ? ' from ' + result.from : '') + '.') :
+      return api('commit', { id, subject: subject.value, body: body.value, cc: addresses(cc), bcc: addresses(bcc), send: sending });
+    }
+    function finished(result, sending) {
+      status.textContent = sending ? (demo ? 'Sent (demo). In demo mode nothing actually leaves Bob.' : 'Sent to ' + lockedRecipient + (result.from ? ' from ' + result.from : '') + '.' + (result.note ? ' ' + result.note : '')) :
         demo ? 'Demo draft saved in Bob.' : result.from ? 'Saved in the Drafts folder of ' + result.from + '. It has not been sent.' : 'Saved in your Gmail Drafts. It has not been sent.';
       if (result.sent || !sending) onSaved?.();
-      for (const input of [to, subject, body]) input.readOnly = true;
+      lock(true);
+      more.hidden = true;
       buttons.hidden = true;
       confirmRow.hidden = true;
       followUp = null;
       refresh().catch(() => {});
     }
-    // Sending always takes a second, explicit yes that names the recipient.
-    sendButton.addEventListener('click', () => {
+    // Sending always takes a second, explicit yes that names who gets it. The server keeps the exact email
+    // it asked about and sends that one, so nothing can change between the question and the Yes.
+    sendButton.addEventListener('click', async () => {
       if (!form.reportValidity()) return;
-      const yes = make('button', 'Yes, send it');
+      sendButton.disabled = true;
+      lock(true);
+      let approval;
+      try { ({ approval } = await commit(true)); }
+      catch (error) { showError(error); lock(false); return; }
+      finally { sendButton.disabled = false; }
+      if (!approval) { lock(false); return; }
+      const yes = make('button', approval.yes);
       yes.type = 'button';
       yes.className = 'primary big-button';
       const no = make('button', 'Not yet');
       no.type = 'button';
       no.className = 'quiet big-button';
-      confirmRow.replaceChildren(make('p', 'Send this email to ' + to.value.trim() + ' now?'), yes, no);
+      confirmRow.replaceChildren(make('p', approval.title), yes, no);
       confirmRow.hidden = false;
       buttons.hidden = true;
       yes.focus();
-      no.addEventListener('click', () => { confirmRow.hidden = true; buttons.hidden = false; sendButton.focus(); });
+      const back = () => { confirmRow.hidden = true; buttons.hidden = false; lock(false); sendButton.focus(); };
+      no.addEventListener('click', () => { api('approvals/decline', { id: approval.id }).catch(() => {}); back(); });
       yes.addEventListener('click', async () => {
-        yes.disabled = true;
-        try { await commit(true); }
-        catch (error) { showError(error); yes.disabled = false; }
+        yes.disabled = no.disabled = true;
+        try { finished(await api('approvals/approve', { id: approval.id }), true); }
+        // Each yes works once, so trying again asks again.
+        catch (error) { back(); showError(error); }
       });
-      if (voice) say('Send this email to ' + to.value.trim() + ' now? Say yes to send it.');
+      if (voice) say(approval.title + ' Say yes to send it.');
       followUp = async reply => {
         if (/^(?:yes|yeah|yep|send(?: it)?|go ahead|ok(?:ay)?)\b/i.test(reply.trim())) { yes.click(); return true; }
         if (/^(?:no|nope|not yet|wait|hold on|don'?t)\b/i.test(reply.trim())) { no.click(); return true; }
@@ -829,7 +867,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     form.addEventListener('submit', async event => {
       event.preventDefault();
       save.disabled = true;
-      try { await commit(false); }
+      try { finished(await commit(false), false); }
       catch (error) {
         showError(error);
         save.disabled = false;
@@ -978,6 +1016,8 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
       case 'email': return 'Review email' + (action.recipient ? ' to ' + action.recipient : '') + (action.subject ? ': ' + action.subject : '');
       case 'event': return 'Review new event: ' + action.title + (action.when ? ', ' + action.when : '');
       case 'event-edit': return 'Review change to ' + action.title + (action.when ? ' → ' + action.when : '');
+      case 'event-delete': return 'Delete event: ' + action.title;
+      case 'mail': return mailWords[action.op](action.items.length === 1 ? '“' + action.items[0].title + '”' : action.items.length + ' emails', action.folder);
       case 'task': return 'Review task: ' + action.title + (action.due ? ' (due ' + action.due + ')' : '');
       case 'note': return 'Review note: ' + action.text.slice(0, 60);
       case 'files': return 'Look for “' + action.keyword + '”';
@@ -986,11 +1026,36 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
     }
   }
 
+  const mailWords = { delete: what => 'Delete ' + what, archive: what => 'Move ' + what + ' out of the inbox', spam: what => 'Report ' + what + ' as spam',
+    move: (what, folder) => 'Move ' + what + ' to ' + folder, star: what => 'Star ' + what, unstar: what => 'Remove the star from ' + what,
+    read: what => 'Mark ' + what + ' as read', unread: what => 'Mark ' + what + ' as unread' };
+
+  // Changes to emails that Bob proposed. The person sees which emails, and nothing happens until they press the button.
+  function mailAction(action, runId) {
+    const list = make('ul');
+    list.className = 'work-list';
+    for (const item of action.items) { const row = make('li'); row.append(make('strong', item.title), ' ', make('span', item.detail)); list.append(row); }
+    const ids = action.items.map(item => item.id);
+    const act = button(describe(action), async () => {
+      act.disabled = true;
+      try {
+        const done = await finder.changeMail(action.op, ids, action.folder);
+        if (!done) { act.disabled = false; status.textContent = 'Okay, nothing was changed.'; return; }
+        feedback(runId, 'saved');
+        answer(done.message, ...(done.undo ? [button('Undo', async () => { try { await done.undo(); answer('Okay, I put it back.'); } catch (error) { showError(error); } })] : []));
+      } catch (error) { showError(error); act.disabled = false; }
+    });
+    act.classList.add('big-button', 'primary');
+    answer('Here’s what I’ll change. Press the button if it’s right.', list, act);
+  }
+
   async function perform(action, runId, voice) {
     feedback(runId, 'opened');
     switch (action.type) {
       case 'email': return email({ recipient: action.recipient, subject: action.subject, body: action.body }, voice, false, () => feedback(runId, 'saved'));
-      case 'event': return calendarEditor({ kind: 'event', title: action.title, ...eventTiming(action.when) });
+      case 'event-delete': return editCalendarEvent({ kind: 'event-delete', title: action.title });
+      case 'mail': return mailAction(action, runId);
+      case 'event': return calendarEditor({ kind: 'event', title: action.title, guests: action.guests, ...eventTiming(action.when) });
       case 'event-edit': return editCalendarEvent({ kind: 'event-edit', title: action.title, ...eventTiming(action.when) });
       case 'task': return openProductivity({ kind: 'productivity', action: 'task', title: action.title, due: action.due || undefined }, voice ? say : null);
       case 'note': return openProductivity({ kind: 'productivity', action: 'note', text: action.text }, voice ? say : null);
@@ -1266,7 +1331,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         summary = finder.summary();
         return;
       }
-      if (modelEnabled() && ['unknown', 'email', 'brief', 'event', 'event-edit'].includes(local.kind) &&
+      if (modelEnabled() && ['unknown', 'email', 'brief', 'event', 'event-edit', 'event-delete'].includes(local.kind) &&
           await agent(effectiveRequest, history, voice)) return;
       const useModel = modelEnabled() && ['unknown', 'email', 'brief', 'files', 'event', 'event-edit'].includes(local.kind);
       if (useModel) answer('Working on your request…');
@@ -1295,7 +1360,7 @@ export function createEveryday({ $, api, refresh, openView, openFolder, getShort
         answer('Opened Bob’s folder in Windows Explorer.');
       } else if (intent.kind === 'shortcut') shortcut(intent.name);
       else if (intent.kind === 'event') { $('answer').hidden = true; calendarEditor(intent); }
-      else if (intent.kind === 'event-edit') await editCalendarEvent(intent);
+      else if (intent.kind === 'event-edit' || intent.kind === 'event-delete') await editCalendarEvent(intent);
       else if (intent.kind === 'browser') browserRegistration(intent);
       else if (intent.kind === 'public-page') await publicPage({ ...intent, organization });
       else if (intent.kind === 'live-grant') openLiveGrant();

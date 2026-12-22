@@ -19,12 +19,15 @@ export const imapProviders = {
 };
 
 export const microsoftConfigured = Boolean(process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET);
-const microsoftScopes = 'offline_access User.Read Mail.ReadWrite Mail.Send';
+const mailOnlyScopes = 'offline_access User.Read Mail.ReadWrite Mail.Send';
+const microsoftScopes = mailOnlyScopes + ' Calendars.ReadWrite';
+// Accounts connected before Bob asked for the calendar keep working for email until they are connected again.
+export const hasOutlookCalendar = account => /Calendars\.ReadWrite/i.test(account.secret.scope ?? '');
 const graph = 'https://graph.microsoft.com/v1.0';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const b64 = value => Buffer.from(String(value)).toString('base64url');
-const unb64 = value => Buffer.from(String(value), 'base64url').toString('utf8');
+export const b64 = value => Buffer.from(String(value)).toString('base64url');
+export const unb64 = value => Buffer.from(String(value), 'base64url').toString('utf8');
 const hostPattern = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 function privateHost(host) {
@@ -193,6 +196,63 @@ function imapRef(ref) {
   return { box: unb64(match[1]), uid: Number(match[2]) };
 }
 
+const attached = parsed => (parsed.attachments ?? []).filter(file => !file.related);
+
+async function imapAttachment(account, ref, file) {
+  const { box, uid } = imapRef(ref);
+  return withImap(account.secret, async client => {
+    const lock = await client.getMailboxLock(box, { readOnly: true });
+    try {
+      const message = await client.fetchOne(String(uid), { source: true }, { uid: true });
+      const found = message && attached(await simpleParser(message.source))[Number(file)];
+      if (!found) throw fail(404, 'That file is no longer there.');
+      return { name: found.filename || 'File', content: found.content };
+    } finally { lock.release(); }
+  });
+}
+
+// Subject, sender, and date of several emails, over one connection.
+async function imapPeek(account, refs) {
+  return withImap(account.secret, async client => {
+    const rows = [];
+    for (const ref of refs) {
+      const { box, uid } = imapRef(ref);
+      const lock = await client.getMailboxLock(box, { readOnly: true });
+      try {
+        const message = await client.fetchOne(String(uid), { envelope: true, internalDate: true }, { uid: true });
+        if (!message) throw fail(404, 'That email is no longer there.');
+        const from = message.envelope?.from?.[0];
+        rows.push({ id: linkedId(account.id, ref), title: (message.envelope?.subject || '(No subject)').slice(0, 250),
+          detail: from ? (from.name ? from.name + ' <' + from.address + '>' : from.address) : '', date: Date.parse(message.envelope?.date ?? message.internalDate) || 0 });
+      } finally { lock.release(); }
+    }
+    return rows;
+  });
+}
+
+const imapPlaces = { inbox: 'INBOX', spam: '\\Junk', trash: '\\Trash' };
+async function imapMove(account, ref, folder) {
+  const { box, uid } = imapRef(ref);
+  return withImap(account.secret, async client => {
+    const place = imapPlaces[folder];
+    const target = !place ? unb64(folder) : place === 'INBOX' ? place : await specialFolder(client, place);
+    if (!target) throw fail(409, folder === 'trash' ? 'This mailbox has no Trash folder, so Bob left the email where it is.' : 'This mailbox has no spam folder, so Bob left the email where it is.');
+    if (target === box) return { id: linkedId(account.id, ref), back: b64(box) };
+    const lock = await client.getMailboxLock(box);
+    try {
+      const moved = await client.messageMove(String(uid), target, { uid: true });
+      if (!moved) throw fail(502, 'The email was not moved.');
+      const newUid = moved.uidMap?.get(uid);
+      // Without its new number the email is safe in the folder, but Bob can't offer Undo.
+      return newUid ? { id: linkedId(account.id, b64(target) + '_' + newUid), back: b64(box) } : { id: null };
+    } finally { lock.release(); }
+  });
+}
+
+const imapFolders = account => withImap(account.secret, async client => (await client.list())
+  .filter(folder => !folder.specialUse && folder.path !== 'INBOX' && !folder.flags?.has('\\Noselect')).slice(0, 200)
+  .map(folder => ({ id: b64(folder.path), name: folder.path })));
+
 async function imapRead(account, ref) {
   const { box, uid } = imapRef(ref);
   return withImap(account.secret, async client => {
@@ -204,7 +264,8 @@ async function imapRead(account, ref) {
       return {
         id: linkedId(account.id, ref), threadId: undefined, mailbox: account.email, account: account.id,
         subject: (parsed.subject || '(No subject)').slice(0, 300),
-        from: (parsed.from?.text || '').slice(0, 300), to: (parsed.to?.text || '').slice(0, 500),
+        from: (parsed.from?.text || '').slice(0, 300), to: (parsed.to?.text || '').slice(0, 2000), cc: (parsed.cc?.text || '').slice(0, 2000),
+        attachments: attached(parsed).slice(0, 30).map(({ filename, contentType, size }, index) => ({ ref: String(index), name: (filename || 'File').slice(0, 200), type: contentType, size })),
         date: parsed.date?.getTime() || 0,
         messageId: (parsed.messageId || '').replace(/[\r\n]/g, '').slice(0, 500),
         references: [].concat(parsed.references ?? []).join(' ').replace(/[\r\n]/g, ' ').slice(0, 2000),
@@ -248,13 +309,15 @@ async function imapModify(account, ref, add, remove) {
   });
 }
 
-const mailOptions = (account, { recipient, subject, body, inReplyTo, references }) => ({
-  from: account.email, to: recipient, subject, text: body,
+const mailOptions = (account, { recipient, cc, bcc, subject, body, inReplyTo, references, messageId }) => ({
+  from: account.email, to: recipient, cc, bcc, subject, text: body, ...(messageId ? { messageId } : {}),
   ...(inReplyTo ? { inReplyTo, references: references || inReplyTo } : {}),
 });
 
 async function imapDraft(account, message) {
-  const raw = await new MailComposer(mailOptions(account, message)).compile().build();
+  const composed = new MailComposer(mailOptions(account, message)).compile();
+  composed.keepBcc = true;
+  const raw = await composed.build();
   return withImap(account.secret, async client => {
     const drafts = await specialFolder(client, '\\Drafts') ?? 'Drafts';
     const result = await client.append(drafts, raw, ['\\Draft', '\\Seen']);
@@ -262,7 +325,24 @@ async function imapDraft(account, message) {
   });
 }
 
+// Some providers keep a copy of what goes out and some leave that to the mail program.
+async function keepSentCopy(account, message) {
+  const composed = new MailComposer(mailOptions(account, message)).compile();
+  composed.keepBcc = true;
+  const raw = await composed.build();
+  await withImap(account.secret, async client => {
+    const sent = await specialFolder(client, '\\Sent');
+    if (!sent) return;
+    const lock = await client.getMailboxLock(sent);
+    try {
+      const there = await client.search({ header: { 'message-id': message.messageId } }, { uid: true });
+      if (!there?.length) await client.append(sent, raw, ['\\Seen']);
+    } finally { lock.release(); }
+  });
+}
+
 async function imapSend(account, message) {
+  message = { ...message, messageId: '<' + randomBytes(16).toString('hex') + '@' + account.email.split('@')[1] + '>' };
   const transport = nodemailer.createTransport({
     host: account.secret.smtpHost, port: account.secret.smtpPort, secure: account.secret.smtpPort === 465,
     auth: { user: account.secret.user, pass: account.secret.password },
@@ -275,6 +355,8 @@ async function imapSend(account, message) {
     if (error.responseCode || ['ECONNECTION', 'EDNS', 'ETLS'].includes(error.code)) throw fail(502, 'The email server did not send the message.');
     throw fail(504, 'The email server did not confirm the message.');
   }
+  // The email is out. A missing copy in Sent must not look like a failed send.
+  await keepSentCopy(account, message).catch(error => console.error('Sent copy:', error.message));
 }
 
 // ---------- Microsoft (Outlook, Hotmail, Live, Microsoft 365) ----------
@@ -291,35 +373,38 @@ export function microsoftAuthorizationUrl(origin, state, challenge) {
 async function microsoftToken(params) {
   const response = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
     method: 'POST', signal: AbortSignal.timeout(12000),
-    body: new URLSearchParams({ client_id: process.env.MICROSOFT_CLIENT_ID, client_secret: process.env.MICROSOFT_CLIENT_SECRET, scope: microsoftScopes, ...params }),
+    body: new URLSearchParams({ client_id: process.env.MICROSOFT_CLIENT_ID, client_secret: process.env.MICROSOFT_CLIENT_SECRET, ...params }),
   });
   const result = await response.json().catch(() => ({}));
   // A busy or failing Microsoft server is not the same as a sign-in that has ended.
   if (response.status >= 500 || response.status === 429) throw fail(502, 'Microsoft did not answer.');
   if (!response.ok || !result.access_token) throw fail(401, 'Microsoft sign-in did not finish.');
-  return { access: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token };
+  return { access: result.access_token, expires: Date.now() + Number(result.expires_in) * 1000, refresh: result.refresh_token, scope: result.scope || params.scope };
 }
 
 export async function microsoftExchange(origin, code, verifier) {
-  const token = await microsoftToken({ grant_type: 'authorization_code', code, redirect_uri: origin + '/auth/microsoft/callback', code_verifier: verifier });
+  const token = await microsoftToken({ grant_type: 'authorization_code', scope: microsoftScopes, code, redirect_uri: origin + '/auth/microsoft/callback', code_verifier: verifier });
   const me = await graphRequest(token.access, '/me?$select=mail,userPrincipalName');
   return { email: String(me.mail || me.userPrincipalName || '').toLowerCase(), secret: token };
 }
 
-async function graphRequest(access, path, { method = 'GET', body, headers = {} } = {}) {
+export async function graphRequest(access, path, { method = 'GET', body, headers = {}, raw = false } = {}) {
   const response = await fetch(graph + path, {
     method, signal: AbortSignal.timeout(15000),
     headers: { Authorization: 'Bearer ' + access, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!response.ok) throw fail(response.status === 401 ? 401 : 502, 'Outlook did not answer.');
+  if (!response.ok) throw Object.assign(fail(response.status === 401 ? 401 : 502, 'Outlook did not answer.'), { answer: response.status });
+  if (raw) return Buffer.from(await response.arrayBuffer());
   return response.status === 202 || response.status === 204 ? {} : response.json();
 }
 
 // Refreshes the Outlook token when needed; `save` stores the new one in the person's database.
-async function graphAccess(account, save) {
+export async function graphAccess(account, save) {
   if (account.secret.expires > Date.now() + 60000) return account.secret.access;
-  const token = await microsoftToken({ grant_type: 'refresh_token', refresh_token: account.secret.refresh });
+  const token = await microsoftToken({ grant_type: 'refresh_token', refresh_token: account.secret.refresh,
+    // Asking for more than the person agreed to would end the sign-in.
+    scope: hasOutlookCalendar(account) ? microsoftScopes : mailOnlyScopes });
   account.secret = { ...token, refresh: token.refresh || account.secret.refresh };
   save(account);
   return account.secret.access;
@@ -376,12 +461,15 @@ async function graphSearch(account, plan, save) {
 async function graphRead(account, ref, save) {
   const access = await graphAccess(account, save);
   const message = await graphRequest(access, '/me/messages/' + encodeURIComponent(unb64(ref)) +
-    '?$select=' + graphFields + ',toRecipients,body,internetMessageId', { headers: { Prefer: 'outlook.body-content-type="text"' } });
+    '?$select=' + graphFields + ',toRecipients,ccRecipients,hasAttachments,body,internetMessageId', { headers: { Prefer: 'outlook.body-content-type="text"' } });
   const inbox = await graphRequest(access, '/me/mailFolders/inbox?$select=id');
+  const files = message.hasAttachments ? (await graphRequest(access, '/me/messages/' + encodeURIComponent(unb64(ref)) + '/attachments?$select=id,name,contentType,size,isInline')).value ?? [] : [];
+  const addresses = rows => (rows ?? []).map(row => row.emailAddress?.address).filter(Boolean).join(', ').slice(0, 2000);
   const item = graphItem(account, message);
   return {
     id: item.id, threadId: undefined, mailbox: account.email, account: account.id, subject: item.title, from: item.detail,
-    to: (message.toRecipients ?? []).map(row => row.emailAddress?.address).filter(Boolean).join(', ').slice(0, 500),
+    to: addresses(message.toRecipients), cc: addresses(message.ccRecipients),
+    attachments: files.filter(file => !file.isInline).slice(0, 30).map(file => ({ ref: b64(file.id), name: String(file.name ?? 'File').slice(0, 200), type: file.contentType, size: file.size ?? 0 })),
     date: item.date, messageId: (message.internetMessageId || '').slice(0, 500), references: '',
     body: String(message.body?.content ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 20000),
     unread: item.unread, starred: item.starred, inInbox: message.parentFolderId === inbox.id, url: item.url,
@@ -406,9 +494,37 @@ async function graphModify(account, ref, add, remove, save) {
   return { id: linkedId(account.id, b64(id)), unread: message.isRead === false, starred: message.flag?.flagStatus === 'flagged', inInbox: message.parentFolderId === inbox.id };
 }
 
+// Moves an email to a folder and says where it was, for Undo.
+async function graphMove(account, ref, folder, save) {
+  const access = await graphAccess(account, save);
+  const path = '/me/messages/' + encodeURIComponent(unb64(ref));
+  const { parentFolderId } = await graphRequest(access, path + '?$select=parentFolderId');
+  const moved = await graphRequest(access, path + '/move', { method: 'POST', body: { destinationId: folder } });
+  return { id: linkedId(account.id, b64(moved.id)), back: b64(parentFolderId) };
+}
+
+async function graphFolders(account, save) {
+  const access = await graphAccess(account, save);
+  const [{ value = [] }, ...known] = await Promise.all([
+    graphRequest(access, '/me/mailFolders?$top=100&$select=id,displayName'),
+    ...['inbox', 'drafts', 'sentitems', 'outbox', 'junkemail', 'deleteditems'].map(name =>
+      graphRequest(access, '/me/mailFolders/' + name + '?$select=id').then(folder => folder.id, () => null)),
+  ]);
+  return value.filter(folder => !known.includes(folder.id)).map(folder => ({ id: b64(folder.id), name: folder.displayName }));
+}
+
+async function graphAttachment(account, ref, file, save) {
+  const access = await graphAccess(account, save);
+  const path = '/me/messages/' + encodeURIComponent(unb64(ref)) + '/attachments/' + encodeURIComponent(unb64(file));
+  const { name } = await graphRequest(access, path + '?$select=name');
+  return { name, content: await graphRequest(access, path + '/$value', { raw: true }) };
+}
+
+const graphPeople = addresses => (addresses ?? []).map(address => ({ emailAddress: { address } }));
 async function graphDraft(account, message, save) {
   const access = await graphAccess(account, save);
-  const content = { subject: message.subject, body: { contentType: 'Text', content: message.body }, toRecipients: [{ emailAddress: { address: message.recipient } }] };
+  const content = { subject: message.subject, body: { contentType: 'Text', content: message.body }, toRecipients: graphPeople([message.recipient]),
+    ccRecipients: graphPeople(message.cc), bccRecipients: graphPeople(message.bcc) };
   let draft;
   if (message.replyTo) {
     draft = await graphRequest(access, '/me/messages/' + encodeURIComponent(unb64(message.replyTo)) + '/createReply', { method: 'POST', body: {} });
@@ -425,7 +541,21 @@ export function mailbox(account, save) {
     search: plan => microsoft ? graphSearch(account, plan, save) : imapSearch(account, plan),
     read: ref => microsoft ? graphRead(account, ref, save) : imapRead(account, ref),
     modify: (ref, add, remove) => microsoft ? graphModify(account, ref, add, remove, save) : imapModify(account, ref, add, remove),
-    // Saves a draft and returns its id. Bob only calls send() after the person pressed Send and confirmed.
+    peek: async refs => {
+      if (!microsoft) return imapPeek(account, refs);
+      const access = await graphAccess(account, save);
+      return Promise.all(refs.map(async ref => {
+        const { id, title, detail, date } = graphItem(account, await graphRequest(access, '/me/messages/' + encodeURIComponent(unb64(ref)) + '?$select=' + graphFields));
+        return { id, title, detail, date };
+      }));
+    },
+    // A folder is 'inbox', 'spam', 'trash', or an id from folders(). `back` is the folder it came from, for Undo.
+    move: (ref, folder) => microsoft ? graphMove(account, ref, { inbox: 'inbox', spam: 'junkemail', trash: 'deleteditems' }[folder] ?? unb64(folder), save) : imapMove(account, ref, folder),
+    trash(ref) { return this.move(ref, 'trash'); },
+    restore(ref) { return this.move(ref, 'inbox'); },
+    folders: () => microsoft ? graphFolders(account, save) : imapFolders(account),
+    attachment: (ref, file) => microsoft ? graphAttachment(account, ref, file, save) : imapAttachment(account, ref, file),
+    // Saves a draft and returns its id. The server only calls send() and trash() from an approval (approvals.mjs).
     draft: message => microsoft ? graphDraft(account, message, save).then(id => linkedId(account.id, b64(id))) : imapDraft(account, message),
     async send(message, draftId) {
       if (!microsoft) return imapSend(account, message);

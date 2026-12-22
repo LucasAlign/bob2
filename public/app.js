@@ -150,19 +150,22 @@ async function refresh() {
   $('model-status').textContent = modelEnabled
     ? 'Model assistance is on. Bob picks a quick or a deeper ' + (state.modelProvider ?? 'AI') + ' model for each request, checks your connected calendar, Gmail, and Drive when it helps, and sends request text, recent conversation, saved facts, photos you share, and a summary of open tasks to ' + (state.modelProvider === 'Claude' ? 'Anthropic' : state.modelProvider ?? 'the AI provider') + '. Every email, event, and task still waits for your approval.'
     : 'Bob is using built-in request matching and drafting.';
-  $('google-status').textContent = state.googleConnected ? 'Gmail and Google Calendar connected.' :
-    state.calendarConnected ? 'Google Calendar connected.' :
-    state.googleConfigured ? 'Connect Google Calendar to view and edit your events.' :
-    'The pilot operator needs to configure Google. You can try demo mode now.';
-  $('connect-google').hidden = state.googleConnected || !state.googleConfigured;
-  $('connect-calendar').hidden = state.calendarConnected || !state.googleConfigured;
-  $('disconnect-google').hidden = !state.calendarConnected;
-  $('connect-mail-search').hidden = !state.googleConfigured || state.mailSearchConnected;
+  const full = state.googleConnected && !state.googleNeedsReconnect;
+  $('google-status').textContent = full ? 'Connected. Bob can read, write, and organize your Gmail and your Google calendars. Bob always asks before sending or deleting anything.' :
+    state.googleNeedsReconnect ? 'Bob can do more now, such as deleting email and using all of your calendars. Press the button below and tick every box Google shows.' :
+    state.googleCalendarConnected ? 'Google Calendar is connected. Connect Google email too if you want Bob to help with it.' :
+    state.googleConfigured ? 'Connect Google so Bob can help with your Gmail and your calendar.' :
+    state.signInRequired ? 'Google isn’t set up on this Bob yet.' : 'The pilot operator needs to configure Google. You can try demo mode now.';
+  $('connect-google').hidden = full || !state.googleConfigured;
+  $('connect-google').textContent = state.googleNeedsReconnect ? 'Reconnect Google' : 'Connect Google email and calendar';
+  $('connect-calendar').hidden = state.googleConnected || state.googleCalendarConnected || !state.googleConfigured;
+  $('disconnect-google').hidden = !state.googleConnected && !state.googleCalendarConnected;
+  $('connect-mail-search').hidden = !state.googleConfigured || state.googleConnected || state.mailSearchConnected;
   $('connect-drive-search').hidden = !state.googleConfigured || state.driveSearchConnected;
-  $('disconnect-search').hidden = !state.mailSearchConnected && !state.driveSearchConnected;
+  $('disconnect-search').hidden = !state.separateSearch;
   $('connected-search-status').textContent = state.googleConfigured ?
-    [state.mailSearchConnected && 'Gmail search connected.', state.driveSearchConnected && 'Drive search connected.'].filter(Boolean).join(' ') :
-    'Gmail and Drive search require Google setup on this Bob instance.';
+    (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : 'Connect Google Drive so Bob can find your files there.') :
+    'Google Drive needs Google setup on this Bob.';
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';
@@ -189,7 +192,7 @@ async function refresh() {
     // First time here: Bob introduces itself and asks a few friendly questions.
     if (!facts().length && !thread().length && !localStorage.getItem('bob-intro-done') && currentView === 'home') handle.introduce();
   }
-  calendar.update({ googleConnected: state.calendarConnected });
+  calendar.update({ calendarConnected: state.calendarConnected });
   $('empty').hidden = state.tasks.length > 0;
   $('tasks').replaceChildren(...state.tasks.map(task => {
     const row = document.createElement('li');
@@ -346,7 +349,7 @@ const handle = createEveryday({ $, api, refresh, openView, openFolder, getShortc
     }
     return productivity.run(intent, speak);
   },
-  prepareEvent: calendar.openEditor, modelEnabled: () => modelEnabled, submitProposal(intent) {
+  prepareEvent: calendar.openEditor, removeEvent: calendar.removeEvent, modelEnabled: () => modelEnabled, submitProposal(intent) {
   $('proposal-panel').hidden = false;
   $('proposal-panel').open = true;
   $('recipient').value = intent.recipient;
@@ -609,10 +612,10 @@ refresh().then(() => {
   if (mailLink === 'error') $('other-mail-status').textContent = 'Outlook didn’t finish connecting. Please try again.';
   if (mailLink === 'approval') $('other-mail-status').textContent = 'Your workplace has to allow Bob before this Outlook account can connect. Ask the person who looks after your work email to approve Bob, then try again.';
   if (mailLink === 'connected') {
-    $('other-mail-status').textContent = '🎉 Outlook is connected.';
+    $('other-mail-status').textContent = '🎉 Outlook is connected, with its email and calendar.';
     return helper.offer();
   }
-  if (google === 'error') $('google-status').textContent = 'Google could not connect. Check that the requested permissions were approved.';
+  if (google === 'error') $('google-status').textContent = 'Google didn’t finish connecting. Try again, and tick every box on the page where Google asks what Bob can do.';
   // Right after someone connects Gmail, the next thing they need is the computer helper.
   else if (['connected', 'mail'].includes(google)) return helper.offer();
 }).catch(report);

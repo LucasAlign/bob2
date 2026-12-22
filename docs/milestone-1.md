@@ -50,7 +50,7 @@ Audited 2026-12-15 on `main` at `0a11f65`. Before this branch: 81 of 83 tests pa
 | 6 | Watching business sources for leads, estimates, unbilled work | Missing | |
 | 7 | Durable background jobs with progress, cancel, resume | Partial | The grant job queue is durable. PC jobs and the follow-up flow live in memory, so an unfinished one is lost on restart (saved tasks are kept). |
 | 7 | Replaceable model providers | Verified | Claude or OpenAI (`claude.test`). |
-| — | Approvals enforced in the backend (exact, single-use, expiring) | **Missing** | Today only the interface makes you press "Yes, send it". `/api/commit` with `send: true` sends without a server-side approval record. **This is the next item to build.** |
+| — | Approvals enforced in the backend (exact, single-use, expiring) | **Done** | `approvals.mjs`: sending, deleting, and anything that emails event guests only run from a stored approval. See "How approval works" in the README. |
 | — | Encrypted secrets | Verified | Google tokens are encrypted. |
 | — | Per-user access checks | Verified | Each person has their own database. Cross-user checks are in `accounts.test` and the new test. |
 | — | Device revocation | Partial | You can unpair the PC and remove push devices. Google connections can be disconnected. |
