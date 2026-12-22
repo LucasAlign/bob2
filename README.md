@@ -210,6 +210,22 @@ When Google is set up (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`), people si
 - **Google Cloud setup:** sign-in uses the `openid`, `email`, and `profile` scopes on the same OAuth client and the same `/auth/callback` redirect URI. Add those scopes on the consent screen.
 - Data from the old single `data/bob.sqlite` isn't moved over. Browser work comes back through each person's automatic backup.
 
+## Other email: Outlook, Yahoo, iCloud, AOL, and more
+
+In **Connections → Outlook and other email**, people press **Connect Outlook** or **Add a different email**. This works for everyone who can sign in to Bob, including people with a name and password.
+
+- **Outlook, Hotmail, Live, and Microsoft 365** use a Microsoft sign-in, which needs this one-time setup by the person who runs Bob:
+  1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com). Microsoft only lets you register an app from a directory. If it says you don't have one, create an [Azure account](https://azure.microsoft.com/free) first.
+  2. Open **App registrations → New registration**. Name it `Bob`. Under **Supported account types**, choose **Accounts in any organizational directory and personal Microsoft accounts**.
+  3. Under **Redirect URI**, choose **Web** and enter `https://your-bob-address/auth/microsoft/callback`. Then press **Register**.
+  4. Copy the **Application (client) ID** into the `MICROSOFT_CLIENT_ID` secret.
+  5. Open **Certificates & secrets → New client secret**. Copy its **Value** (not the Secret ID) into `MICROSOFT_CLIENT_SECRET`. It is shown only once, and it lasts at most 24 months, so note when it runs out.
+  6. Restart or republish Bob.
+
+  Bob asks each person for `User.Read`, `Mail.ReadWrite`, `Mail.Send`, and `offline_access` when they connect. A work or school account may also need approval from the person who manages that organization's Microsoft 365.
+- **Yahoo, iCloud, AOL** use IMAP and SMTP with an *app password*. Bob shows the steps in plain words, plus a button that opens the provider's app-password page. **Something else** asks for the incoming and outgoing server names too. Bob checks the login before saving it.
+- Each linked account is stored in that person's own database, with the password or token sealed by the server secret. Find searches Gmail and every linked mailbox together. Opening, starring, marking read, archiving (with Undo), replying, and forwarding work the same way, and **sending still needs the reviewed Send and the "Send this email to … now?" confirmation**.
+
 ## Enable Gmail and Google Calendar
 
 The pilot operator does this once. Testers then use **Connect Google** and approve the account permissions.
