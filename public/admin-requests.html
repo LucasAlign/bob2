@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What people ask Bob</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin-requests.js"></script>
+</head>
+<body>
+  <main class="admin">
+    <a class="back" href="/">← Back to Bob</a>
+    <h1>What people ask Bob</h1>
+    <p class="lead">See what Bob is asked to do and where it falls short, so you know what to add. Only admins can open this page.</p>
+
+    <section class="card" aria-labelledby="missing-title">
+      <h2 id="missing-title">Things Bob couldn’t do</h2>
+      <ol id="missing" class="missing"></ol>
+      <p id="missing-empty" class="muted" hidden>Nothing yet. When someone asks for something Bob has no way to do, it’s listed here.</p>
+    </section>
+
+    <section class="card" aria-labelledby="requests-title">
+      <h2 id="requests-title">Requests</h2>
+      <div class="filters">
+        <label>Show
+          <select id="show">
+            <option value="all">Everything</option>
+            <option value="trouble">Only what didn’t go well</option>
+          </select>
+        </label>
+        <label>From
+          <select id="who"><option value="">Everyone</option></select>
+        </label>
+      </div>
+      <p id="count" class="muted" role="status"></p>
+      <ul id="requests" class="requests"></ul>
+      <button id="more" class="quiet" type="button" hidden>Show more</button>
+    </section>
+
+    <p class="muted" id="kept"></p>
+  </main>
+</body>
+</html>

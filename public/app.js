@@ -46,6 +46,7 @@ let currentPreview;
 let pairingTimer;
 let firstStatus = true;
 let modelEnabled = false;
+let asksLogged = false;
 let currentView = 'home';
 let productivity;
 let savedWork = [];
@@ -206,7 +207,10 @@ async function refresh() {
   otherMail?.render(state);
   filesAccess.render(state);
   $('account-row').hidden = !(state.account?.email || state.account?.login);
-  $('admin-link').hidden = $('admin-nav').hidden = !state.account?.admin;
+  $('admin-link').hidden = $('admin-nav').hidden = $('requests-nav').hidden = !state.account?.admin;
+  $('asks-logged').hidden = !state.asksLogged;
+  asksLogged = state.asksLogged === true;
+  if (state.asksNotice) showAsksNotice();
   $('account-name').textContent = state.account?.email
     ? 'Signed in as ' + (state.account.name ? state.account.name + ' (' + state.account.email + ')' : state.account.email)
     : state.account?.login ? 'Signed in as ' + state.account.name : '';
@@ -303,6 +307,20 @@ $('unpair').addEventListener('click', async () => {
   try { await api('unpair', {}); await refresh(); }
   catch (error) { report(error); }
 });
+// Everyone is told, once, that the person who runs Bob can see their requests. It stays until they press OK.
+function showAsksNotice() {
+  const box = $('asks-notice');
+  if (!box.hidden) return;
+  const text = document.createElement('p');
+  text.textContent = '👋 So Bob can get better, the person who runs Bob can now see what you ask and whether it worked. They can’t see Bob’s answers, your email, or your files there. Requests are deleted after 30 days.';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'quiet';
+  ok.textContent = 'OK, got it';
+  ok.addEventListener('click', () => { box.hidden = true; api('asks/told', {}).catch(() => { box.hidden = false; }); });
+  box.replaceChildren(text, ok);
+  box.hidden = false;
+}
 // On the main screen, because this can happen weekly and nothing else would show it.
 function showEnded(state) {
   const lost = [...(typeof state.googleEnded === 'string' ? [[state.googleEnded || 'your Google account', '/auth/google']] : []),
@@ -434,6 +452,7 @@ const handle = createEveryday({ $, api, filesAccess, refresh, openView, openFold
     }
     return productivity.run(intent, speak);
   },
+  logAsk: data => asksLogged ? api('asks', data).catch(() => {}) : null,
   prepareEvent: calendar.openEditor, removeEvent: calendar.removeEvent, modelEnabled: () => modelEnabled, submitProposal(intent) {
   $('proposal-panel').hidden = false;
   $('proposal-panel').open = true;
