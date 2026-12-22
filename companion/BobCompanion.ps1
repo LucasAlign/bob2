@@ -12,7 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep this file plain ASCII: Windows PowerShell misreads other characters in a downloaded script.
-$helperVersion = 7
+$helperVersion = 8
 $arrow = ' ' + [char]0x203A + ' '
 $Server = $Server.TrimEnd('/')
 $uri = [Uri]$Server
@@ -48,7 +48,7 @@ if ($Folder) {
 $root = $roots[0]
 
 function Invoke-Bob([string]$Path, [hashtable]$Data, [hashtable]$Headers = @{}) {
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress -Depth 5))
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress -Depth 8))
     Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Headers $Headers -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 8 -MaximumRedirection 0
 }
 
@@ -211,8 +211,9 @@ function Open-SelectedFile([string]$Id) {
 }
 
 # ---------- Outlook on this computer (the classic desktop program) ----------
-# Read only: nothing here sends, changes, moves, or deletes an email. Nothing is read until the person at this
-# computer answers Yes to the question in Connect-Outlook, and then only from the mailboxes named in it.
+# Nothing is read or changed until the person at this computer answers Yes to the question in Connect-Outlook,
+# and then only in the mailboxes named in it. A Yes to the older question, which was only about reading email,
+# still covers only that. Bob's server asks the person to approve each change before it sends the job here.
 
 function New-OutlookApp {
     if (![Type]::GetTypeFromProgID('Outlook.Application')) { throw 'outlook-missing' }
@@ -299,22 +300,26 @@ function Connect-Outlook([string]$Person) {
     $mailboxes = @(Invoke-Outlook { Get-OutlookMailboxes (Open-OutlookSession) })
     if ($mailboxes.Count -eq 0) { throw 'outlook-empty' }
     $names = ($mailboxes | ForEach-Object { '    ' + $_.Address }) -join "`n"
-    $question = "Let Bob read the email in Outlook on this computer?`n`n$names`n`n" +
+    $question = "Let Bob use the email and calendar in Outlook on this computer?`n`n$names`n`n" +
         "This is for the Bob account: $Person`n`n" +
-        "Bob can search and read these emails. It cannot send, change, or delete them. " +
-        "The emails Bob finds are sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
+        "Bob can read, send, change, and delete these emails and calendar events. " +
+        "Bob asks for your OK, in Bob, before it sends or deletes anything, or changes an event with guests. " +
+        "Smaller changes, like starring an email, happen when you ask for them.`n`n" +
+        "What Bob finds is sent to Bob over the internet, and to the AI service it uses to answer you.`n`n" +
         "You can stop this any time in Bob, under Connections."
-    Write-Host 'Bob is asking to read Outlook. A small window called "Bob" should be on this screen. Press Yes in it.' -ForegroundColor Yellow
+    Write-Host 'Bob is asking to use Outlook. A small window called "Bob" should be on this screen. Press Yes in it.' -ForegroundColor Yellow
     if (!(Confirm-Outlook $question)) { throw 'mail-declined' }
     New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
-    Set-Content -LiteralPath $consentPath -Value (@($token.Split('.')[0]) + @($mailboxes | ForEach-Object { $_.Key }))
+    Set-Content -LiteralPath $consentPath -Value (@($token.Split('.')[0], 'access=full') + @($mailboxes | ForEach-Object { $_.Key }))
     return @($mailboxes | ForEach-Object { $_.Address })
 }
 
-function Get-AllowedMailboxes($Session) {
+# -Full is needed for the calendar and for any change.
+function Get-AllowedMailboxes($Session, [switch]$Full) {
     $saved = @()
     if (Test-Path -LiteralPath $consentPath) { $saved = @(Get-Content -LiteralPath $consentPath) }
     if ($saved.Count -lt 2 -or $saved[0] -ne $token.Split('.')[0]) { throw 'mail-consent' }
+    if ($Full -and $saved -notcontains 'access=full') { throw 'mail-readonly' }
     $allowed = @(Get-OutlookMailboxes $Session | Where-Object { $saved -contains $_.Key })
     if ($allowed.Count -eq 0) { throw 'mail-consent' }
     return $allowed
@@ -437,15 +442,15 @@ function Find-OutlookMail($Request) {
     }
 }
 
-function Get-OutlookItem([string]$Ref) {
+function Get-OutlookItem([string]$Ref, [switch]$Full, [int]$Class = 43) {
     $entry, $key = $Ref.Split('-')
     $session = Open-OutlookSession
-    $mailbox = Get-AllowedMailboxes $session | Where-Object { $_.Key -eq $key } | Select-Object -First 1
+    $mailbox = Get-AllowedMailboxes $session -Full:$Full | Where-Object { $_.Key -eq $key } | Select-Object -First 1
     if (!$mailbox) { throw 'mail-consent' }
     $item = $null
     try { $item = $session.GetItemFromID($entry, $mailbox.Store.StoreID) } catch { }
-    # Only emails, and only from the mailboxes the person agreed to.
-    if (!$item -or $item.Class -ne 43 -or (Get-ShortHash $item.Parent.StoreID) -ne $key) { throw 'mail-gone' }
+    # Only an email (or a calendar event, when asked for), and only from the mailboxes the person agreed to.
+    if (!$item -or $item.Class -ne $Class -or (Get-ShortHash $item.Parent.StoreID) -ne $key) { throw 'mail-gone' }
     return [pscustomobject]@{ Item = $item; Mailbox = $mailbox }
 }
 
@@ -454,8 +459,17 @@ function Read-OutlookMail([string]$Ref) {
     $item = $found.Item
     $body = [string]$item.Body
     if ($body.Length -gt 20000) { $body = $body.Substring(0, 20000) }
-    return @{ mailbox = $found.Mailbox.Address; subject = [string]$item.Subject; from = (Get-SenderText $item); to = [string]$item.To
-        date = (Get-UtcText $item.ReceivedTime); body = $body; unread = [bool]$item.UnRead; starred = ($item.FlagStatus -eq 2) }
+    return @{ mailbox = $found.Mailbox.Address; subject = [string]$item.Subject; from = (Get-SenderText $item); to = [string]$item.To; cc = [string]$item.CC
+        date = (Get-UtcText $item.ReceivedTime); body = $body; unread = [bool]$item.UnRead; starred = ($item.FlagStatus -eq 2)
+        inInbox = ($item.Parent.EntryID -eq $found.Mailbox.Store.GetDefaultFolder(6).EntryID) }
+}
+
+# Just enough of each email to ask the person about it. One that is gone is left out.
+function Get-MailTitles([string[]]$Refs) {
+    return @{ items = @(foreach ($ref in $Refs) {
+        try { $item = (Get-OutlookItem $ref).Item } catch { if ("$_" -eq 'mail-gone') { continue }; throw }
+        @{ ref = $ref; subject = [string]$item.Subject; from = (Get-SenderText $item); date = (Get-UtcText $item.ReceivedTime) }
+    }) }
 }
 
 function Show-OutlookMail([string]$Ref) {
@@ -464,10 +478,338 @@ function Show-OutlookMail([string]$Ref) {
     try { $item.GetInspector.Activate() } catch { }
 }
 
+# Where an email was before it was moved, so Undo can put it back.
+$movedFrom = @{}
+
+function Get-MailState($Item, $Mailbox) {
+    return @{ ref = [string]$Item.EntryID + '-' + $Mailbox.Key; unread = [bool]$Item.UnRead; starred = ($Item.FlagStatus -eq 2)
+        inInbox = ($Item.Parent.EntryID -eq $Mailbox.Store.GetDefaultFolder(6).EntryID) }
+}
+
+function Move-OutlookMail($Item, $Folder) {
+    $from = [string]$Item.Parent.EntryID
+    $moved = $Item.Move($Folder)
+    $movedFrom[[string]$moved.EntryID] = $from
+    return $moved
+}
+
+function Set-OutlookMail([string]$Ref, [string[]]$Add, [string[]]$Remove) {
+    $found = Get-OutlookItem $Ref -Full
+    $item = $found.Item
+    $store = $found.Mailbox.Store
+    $target = $null
+    if ($Add -contains 'INBOX') { $target = $store.GetDefaultFolder(6) }
+    elseif ($Remove -contains 'INBOX') {
+        $target = $store.GetRootFolder().Folders | Where-Object { $_.Name -eq 'Archive' } | Select-Object -First 1
+        if (!$target) { throw 'mail-noarchive' }
+    }
+    if ($Add -contains 'STARRED') { $item.MarkAsTask(4) }
+    if ($Remove -contains 'STARRED') { $item.ClearTaskFlag() }
+    if ($Add -contains 'UNREAD') { $item.UnRead = $true }
+    if ($Remove -contains 'UNREAD') { $item.UnRead = $false }
+    $item.Save()
+    if ($target -and $target.EntryID -ne $item.Parent.EntryID) { $item = Move-OutlookMail $item $target }
+    return Get-MailState $item $found.Mailbox
+}
+
+# "Delete" moves to Deleted Items, where the person can still get it back. Nothing is erased for good.
+function Remove-OutlookMail([string]$Ref) {
+    $found = Get-OutlookItem $Ref -Full
+    return Get-MailState (Move-OutlookMail $found.Item $found.Mailbox.Store.GetDefaultFolder(3)) $found.Mailbox
+}
+
+function Restore-OutlookMail([string]$Ref) {
+    $found = Get-OutlookItem $Ref -Full
+    $folder = $null
+    $before = $movedFrom[[string]$found.Item.EntryID]
+    if ($before) { try { $folder = $found.Item.Session.GetFolderFromID($before, $found.Mailbox.Store.StoreID) } catch { } }
+    if (!$folder) { $folder = $found.Mailbox.Store.GetDefaultFolder(6) }
+    return Get-MailState (Move-OutlookMail $found.Item $folder) $found.Mailbox
+}
+
+# Mail folders the person can move an email to, with where they are, such as "Inbox / Projects".
+function Get-OutlookFolders {
+    $rows = [Collections.Generic.List[object]]::new()
+    $mailboxes = @(Get-AllowedMailboxes (Open-OutlookSession) -Full)
+    foreach ($mailbox in $mailboxes) {
+        $prefix = if ($mailboxes.Count -gt 1) { $mailbox.Address + ' / ' } else { '' }
+        $root = $mailbox.Store.GetRootFolder().EntryID
+        foreach ($folder in Get-MailFolders $mailbox.Store) {
+            if ($rows.Count -ge 200) { break }
+            $name = [string]$folder.Name
+            $above = $folder.Parent
+            while ($above -and $above.EntryID -and $above.EntryID -ne $root) { $name = [string]$above.Name + ' / ' + $name; $above = $above.Parent }
+            $rows.Add(@{ ref = [string]$folder.EntryID + '-' + $mailbox.Key; name = $prefix + $name })
+        }
+    }
+    return @{ folders = @($rows) }
+}
+
+function Move-OutlookMailTo([string]$Ref, [string]$FolderRef) {
+    $found = Get-OutlookItem $Ref -Full
+    $store = $found.Mailbox.Store
+    $folder = $null
+    if ($FolderRef -eq 'inbox') { $folder = $store.GetDefaultFolder(6) }
+    elseif ($FolderRef -eq 'spam') { $folder = $store.GetDefaultFolder(23) }
+    else {
+        $entry, $key = $FolderRef.Split('-')
+        if ($key -ne $found.Mailbox.Key) { throw 'mail-folder' }
+        try { $folder = $found.Item.Session.GetFolderFromID($entry, $store.StoreID) } catch { }
+    }
+    if (!$folder -or $folder.DefaultItemType -ne 0) { throw 'mail-folder' }
+    $back = [string]$found.Item.Parent.EntryID + '-' + $found.Mailbox.Key
+    $state = Get-MailState (Move-OutlookMail $found.Item $folder) $found.Mailbox
+    $state.back = $back
+    return $state
+}
+
+function Select-OutlookMailbox($Session, [string]$Address) {
+    $allowed = @(Get-AllowedMailboxes $Session -Full)
+    $chosen = $allowed | Where-Object { $_.Address -eq $Address } | Select-Object -First 1
+    if ($chosen) { return $chosen }
+    return $allowed[0]
+}
+
+# Writes exactly the message the person approved. An answer to an email stays in its conversation.
+function New-OutlookMail($Request) {
+    $cc = @($Request.cc | Where-Object { $_ })
+    $bcc = @($Request.bcc | Where-Object { $_ })
+    $people = @([string]$Request.recipient) + $cc + $bcc
+    # One plain address each, so nobody the person didn't approve can slip in.
+    if (@($people | Where-Object { [string]$_ -notmatch '^[^\s;,<>"]+@[^\s;,<>"]+$' }).Count) { throw 'mail-recipient' }
+    if ($Request.draft) {
+        $found = Get-OutlookItem ([string]$Request.draft) -Full
+        $mailbox = $found.Mailbox
+        $mail = $found.Item
+    } elseif ($Request.replyTo) {
+        $found = Get-OutlookItem ([string]$Request.replyTo) -Full
+        $mailbox = $found.Mailbox
+        $mail = $found.Item.Reply()
+    } else {
+        $mailbox = Select-OutlookMailbox (Open-OutlookSession) ([string]$Request.mailbox)
+        $mail = $mailbox.Store.GetDefaultFolder(16).Items.Add(0)
+    }
+    $mail.BodyFormat = 1
+    $mail.To = [string]$Request.recipient
+    $mail.CC = $cc -join '; '
+    $mail.BCC = $bcc -join '; '
+    $mail.Subject = [string]$Request.subject
+    $mail.Body = [string]$Request.body -replace '\r?\n', "`r`n"
+    Set-SendingAccount $mail $mailbox
+    if (!$mail.Recipients.ResolveAll() -or $mail.Recipients.Count -ne $people.Count) { throw 'mail-recipient' }
+    return [pscustomobject]@{ Mail = $mail; Mailbox = $mailbox }
+}
+
+# PowerShell can't assign this one property the normal way.
+function Set-SendingAccount($Mail, $Mailbox) {
+    foreach ($account in $Mail.Session.Accounts) {
+        if ($account.SmtpAddress -eq $Mailbox.Address) {
+            [void]$Mail.GetType().InvokeMember('SendUsingAccount', [Reflection.BindingFlags]::SetProperty, $null, $Mail, @($account))
+            return
+        }
+    }
+}
+
+function Save-OutlookDraft($Request) {
+    $new = New-OutlookMail $Request
+    $new.Mail.Save()
+    return @{ ref = [string]$new.Mail.EntryID + '-' + (Get-ShortHash $new.Mail.Parent.StoreID) }
+}
+
+function Send-OutlookMail($Request) {
+    $new = New-OutlookMail $Request
+    $session = $new.Mail.Session
+    $outbox = $new.Mailbox.Store.GetDefaultFolder(4)
+    $new.Mail.Send()
+    # From here on the email has been handed to Outlook, so nothing below may report a failure.
+    $waiting = $false
+    try {
+        $session.SendAndReceive($false)
+        for ($try = 0; $try -lt 10 -and $outbox.Items.Count -gt 0; $try++) { Start-Sleep -Seconds 1 }
+        $waiting = $outbox.Items.Count -gt 0
+    } catch { }
+    return @{ sent = $true; waiting = $waiting }
+}
+
+# ---------- Outlook calendar ----------
+
+function ConvertTo-LocalTime($Value) {
+    if ($Value -is [DateTime]) { return $Value.ToLocalTime() }
+    return [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+}
+
+function ConvertTo-Day($Value) {
+    if ($Value -is [DateTime]) { return $Value.Date }
+    return [DateTime]::ParseExact([string]$Value, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-EventVersion($Item) { return [string]([DateTime]$Item.LastModificationTime).Ticks }
+
+function Get-PersonAddress($Recipient) {
+    $address = [string]$Recipient.Address
+    if ($address -match '^[^@\s]+@[^@\s]+$') { return $address }
+    # People in the same company have an internal address; ask for the normal one.
+    try { return [string]$Recipient.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x39FE001F') } catch { return '' }
+}
+
+function Get-EventGuests($Item) {
+    if ($Item.MeetingStatus -eq 0) { return }
+    $answers = @{ 2 = 'tentative'; 3 = 'accepted'; 4 = 'declined' }
+    foreach ($person in $Item.Recipients) {
+        if ($person.MeetingResponseStatus -eq 1) { continue }
+        $answer = $answers[[int]$person.MeetingResponseStatus]
+        @{ email = (Get-PersonAddress $person); name = [string]$person.Name; response = $(if ($answer) { $answer } else { 'needsAction' }) }
+    }
+}
+
+function Get-EventData($Item, $Mailbox, [switch]$Every) {
+    $ref = [string]$Item.EntryID + '-' + $Mailbox.Key
+    $series = ''
+    # Every day of a repeating event has the same id in Outlook, so its start time tells them apart.
+    # -Every is the whole series, which has no day of its own.
+    if ($Item.IsRecurring -and !$Every) { $series = $ref; $ref += '-' + ([DateTime]$Item.Start).ToString('yyyyMMddHHmm') }
+    $notes = [string]$Item.Body
+    if ($notes.Length -gt 4000) { $notes = $notes.Substring(0, 4000) }
+    # 0 is the person's own event, 1 a meeting they organize, and anything else somebody else's or a cancelled one.
+    $status = [int]$Item.MeetingStatus
+    $data = @{ ref = $ref; version = (Get-EventVersion $Item); mailbox = $Mailbox.Address; title = [string]$Item.Subject; location = [string]$Item.Location
+        notes = $notes.Trim(); repeats = [bool]$Item.IsRecurring; guests = @(Get-EventGuests $Item)
+        invited = ($status -gt 1); editable = (!$Every -and ($status -eq 0 -or ($status -eq 1 -and !$Item.IsRecurring)))
+        removable = ($status -ne 1 -or !$Item.IsRecurring); series = $series; free = ([int]$Item.BusyStatus -eq 0) }
+    if ($status -gt 1) {
+        $data.organizer = [string]$Item.Organizer
+        $data.response = [string]@{ 2 = 'tentative'; 3 = 'accepted'; 4 = 'declined' }[[int]$Item.ResponseStatus]
+    }
+    if ($Item.AllDayEvent) {
+        $data.date = ([DateTime]$Item.Start).ToString('yyyy-MM-dd')
+        $data.endDate = ([DateTime]$Item.End).ToString('yyyy-MM-dd')
+    } else {
+        $data.dateTime = Get-UtcText $Item.Start
+        $data.endDateTime = Get-UtcText $Item.End
+    }
+    return $data
+}
+
+function Get-OutlookEvents($Request) {
+    $from = ConvertTo-LocalTime $Request.start
+    $until = ConvertTo-LocalTime $Request.end
+    $events = [Collections.Generic.List[object]]::new()
+    $partial = $false
+    foreach ($mailbox in Get-AllowedMailboxes (Open-OutlookSession) -Full) {
+        $items = $mailbox.Store.GetDefaultFolder(9).Items
+        # Outlook only lists each day of a repeating event when it is sorted by start first.
+        $items.Sort('[Start]')
+        $items.IncludeRecurrences = $true
+        $count = 0
+        foreach ($item in $items.Restrict("[Start] < '" + $until.ToString('g') + "' AND [End] > '" + $from.ToString('g') + "'")) {
+            if ($item.Class -ne 26) { continue }
+            if (++$count -gt 150) { $partial = $true; break }
+            $events.Add((Get-EventData $item $mailbox))
+        }
+    }
+    return @{ events = @($events); partial = $partial }
+}
+
+# Finds the event, or the one day of a repeating event, and checks that it is still as the person saw it.
+function Get-OutlookEvent([string]$Ref, [string]$Version, [switch]$Any) {
+    $parts = $Ref.Split('-')
+    $found = Get-OutlookItem ($parts[0] + '-' + $parts[1]) -Full -Class 26
+    $item = $found.Item
+    $every = $false
+    if ($parts.Count -gt 2) {
+        $start = [DateTime]::ParseExact($parts[2], 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture)
+        try { $item = $item.GetRecurrencePattern().GetOccurrence($start) } catch { throw 'mail-repeats' }
+    } else { $every = [bool]$item.IsRecurring }
+    if (!$Any -and (Get-EventVersion $item) -ne $Version) { throw 'mail-changed' }
+    return [pscustomobject]@{ Item = $item; Mailbox = $found.Mailbox; Every = $every }
+}
+
+function Save-OutlookEvent($Request) {
+    $event = $Request.event
+    if ($event.ref) {
+        $found = Get-OutlookEvent ([string]$event.ref) ([string]$event.version)
+        $item = $found.Item
+        $mailbox = $found.Mailbox
+        if ($found.Every) { throw 'mail-repeats' }
+        if ($item.MeetingStatus -gt 1) { throw 'mail-invited' }
+        if ($item.MeetingStatus -eq 1 -and $item.IsRecurring) { throw 'mail-meeting' }
+    } else {
+        $mailbox = Select-OutlookMailbox (Open-OutlookSession) ([string]$Request.mailbox)
+        $item = $mailbox.Store.GetDefaultFolder(9).Items.Add(1)
+    }
+    if (!$Request.move) {
+        $item.Subject = [string]$event.title
+        $item.Location = [string]$event.location
+        # Writing the notes drops their formatting, so leave them alone unless they changed.
+        $notes = [string]$event.notes -replace '\r?\n', "`r`n"
+        if (([string]$item.Body).Trim() -ne $notes.Trim()) { $item.Body = $notes }
+    }
+    if ($event.date) {
+        $item.AllDayEvent = $true
+        $item.Start = ConvertTo-Day $event.date
+        $item.End = ConvertTo-Day $event.endDate
+    } else {
+        $item.AllDayEvent = $false
+        $item.Start = ConvertTo-LocalTime $event.dateTime
+        $item.End = ConvertTo-LocalTime $event.endDateTime
+    }
+    # Left out means "leave the guests as they are".
+    if ($null -ne $event.guests) { Set-EventGuests $item @($event.guests | Where-Object { $_ }) $mailbox }
+    # Guests get the invitation or the update, but only when the person approved that in Bob.
+    $guests = $item.MeetingStatus -eq 1 -and @(Get-EventGuests $item).Count -gt 0
+    if ($guests -and !$event.notify) { throw 'mail-guests' }
+    $item.Save()
+    $data = Get-EventData $item $mailbox
+    if ($guests) { $item.Send() }
+    return @{ event = $data }
+}
+
+function Set-EventGuests($Item, [string[]]$Guests, $Mailbox) {
+    if (@($Guests | Where-Object { $_ -notmatch '^[^\s;,<>"]+@[^\s;,<>"]+$' }).Count) { throw 'mail-recipient' }
+    if ($Item.MeetingStatus -eq 0 -and !$Guests.Count) { return }
+    if ($Item.IsRecurring) { throw 'mail-meeting' }
+    $before = @(Get-EventGuests $Item | ForEach-Object { $_.email })
+    # Taking someone off needs a cancellation just for them, which only Outlook's own window sends.
+    if (@($before | Where-Object { $Guests -notcontains $_ }).Count) { throw 'mail-meeting' }
+    $Item.MeetingStatus = 1
+    foreach ($guest in $Guests) { if ($before -notcontains $guest) { [void]$Item.Recipients.Add($guest) } }
+    if (!$Item.Recipients.ResolveAll()) { throw 'mail-recipient' }
+    Set-SendingAccount $Item $Mailbox
+}
+
+function Remove-OutlookEvent([string]$Ref, [string]$Version, [bool]$Notify) {
+    $item = (Get-OutlookEvent $Ref $Version).Item
+    if ($item.MeetingStatus -eq 1 -and $item.IsRecurring) { throw 'mail-meeting' }
+    if ($item.MeetingStatus -eq 1 -and @(Get-EventGuests $item).Count -gt 0) {
+        if (!$Notify) { throw 'mail-guests' }
+        # Tells the guests it is cancelled.
+        $item.MeetingStatus = 5
+        $item.Send()
+    }
+    $item.Delete()
+    return @{ deleted = $true }
+}
+
+function Send-EventAnswer([string]$Ref, [string]$Answer) {
+    $found = Get-OutlookEvent $Ref '' -Any
+    if ($found.Item.MeetingStatus -ne 3) { throw 'mail-notinvited' }
+    $reply = $found.Item.Respond(@{ tentative = 2; accepted = 3; declined = 4 }[$Answer], $true, $false)
+    if ($reply) { $reply.Send() }
+    return @{ sent = $true }
+}
+
+# A change is only ever tried once. If the helper stopped halfway through, Bob says so instead of doing it twice.
+function Invoke-Change([string]$JobId, [scriptblock]$Work) {
+    if ((Test-Path -LiteralPath $changePath) -and @(Get-Content -LiteralPath $changePath) -contains $JobId) { throw 'mail-unsure' }
+    Set-Content -LiteralPath $changePath -Value $JobId
+    return & $Work
+}
+
 # Remember the connection (encrypted for this Windows user) so reopening the helper reconnects without a new code.
 $saveDir = Join-Path $env:LOCALAPPDATA 'Bob'
 $savePath = Join-Path $saveDir ('connection-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 $consentPath = Join-Path $saveDir ('outlook-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
+$changePath = Join-Path $saveDir ('last-change-' + ([uri]$Server).Host + '-' + ([uri]$Server).Port + '.txt')
 
 # ---------- Running in the background ----------
 # Always at the normal permission level, never as administrator: Outlook refuses programs that run at another level.
@@ -694,9 +1036,36 @@ while ($true) {
                         $lastResult.mail = Invoke-Outlook { Find-OutlookMail $job.mail }
                     } elseif ($job.action -eq 'mail-read') {
                         $lastResult.mail = Invoke-Outlook { Read-OutlookMail ([string]$job.mail.ref) }
+                    } elseif ($job.action -eq 'mail-peek') {
+                        $lastResult.mail = Invoke-Outlook { Get-MailTitles @($job.mail.refs) }
                     } elseif ($job.action -eq 'mail-open') {
                         Invoke-Outlook { Show-OutlookMail ([string]$job.mail.ref) }
                         $lastResult.opened = $true
+                    } elseif ($job.action -eq 'mail-calendar') {
+                        $lastResult.mail = Invoke-Outlook { Get-OutlookEvents $job.mail }
+                    } elseif ($job.action -eq 'mail-event-get') {
+                        $lastResult.mail = Invoke-Outlook {
+                            $found = Get-OutlookEvent ([string]$job.mail.ref) '' -Any
+                            @{ event = (Get-EventData $found.Item $found.Mailbox -Every:$found.Every) }
+                        }
+                    } elseif ($job.action -eq 'mail-folders') {
+                        $lastResult.mail = Invoke-Outlook { Get-OutlookFolders }
+                    } elseif (@('mail-modify', 'mail-trash', 'mail-restore', 'mail-draft', 'mail-send', 'mail-event-save', 'mail-event-delete', 'mail-move', 'mail-event-answer') -contains $job.action) {
+                        # Make sure Outlook answers before starting, because the change itself is not repeated.
+                        [void](Invoke-Outlook { Get-AllowedMailboxes (Open-OutlookSession) -Full })
+                        $lastResult.mail = Invoke-Change $job.id {
+                            switch ($job.action) {
+                                'mail-modify' { Set-OutlookMail ([string]$job.mail.ref) @($job.mail.add) @($job.mail.remove) }
+                                'mail-trash' { Remove-OutlookMail ([string]$job.mail.ref) }
+                                'mail-restore' { Restore-OutlookMail ([string]$job.mail.ref) }
+                                'mail-move' { Move-OutlookMailTo ([string]$job.mail.ref) ([string]$job.mail.folder) }
+                                'mail-event-answer' { Send-EventAnswer ([string]$job.mail.ref) ([string]$job.mail.answer) }
+                                'mail-draft' { Save-OutlookDraft $job.mail }
+                                'mail-send' { Send-OutlookMail $job.mail }
+                                'mail-event-save' { Save-OutlookEvent $job.mail }
+                                'mail-event-delete' { Remove-OutlookEvent ([string]$job.mail.ref) ([string]$job.mail.version) ([bool]$job.mail.notify) }
+                            }
+                        }
                     } elseif ($job.action -eq 'mail-forget') {
                         Remove-Item -LiteralPath $consentPath -ErrorAction SilentlyContinue
                     } elseif ($job.action -eq 'find') {
