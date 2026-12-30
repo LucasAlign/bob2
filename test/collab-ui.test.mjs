@@ -80,6 +80,7 @@ test('Collab member browser workflow uses real signed backend for chat, files, d
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Team coordination finished. Review the recommendations.',{exact:true}).waitFor({timeout:12000});
     await page.getByText('Operations · Completed',{exact:true}).waitFor();
+    if(process.env.BOB_COLLAB_SCREENSHOT)await page.screenshot({path:process.env.BOB_COLLAB_SCREENSHOT,fullPage:true});
     await page.getByRole('button',{name:'Create private Collab draft',exact:true}).click();
     await page.getByLabel('Title',{exact:true}).fill('Reviewed private request');
     await page.getByRole('button',{name:'Save private draft in Collab',exact:true}).click();

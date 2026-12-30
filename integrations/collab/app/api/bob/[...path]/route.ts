@@ -3,9 +3,10 @@ import { auth } from "@/auth";
 import { isBackendEnabled } from "@/lib/backend";
 import { requirePerson } from "@/lib/network/server";
 import { withActor } from "@/lib/db/context";
-import { communities, personCommunityMemberships, opportunities } from "@/lib/db/network-schema";
+import { communities, personCommunityMemberships } from "@/lib/db/network-schema";
 import { allowedMemberPath, callBobForMember } from "@/lib/bob/client";
-import { approvedDraft, privateDraftId } from "@/lib/bob/actions";
+import { approvedDraft } from "@/lib/bob/actions";
+import { savePrivateDraft } from "@/lib/bob/draft-store";
 import { loadDirectory } from "@/app/network-actions";
 
 export const runtime = "nodejs";
@@ -70,14 +71,7 @@ async function route(request: Request, context: RouteContext) {
       if (!access.ok || !source.ok) return error(403, "ACTION_UNAVAILABLE", "That Bob job is not available to your account.");
       const [entitlement, job] = await Promise.all([access.json(), source.json()]);
       if (!entitlement.usage?.active || job.status !== "completed" || !job.result) return error(403, "ACTION_UNAVAILABLE", "An active subscription and completed Bob job are required.");
-      const id = privateDraftId(person.id, data.jobId);
-      const draft = { id, communityId: "sbra", authorId: person.id, kind: data.kind, title: data.title, detail: data.detail, geography: data.geography, visibility: "private", status: "open" };
-      const saved = await withActor(db, person.id, async tx => {
-        const inserted = await tx.insert(opportunities).values(draft).onConflictDoNothing({ target: opportunities.id }).returning({ id: opportunities.id, visibility: opportunities.visibility });
-        if (inserted.length) return { ...inserted[0], created: true };
-        const [existing] = await tx.select({ id: opportunities.id, visibility: opportunities.visibility, kind: opportunities.kind, title: opportunities.title, detail: opportunities.detail, geography: opportunities.geography }).from(opportunities).where(and(eq(opportunities.id, id), eq(opportunities.authorId, person.id), eq(opportunities.communityId, "sbra"))).limit(1);
-        return existing && existing.kind === draft.kind && existing.title === draft.title && existing.detail === draft.detail && existing.geography === draft.geography ? { id: existing.id, visibility: existing.visibility, created: false } : null;
-      });
+      const saved = await savePrivateDraft(db, person.id, data);
       if (!saved) return error(409, "DRAFT_ALREADY_EXISTS", "A draft from this Bob job already exists. Edit it in Collab.");
       return Response.json(saved, { status: saved.created ? 201 : 200, headers: { "Cache-Control": "no-store" } });
     }
