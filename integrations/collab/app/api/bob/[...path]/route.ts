@@ -3,8 +3,9 @@ import { auth } from "@/auth";
 import { isBackendEnabled } from "@/lib/backend";
 import { requirePerson } from "@/lib/network/server";
 import { withActor } from "@/lib/db/context";
-import { communities, personCommunityMemberships } from "@/lib/db/network-schema";
+import { communities, personCommunityMemberships, opportunities } from "@/lib/db/network-schema";
 import { allowedMemberPath, callBobForMember } from "@/lib/bob/client";
+import { approvedDraft, privateDraftId } from "@/lib/bob/actions";
 import { loadDirectory } from "@/app/network-actions";
 
 export const runtime = "nodejs";
@@ -36,8 +37,9 @@ async function route(request: Request, context: RouteContext) {
   if (!isBackendEnabled()) return error(503, "LIVE_BACKEND_REQUIRED", "Bob is unavailable in seed/demo mode.");
   const { path } = await context.params;
   const directoryContext = request.method === "GET" && path.join("/") === "context/directory";
+  const createDraft = request.method === "POST" && path.join("/") === "actions/opportunity";
   const allowed = allowedMemberPath(request.method, path);
-  if (!allowed && !directoryContext) return error(404, "NOT_FOUND", "Unknown Bob member API route.");
+  if (!allowed && !directoryContext && !createDraft) return error(404, "NOT_FOUND", "Unknown Bob member API route.");
   if (request.method !== "GET") {
     const trustedOrigin = process.env.COLLAB_BOB_ORIGIN;
     if (!trustedOrigin || request.headers.get("origin") !== trustedOrigin) return error(403, "ORIGIN_REJECTED", "Invalid request origin.");
@@ -54,6 +56,31 @@ async function route(request: Request, context: RouteContext) {
       .where(and(eq(personCommunityMemberships.personId, person.id), eq(personCommunityMemberships.communityId, "sbra"),
         eq(personCommunityMemberships.status, "active"), eq(communities.status, "active"))).limit(1));
     if (!membership.length) return error(403, "SBRA_MEMBERSHIP_REQUIRED", "An active SBRA membership is required.");
+
+    // Narrow action broker: a member reviews and explicitly saves one private
+    // opportunity per completed Bob job. No publish, org impersonation, arbitrary
+    // parameters or model-issued credentials. RLS enforces author membership.
+    if (createDraft) {
+      let payload: unknown;
+      try { payload = JSON.parse(await readJsonBody(request)); }
+      catch (e) { return error((e as Error).message === "BODY_TOO_LARGE" ? 413 : 400, "INVALID_DRAFT", "Invalid draft request."); }
+      const data = approvedDraft(payload);
+      if (!data) return error(400, "INVALID_DRAFT", "Review a valid request or offer before saving.");
+      const [access, source] = await Promise.all([callBobForMember(person.id, "me", "GET", { signal: request.signal }), callBobForMember(person.id, "jobs/" + data.jobId, "GET", { signal: request.signal })]);
+      if (!access.ok || !source.ok) return error(403, "ACTION_UNAVAILABLE", "That Bob job is not available to your account.");
+      const [entitlement, job] = await Promise.all([access.json(), source.json()]);
+      if (!entitlement.usage?.active || job.status !== "completed" || !job.result) return error(403, "ACTION_UNAVAILABLE", "An active subscription and completed Bob job are required.");
+      const id = privateDraftId(person.id, data.jobId);
+      const draft = { id, communityId: "sbra", authorId: person.id, kind: data.kind, title: data.title, detail: data.detail, geography: data.geography, visibility: "private", status: "open" };
+      const saved = await withActor(db, person.id, async tx => {
+        const inserted = await tx.insert(opportunities).values(draft).onConflictDoNothing({ target: opportunities.id }).returning({ id: opportunities.id, visibility: opportunities.visibility });
+        if (inserted.length) return { ...inserted[0], created: true };
+        const [existing] = await tx.select({ id: opportunities.id, visibility: opportunities.visibility, kind: opportunities.kind, title: opportunities.title, detail: opportunities.detail, geography: opportunities.geography }).from(opportunities).where(and(eq(opportunities.id, id), eq(opportunities.authorId, person.id), eq(opportunities.communityId, "sbra"))).limit(1);
+        return existing && existing.kind === draft.kind && existing.title === draft.title && existing.detail === draft.detail && existing.geography === draft.geography ? { id: existing.id, visibility: existing.visibility, created: false } : null;
+      });
+      if (!saved) return error(409, "DRAFT_ALREADY_EXISTS", "A draft from this Bob job already exists. Edit it in Collab.");
+      return Response.json(saved, { status: saved.created ? 201 : 200, headers: { "Cache-Control": "no-store" } });
+    }
 
     // This is a bounded, member-requested snapshot of the exact existing
     // directory surface, not arbitrary SQL, CRM, person data or admin access.

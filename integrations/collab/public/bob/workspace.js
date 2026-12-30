@@ -252,7 +252,20 @@ export function mountBob(root,{base="/api/bob"}={}) {
       ACTIVE.has(j.status)?button("Cancel job",safe(async()=>{state.job=await api("jobs/"+j.id+"/cancel",{method:"POST"});await refresh();renderActivity();updateComposer();}),"bw-secondary"):null,
       j.error?node("p",{class:"bw-error"},j.error):null,
       ...(j.steps||[]).map(s=>node("details",{class:"bw-step"},node("summary",{},s.name+" · "+nice(s.status)),node("p",{},s.assignment),s.result?node("p",{},s.result):null,s.error?node("p",{class:"bw-error"},s.error):null)),
+      j.status==="completed"&&j.result?button("Create private Collab draft",()=>reviewAction(j),"bw-secondary",!eligible()):null,
       node("p",{class:"bw-muted"},(j.modelCalls||[]).reduce((s,c)=>s+c.credits,0)+" credits consumed"+(j.reservedCredits?" · "+j.reservedCredits+" reserved":""))):blank("No selected job","Agent assignments, progress, and credit usage will appear here."));
+  }
+  function reviewAction(job){
+    state.tab="action";renderNav();
+    const kind=node("select",{},option("need","Request / need"),option("offer","Offer"));
+    const title=input("title","Title",200),detail=textarea("detail","Describe the request or offer",5000),geography=node("input",{maxLength:500,placeholder:"Optional service area"});
+    title.value=job.request.slice(0,200);detail.value=job.result.slice(0,5000);
+    center.replaceChildren(button("← Return to activity",()=>{state.tab="jobs";render();},"bw-secondary"),node("h2",{},"Review private Collab draft"),node("p",{},"Review and edit exactly what will be saved. This creates a private SBRA request or offer under your account. It will not be published to the community."),
+      node("form",{class:"bw-form",on:{submit:e=>{e.preventDefault();safe(async()=>{
+        if(!confirm("Save this exact request or offer as a private draft in Collab?"))return;
+        const saved=await api("actions/opportunity",{method:"POST",data:{jobId:job.id,confirmed:true,kind:kind.value,title:title.value,detail:detail.value,geography:geography.value}});
+        center.replaceChildren(node("h2",{},saved.created?"Private draft saved":"Existing draft found"),node("p",{},"Collab confirmed the record. Visibility: "+saved.visibility+". Bob has not published anything."),node("a",{class:"bw-exit",href:"/#view=opportunities&community=sbra"},"Open Collab requests & offers"),button("Return to conversations",()=>{state.tab="chat";render();},"bw-primary"));
+      })()}}},field("Type",kind),field("Title",title),field("Details",detail),field("Service area",geography),node("button",{type:"submit",class:"bw-primary"},"Save private draft in Collab")));
   }
   async function poll(){
     if(disposed)return;

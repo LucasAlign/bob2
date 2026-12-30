@@ -29,3 +29,7 @@ New member capability: text file attachments with bounded conversation context; 
 
 The backend's verified paid-roster reconciliation worker is an interim integration for the real paid source. It is separate from the browser and runs on a trusted billing host. See backend/subscription-runbook.md in bob2. Do not infer payment from active community membership. Complete the production Next.js build and authenticated staging journey before enabling navigation. The browser acceptance test uses a controlled Collab proxy and model fixture, not production Auth.js or live directory data.
 
+### First approved Collab action
+
+A completed Bob job can be converted to an explicitly reviewed private SBRA request or offer. The member edits the exact kind, title, detail and service area, then confirms the save. The Collab server checks a fresh paid entitlement, signed owner-scoped completed job, origin, active SBRA membership, and RLS. One deterministic private opportunity ID per canonical member and job makes identical retries safe; conflicting edits are rejected. The action will never publish to the community or impersonate an organization. Publication remains a separate action through Collab's existing interface. The browser acceptance test exercises the approval interaction and exact payload against a controlled Collab action fixture; actual PostgreSQL/RLS execution is a staging release gate.
+

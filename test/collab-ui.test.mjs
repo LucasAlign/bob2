@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright';
 import { mintAssertion,ownerKey } from '../backend/auth.mjs';
 import { createBobService } from '../backend/server.mjs';
+import { approvedDraft,privateDraftId } from '../integrations/collab/lib/bob/actions.ts';
 
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
 const pub=publicKey.export({type:'spki',format:'pem'}),priv=privateKey.export({type:'pkcs8',format:'pem'});
@@ -27,9 +28,18 @@ test('Collab member browser workflow uses real signed backend for chat, files, d
   service.server.listen(0,'127.0.0.1');await once(service.server,'listening');
   const backend='http://127.0.0.1:'+service.server.address().port;
   const now=Date.now();
+  const writes=new Map();
   service.engine.syncEntitlement(ownerKey({tenant:'sbra',sub:'member-a'}),{tenant:'sbra',person:'member-a',body:{active:true,periodStart:now-1000,periodEnd:now+86400000,creditLimit:13,revision:1,validUntil:now+3600000}});
   const app=createServer(async(req,res)=>{
     try{
+      if(req.method==='POST'&&req.url==='/api/bob/actions/opportunity'){
+        const chunks=[];for await(const chunk of req)chunks.push(chunk);
+        const data=approvedDraft(JSON.parse(Buffer.concat(chunks)));
+        const job=data&&service.engine.detailJob(ownerKey({tenant:'sbra',sub:'member-a'}),data.jobId);
+        assert.equal(job.status,'completed');assert.ok(data);assert.equal(data.title,'Reviewed private request');
+        const draft=privateDraftId('member-a',data.jobId),created=!writes.has(draft);writes.set(draft,data);
+        res.writeHead(created?201:200,{'Content-Type':'application/json'});res.end(JSON.stringify({id:draft,created,visibility:'private'}));return;
+      }
       if(req.url.startsWith('/api/bob/context/directory?')){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({organizations:[{name:'Controlled Test Business'}],scope:'Test directory fixture'}));return;}
       if(req.url.startsWith('/api/bob/')){
         const headers={Authorization:'Bearer '+mintAssertion(priv,{sub:'member-a'})};
@@ -70,6 +80,11 @@ test('Collab member browser workflow uses real signed backend for chat, files, d
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Team coordination finished. Review the recommendations.',{exact:true}).waitFor({timeout:12000});
     await page.getByText('Operations · Completed',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Create private Collab draft',exact:true}).click();
+    await page.getByLabel('Title',{exact:true}).fill('Reviewed private request');
+    await page.getByRole('button',{name:'Save private draft in Collab',exact:true}).click();
+    await page.getByRole('heading',{name:'Private draft saved',exact:true}).waitFor();
+    assert.equal(writes.size,1);
     await page.getByRole('button',{name:'Workforce',exact:true}).click();
     await page.getByRole('button',{name:'+ New agent',exact:true}).click();
     await page.getByLabel('Name',{exact:true}).fill('Project Specialist');
@@ -104,5 +119,13 @@ test('Collab member browser workflow uses real signed backend for chat, files, d
     assert.equal(service.engine.usage(ownerKey({tenant:'sbra',sub:'member-a'})).used,11);
     assert.deepEqual(errors,[]);
   }finally{await browser?.close();await new Promise(resolve=>app.close(resolve));await service.close();db.close();}
+});
+
+test('member action broker rejects hidden publish, identity and organization fields, and uses deterministic owner-scoped IDs',()=>{
+  const valid={jobId:'11111111-1111-4111-8111-111111111111',confirmed:true,kind:'need',title:' Request ',detail:' Approved draft ',geography:''};
+  assert.equal(approvedDraft(valid).title,'Request');
+  for(const input of [{...valid,confirmed:false},{...valid,visibility:'community'},{...valid,organizationId:'other'},{...valid,personId:'other'},{...valid,kind:'publish'}])assert.equal(approvedDraft(input),null);
+  assert.equal(privateDraftId('a',valid.jobId),privateDraftId('a',valid.jobId));
+  assert.notEqual(privateDraftId('a',valid.jobId),privateDraftId('b',valid.jobId));
 });
 

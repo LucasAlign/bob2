@@ -32,3 +32,7 @@ Bob is a separate member-private AI service. Collab supplies the signed canonica
 ## Working agreements
 Release in independent backend and Collab draft pull requests. Don't merge or enroll members until linked gates are verified. The service must fail closed on missing grants, expired access and provider absence. The planned next major version should move the storage contract to PostgreSQL before adding a fleet of autonomous workers.
 
+### First member-approved write
+
+The Collab adapter now includes a deliberately constrained action broker: convert a completed Bob response to a human-reviewed, private SBRA request or offer. It requires a signed owned completed job, active verified entitlement, current SBRA membership, same-origin explicit confirmation and an actor-scoped PostgreSQL write. It is idempotent by owner/job and cannot publish, set arbitrary organization or community IDs, or let the model execute actions. The actual Collab PostgreSQL action is still a staging verification gate; the browser workflow uses a controlled fixture.
+
