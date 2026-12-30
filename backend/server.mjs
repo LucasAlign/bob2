@@ -42,14 +42,14 @@ export function createBobService({db,engine:providedEngine,workbench,publicKey,m
         const identity=authenticate(req.headers.authorization,'service');
         if(method==='PUT'&&segments[2]==='entitlements'&&segments.length===4){
           const person=personID(segments[3]),owner=ownerKey({tenant:identity.tenant,sub:person});
-          return send(res,200,await engine.syncEntitlement(owner,{tenant:identity.tenant,person,body:await body(req)}));
+          const result=await engine.syncEntitlement(owner,{tenant:identity.tenant,person,body:await body(req)});if(result?.active===false)await workbench?.revoke?.(owner);return send(res,200,result);
         }
         throw fault(404,'NOT_FOUND','Unknown internal API route.');
       }
       const identity=authenticate(req.headers.authorization),owner=ownerKey(identity);
       if(segments[1]==='tools'&&workbench)return send(res,200,await workbench.dispatch({engine,owner,method,path:segments.slice(2).join('/'),body:method==='POST'?await body(req):{}}));
       if(segments.length===2){
-        if(segments[1]==='me'&&method==='GET')return send(res,200,{...(engine.info?await engine.info(owner):{personId:identity.sub,tenant:identity.tenant,usage:await engine.usage(owner),assistant:(await engine.agents(owner)).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs}),...workbench?.flags});
+        if(segments[1]==='me'&&method==='GET')return send(res,200,{...(engine.info?await engine.info(owner):{personId:identity.sub,tenant:identity.tenant,usage:await engine.usage(owner),assistant:(await engine.agents(owner)).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs}),...(workbench?.flagsFor?.(owner)??workbench?.flags)});
         if(segments[1]==='usage'&&method==='GET')return send(res,200,await engine.usage(owner));
         if(segments[1]==='agents'){
           if(method==='GET')return send(res,200,{agents:await engine.agents(owner)});
@@ -152,4 +152,3 @@ if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta
   const shutdown=async()=>{try{await service.close();}finally{db.close();process.exit(0);}};
   process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 }
-

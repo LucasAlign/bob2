@@ -42,7 +42,7 @@ export function allowedMemberPath(method: string, segments: string[]): string | 
   if (!segments.length || segments.length > 4 || segments.some(segment => !idPattern.test(segment) || segment === "." || segment === "..")) return null;
   const path = segments.join("/");
   if (method === "GET" && /^(tools\/status|tools\/actions)$/.test(path)) return path;
-  if (method === "POST" && /^tools\/((google|microsoft)\/(start|complete|disconnect)|actions\/(propose|approve|cancel)|(microsoft\/)?calendar\/upcoming|computer\/(open|observe|step|plan|close))$/.test(path)) return path;
+  if (method === "POST" && /^tools\/((google|microsoft)\/(start|complete|disconnect)|actions\/(propose|approve|cancel)|(microsoft\/)?calendar\/upcoming|computer\/(open|observe|step|plan|close)|auth-browser\/(open|observe|member-step|assist-step|handoff|takeover|plan|close))$/.test(path)) return path;
   if (method === "GET" && /^(me|usage|agents|conversations|jobs|routines)$/.test(path)) return path;
   if (method === "POST" && /^(agents|conversations|routines)$/.test(path)) return path;
   if (method === "PATCH" && /^(agents|routines)\/[^/]+$/.test(path)) return path;
@@ -81,4 +81,3 @@ export async function syncBobEntitlement(personId: string, entitlement: BobEntit
   if (!response.ok) throw new Error("Bob entitlement synchronization failed (" + response.status + ").");
   return response.json();
 }
-

@@ -58,6 +58,9 @@ export function createComputerBroker({clock=Date.now,fetchResource=fetchComputer
           const req=route.request(),url=publicAddress(req.url());
           if(s.closed||s.expires<=clock()||req.method()!=='GET'||url.origin!==s.origin||++s.requests>100||s.bytes>=12000000)return await route.abort();
           const result=await fetchResource(url.href,s.origin,AbortSignal.timeout(8000));
+          // Chromium may bypass interception on a redirect. Do not release a
+          // 3xx response to the renderer; require an explicit destination.
+          if(result.status>=300&&result.status<400)return await route.abort();
           s.bytes+=result.body.length;if(s.bytes>12000000)return await route.abort();
           await route.fulfill(result);
         }catch{await route.abort().catch(()=>{});}
@@ -104,4 +107,3 @@ export function createComputerBroker({clock=Date.now,fetchResource=fetchComputer
   }
   return {handle,close:async()=>{clearInterval(timer);await Promise.all([...sessions.values()].map(close));}};
 }
-

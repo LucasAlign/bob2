@@ -68,7 +68,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
   }
   const tabItems=[["chat","Conversations"],["agents","Workforce"],["routines","Routines"],["jobs","Activity"]];
   function renderNav(){
-    const items=[...tabItems,...(state.me?.appActionsConfigured||state.me?.computerConfigured?[["tools","Work tools"]]:[])];
+    const items=[...tabItems,...(state.me?.appActionsConfigured||state.me?.computerConfigured||state.me?.authenticatedComputerConfigured?[["tools","Work tools"]]:[])];
     tabs.replaceChildren(...items.map(([key,label])=>node("button",{type:"button","aria-current":state.tab===key?"page":null,on:{click:()=>{state.tab=key;render();if(key==="tools")safe(loadTools)();}}},label)));
     sidebar.replaceChildren(node("div",{class:"bw-section-title"},node("h2",{},"Conversations"),button("+ New",safe(async()=>{await newThread("bob");}),"bw-secondary",!eligible())),
       ...(state.threads.length?state.threads.map(t=>node("button",{type:"button",class:"bw-thread "+(t.id===state.thread?"selected":""),on:{click:safe(()=>openThread(t.id))}},node("strong",{},t.title),node("small",{},nameOf(t.agent)+" · "+formatTime(t.updated)))):[node("p",{class:"bw-muted"},"Your conversations will appear here.")]));
@@ -293,6 +293,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
         parts.push(node("article",{class:"bw-agent"},node("h3",{},["gmail.send","outlook.send"].includes(p.payload.kind)?"Send email":"Create calendar event"),node("p",{},"App: "+nice(p.app)+" · Account: "+p.account),status(nice(p.status),["completed","accepted"].includes(p.status)?"success":""),details,p.error?node("p",{class:"bw-error"},p.error):null,p.providerRef?node("small",{},"Provider response: "+p.providerRef):null,p.status==="pending"?node("div",{class:"bw-row"},button("Approve and execute · 1 credit",safe(async()=>{if(!confirm("Execute this exact reviewed action using "+p.account+"?"))return;await tool("actions/approve",{id:p.id,digest:p.digest,confirmed:true});await loadTools();await refresh();}),"bw-primary",!eligible()),button("Cancel",safe(async()=>{await tool("actions/cancel",{id:p.id});await loadTools();}),"bw-secondary")):null));
       }
     }
+    if(state.me?.authenticatedComputerConfigured)renderAuthenticatedBrowser(parts);
     if(state.me?.computerConfigured){
       const v=state.computer,url=node("input",{placeholder:"https://example.com",maxLength:2048,"aria-label":"Public website URL"});
       const step=async action=>{if(!confirm("Run this exact browser step? "+JSON.stringify(action)))return;state.computer=await tool("computer/step",{id:v.id,revision:v.revision,action,confirmed:true});state.computerPlan=null;renderTools();await refresh();};
@@ -308,6 +309,40 @@ export function mountBob(root,{base="/api/bob"}={}) {
       }
     }
     center.replaceChildren(...parts);
+  }
+  function renderAuthenticatedBrowser(parts){
+    const v=state.authBrowser,sites=state.tools?.sites||[],request=(path,data)=>tool("auth-browser/"+path,data);
+    const update=async(path,data)=>{state.authBrowser=await request(path,data);state.authPlan=null;renderTools();await refresh();};
+    const close=async session=>{await request("close",{id:session});state.authBrowser=null;state.authPlan=null;await loadTools();};
+    const operation=(path,action)=>update(path,{id:v.id,revision:v.revision,action,confirmed:true});
+    parts.push(node("h3",{},"Signed-in browser"),node("p",{},"Sign in yourself to an approved site in a separate temporary browser. Private sign-in input stays out of Bob's conversations and model requests. Sessions close after 15 minutes; no saved login profile."));
+    if(!v){
+      const current=state.tools?.activeSession;
+      if(current){parts.push(node("div",{class:"bw-row"},button("Resume existing session · 1 credit",safe(()=>update("observe",{id:current.id})),"bw-secondary",!eligible()),button("Close existing session",safe(()=>close(current.id)),"bw-secondary")));return;}
+      if(!sites.length){parts.push(node("p",{class:"bw-muted"},"No approved sites are configured for the pilot."));return;}
+      const select=node("select",{"aria-label":"Approved sign-in site"},...sites.map(s=>option(s.id,s.label+" — "+s.origin)));
+      parts.push(node("div",{class:"bw-row"},select,button("Start private sign-in · 2 credits",safe(async()=>{const s=sites.find(x=>x.id===select.value);if(!s||!confirm("Open a temporary browser at "+s.origin+"? Only enter credentials for this site. Input passes through Collab and Bob's private browser service, not the AI model."))return;await update("open",{id:id(),site:s.id});}),"bw-primary",!eligible())));return;
+    }
+    const privateMode=v.phase==="member",controls=v.controls||[];
+    const body=[node("h3",{},v.url),status(privateMode?"You have control":"Bob assistance · read-only",privateMode?"":"success"),node("small",{},v.stepsRemaining+" steps remaining · ends "+formatTime(v.expiresAt)),/^[A-Za-z0-9+/=]+$/.test(v.screenshot||"")&&v.screenshot.length<=1_000_000?node("img",{src:"data:image/jpeg;base64,"+v.screenshot,alt:"Private browser screen",class:"bw-screen"}):null,
+      node("div",{class:"bw-row"},button("Refresh screen · 1 credit",safe(()=>update("observe",{id:v.id})),"bw-secondary",!eligible()),button("Scroll down · 1 credit",safe(()=>operation(privateMode?"member-step":"assist-step",{kind:"scroll",amount:500})),"bw-secondary",!eligible()),button("Close & clear session",safe(()=>close(v.id)),"bw-secondary"))];
+    if(privateMode){
+      body.push(node("p",{},"Bob cannot see this sign-in screen or type your credentials. Use the private fields below. A sign-in submission requires your confirmation."));
+      for(const c of controls){
+        if(c.fillable){const fieldInput=node("input",{type:c.secret?"password":"text",autocomplete:"off",maxLength:1024,"aria-label":"Private field: "+c.label});body.push(node("div",{class:"bw-row"},field(c.label,fieldInput),button("Type privately · 1 credit",safe(async()=>{const value=fieldInput.value;fieldInput.value="";await operation("member-step",{kind:"fill",control:c.index,value});}),"bw-secondary",!eligible())));}
+        else if(c.submit)body.push(node("div",{class:"bw-row"},node("span",{},c.label),button("Submit sign-in · 1 credit",safe(async()=>{if(confirm("Submit this sign-in form only to "+v.origin+"?"))await operation("member-step",{kind:"submit",control:c.index});}),"bw-primary",!eligible())));
+        else if(c.clickable)body.push(node("div",{class:"bw-row"},node("span",{},c.label),button("Click · 1 credit",safe(()=>operation("member-step",{kind:"click",control:c.index})),"bw-secondary",!eligible())));
+      }
+      body.push(button("Finish sign-in & review page for Bob · 1 credit",safe(async()=>{if(confirm("Switch to read-only assistance? You will review the exact text separately before Bob receives it."))await update("handoff",{id:v.id,revision:v.revision,confirmed:true});}),"bw-primary",!eligible()||!v.canHandoff));
+    }else{
+      body.push(button("Take back control · 1 credit",safe(()=>update("takeover",{id:v.id,revision:v.revision,confirmed:true})),"bw-secondary",!eligible()));
+      if(v.preview?.snapshot){const goal=node("input",{placeholder:"What should Bob find on this page?",maxLength:500,"aria-label":"Authenticated browser task"});const snapshot=v.preview.snapshot;
+        body.push(node("h4",{},"Review the exact text Bob will receive"),node("p",{class:"bw-muted"},"The excerpt below and your task will be stored in your Bob conversation and sent to the model provider. No screenshot, cookie or login input is included. Do not share sensitive information."),node("pre",{class:"bw-action-text"},JSON.stringify(snapshot,null,2)),goal,button("Share reviewed text & ask Bob",safe(async()=>{if(!confirm("Send only the displayed text and your task to Bob's AI model?"))return;const result=await request("plan",{id:v.id,revision:v.revision,digest:v.preview.digest,goal:goal.value,confirmed:true});state.authPlan={jobId:result.job.id,revision:v.revision};renderTools();await refresh();}),"bw-primary",!eligible()));
+      }
+      if(state.authPlan){const p=state.authPlan;body.push(button("Check Bob's result",safe(async()=>{p.job=await api("jobs/"+p.jobId);renderTools();}),"bw-secondary"),p.job?node("div",{},status(nice(p.job.status)),node("pre",{class:"bw-action-text"},p.job.result||p.job.error||"Waiting for Bob"),p.job.status==="completed"&&p.revision===v.revision&&JSON.parse(p.job.result).kind!=="finished"?button("Approve Bob's read step · 1 credit",safe(async()=>{const action=JSON.parse(p.job.result);if(confirm("Run this reviewed read-only step? "+JSON.stringify(action)))await operation("assist-step",action);}),"bw-primary",!eligible()):null):null);}
+      for(const c of controls)body.push(node("div",{class:"bw-row"},node("span",{},c.label),button("Open read link · 1 credit",safe(()=>operation("assist-step",{kind:"click",control:c.index})),"bw-secondary",!eligible())));
+    }
+    parts.push(node("article",{class:"bw-agent"},body));
   }
   function reviewAction(job){
     state.tab="action";renderNav();
@@ -347,4 +382,3 @@ export function mountBob(root,{base="/api/bob"}={}) {
   render();boot();
   return ()=>{disposed=true;clearTimeout(timer);requestController.abort();root.replaceChildren();};
 }
-

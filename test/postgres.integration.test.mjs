@@ -22,7 +22,7 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
     if(input.input?.conversation?.at(-1)?.content==='Hold late result')return new Promise(resolve=>{releaseLate=()=>resolve(result('STALE OUTPUT'));});
     if(input.web)return {...result('Public sources'),citations:[{url:'https://example.org/source',title:'Source',start:0,end:6}]};
     if(input.instructions?.startsWith('Prepare only an email'))return result(JSON.stringify({kind:'gmail.send',to:'recipient@example.com',subject:'Fixture',body:'Reviewed email'}));
-    if(input.instructions?.startsWith('Propose exactly ONE'))return result(JSON.stringify({kind:'click',control:0}));
+    if(input.instructions?.startsWith('Propose exactly ONE')||input.instructions?.startsWith('Propose exactly one READ-ONLY'))return result(JSON.stringify({kind:'click',control:0}));
     if(input.json)return result(JSON.stringify({assignments:[{agent:'operations',task:'Review'},{agent:'research',task:'Analyze'}]}));
     return result(input.input?.reports?'Consolidated team work':input.input?.page?'Inspected controlled page':'Member response');
   }};
@@ -81,6 +81,7 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
     const before=(await api.usage(owner('alice'))).used;await api.runRoutine(owner('alice'),routine.id,'alice-routine1');await drain();assert.equal((await api.usage(owner('alice'))).used,before+1);
     const appJob=await api.enqueue(owner('alice'),t.id,{text:'Prepare an email',mode:'app_action',key:'alice-app-001'});await drain();assert.equal(JSON.parse((await api.detailJob(owner('alice'),appJob.id)).result).kind,'gmail.send');
     const planJob=await api.enqueue(owner('alice'),t.id,{text:JSON.stringify({goal:'Click',observation:{controls:[{index:0}]}}),mode:'computer_plan',key:'alice-plan-001'});await drain();assert.deepEqual(JSON.parse((await api.detailJob(owner('alice'),planJob.id)).result),{kind:'click',control:0});
+    const pilot=owner('auth-pilot');await api.syncEntitlement(pilot,{tenant:'sbra',person:'auth-pilot',body:initial});const pt=await api.createConversation(pilot,{}),observation={url:'https://example.org/dashboard',title:'Reviewed profile',text:'Approved excerpt',controls:[{index:0,label:'Read report'}]};const ap=await api.enqueue(pilot,pt.id,{text:JSON.stringify({authenticated:true,goal:'Read report',observation}),mode:'computer_plan',key:'auth-plan-001'});await drain();assert.equal((await api.detailJob(pilot,ap.id)).status,'completed');const actual=calls.find(x=>x.instructions?.startsWith('Propose exactly one READ-ONLY'));assert.deepEqual(actual.input,{objective:'Read report',observation});assert.equal((await api.usage(pilot)).used,1);
     const debit={key:'tool-test-001',fingerprint:'a'.repeat(64),op:'computer.open'};await api.chargeTool(owner('alice'),debit);await api2.chargeTool(owner('alice'),debit);assert.equal((await api.usage(owner('alice'))).used,before+5);await assert.rejects(()=>api.chargeTool(owner('alice'),{...debit,fingerprint:'b'.repeat(64)}),{code:'TOOL_CONFLICT'});await assert.rejects(()=>api.chargeTool(owner('alice'),{...debit,key:'tool-test-002'}),{code:'TOOL_QUOTA'});
     await api.deleteConversation(owner('alice'),t.id);assert.equal((await api.usage(owner('alice'))).used,before+5);
     // Worker loss: debit happened, but an expired fence prevents late result or replay.
@@ -129,4 +130,3 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
     assert.equal(Number((await admin.unsafe('SELECT active_jobs FROM bob.capacity'))[0].active_jobs),0);
   }finally{releaseLate?.();await Promise.allSettled([w1?.close(),w2?.close(),w3?.close()]);if(service)await service.close();await Promise.allSettled([apiPool?.end(),apiPool2?.end(),workerPool?.end(),workerPool2?.end(),admin.end()]);}
 });
-

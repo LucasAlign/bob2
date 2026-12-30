@@ -15,25 +15,34 @@ const pub=publicKey.export({type:'spki',format:'pem'}),priv=privateKey.export({t
 const respond=text=>({text,provider:'test',model:'controlled',usage:{input:45,output:25}});
 const src=new URL('../integrations/collab/public/bob/',import.meta.url);
 
-test('work tools UI shows the exact connected account and approves only the reviewed action',{timeout:30000},async()=>{
+test('work tools UI shows exact app approvals and private sign-in with explicit snapshot consent',{timeout:45000},async()=>{
   let status='pending',approvals=0,opened=0,closed=0;const screenshot='aGVsbG8=',proposal={id:'action-1',digest:'reviewed-digest',app:'outlook',account:'member@example.com',payload:{kind:'outlook.send',to:'recipient@example.com',subject:'Member follow-up',body:'Exact approved message'}};
+  let authId,authClosed=0,shared=0,privateSteps=0;const av=(phase='member',revision='r-login',done=false)=>({id:authId,site:'fixture',origin:'https://example.org',phase,revision,url:'https://example.org/'+(done?'dashboard':'login'),screenshot,stepsRemaining:40,expiresAt:Date.now()+600000,canHandoff:done,controls:done?[]:[{index:0,label:'Password',secret:true,fillable:true,submit:false,clickable:false},{index:1,label:'Sign in',fillable:false,submit:true,clickable:false}],preview:phase==='assist'?{digest:'reviewed-excerpt',snapshot:{url:'https://example.org/dashboard',title:'Dashboard',text:'Reviewed page excerpt',controls:[]}}:null});
   const app=createServer(async(req,res)=>{
     const send=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
     if(req.url==='/bob/workspace.js'||req.url==='/bob/workspace.css'){const file=req.url.split('/').at(-1);res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript':'text/css'});res.end(readFileSync(new URL(file,src)));return;}
     const chunks=[];for await(const chunk of req)chunks.push(chunk);const data=chunks.length?JSON.parse(Buffer.concat(chunks)):{};
     switch(req.url){
-      case '/api/bob/me':return send({personId:'fixture',usage:{active:true,creditLimit:300,remaining:298,used:2,reserved:0},modelConfigured:true,appActionsConfigured:true,computerConfigured:true});
+      case '/api/bob/me':return send({personId:'fixture',usage:{active:true,creditLimit:300,remaining:298,used:2,reserved:0},modelConfigured:true,appActionsConfigured:true,computerConfigured:true,authenticatedComputerConfigured:true});
       case '/api/bob/agents':return send({agents:[]});case '/api/bob/conversations':return send({conversations:[]});case '/api/bob/jobs':return send({jobs:[]});case '/api/bob/routines':return send({routines:[]});
-      case '/api/bob/tools/status':return send({appActionsConfigured:true,computerConfigured:true,availableApps:['outlook','outlook_calendar'],connections:[{app:'outlook',email:'member@example.com'}]});
+      case '/api/bob/tools/status':return send({appActionsConfigured:true,computerConfigured:true,authenticatedComputerConfigured:true,sites:[{id:'fixture',label:'Test sign-in',origin:'https://example.org'}],availableApps:['outlook','outlook_calendar'],connections:[{app:'outlook',email:'member@example.com'}]});
       case '/api/bob/tools/actions':return send({proposals:[{...proposal,status,providerRef:status==='accepted'?'HTTP 202 accepted; delivery not verified':null}]});
       case '/api/bob/tools/actions/approve':assert.deepEqual(data,{id:proposal.id,digest:proposal.digest,confirmed:true});approvals++;status='accepted';return send({...proposal,status});
       case '/api/bob/tools/computer/open':assert.equal(data.url,'https://example.org/');opened++;return send({id:data.id,revision:'r1',url:data.url,title:'Public work fixture',text:'Public screen',controls:[],screenshot,stepsRemaining:20});
       case '/api/bob/tools/computer/close':closed++;return send({closed:true});
+      case '/api/bob/tools/auth-browser/open':authId=data.id;assert.equal(data.site,'fixture');return send(av());
+      case '/api/bob/tools/auth-browser/member-step':privateSteps++;assert.equal(data.confirmed,true);if(data.action.kind==='fill'){assert.equal(data.action.value,'fixture-password-only');return send(av('member','r-filled'));}assert.equal(data.action.kind,'submit');return send(av('member','r-dashboard',true));
+      case '/api/bob/tools/auth-browser/handoff':assert.equal(data.revision,'r-dashboard');return send(av('assist','r-shared',true));
+      case '/api/bob/tools/auth-browser/plan':assert.deepEqual(data,{id:authId,revision:'r-shared',digest:'reviewed-excerpt',goal:'Read report',confirmed:true});shared++;return send({job:{id:'auth-plan'}});
+      case '/api/bob/tools/auth-browser/close':authClosed++;return send({closed:true});
       default:res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><link rel="stylesheet" href="/bob/workspace.css"><div id="root"></div><script type="module">import {mountBob} from "/bob/workspace.js"; mountBob(document.getElementById("root"))</script>');
     }
   });app.listen(0,'127.0.0.1');await once(app,'listening');let browser;
   try{for(const channel of ['chrome','msedge',undefined]){try{browser=await chromium.launch({channel,headless:true,timeout:6000});break;}catch{}}assert.ok(browser);const page=await browser.newPage();const errors=[];let confirm=false;page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>confirm?d.accept():d.dismiss());await page.goto('http://127.0.0.1:'+app.address().port);await page.getByRole('button',{name:'Work tools',exact:true}).click();await page.getByText('Exact approved message',{exact:true}).waitFor();assert.equal(approvals,0);await page.getByRole('button',{name:'Approve and execute · 1 credit'}).click();assert.equal(approvals,0);confirm=true;await page.getByRole('button',{name:'Approve and execute · 1 credit'}).click();await page.getByText('Provider response: HTTP 202 accepted; delivery not verified').waitFor();assert.equal(approvals,1);
-    await page.getByLabel('Public website URL').fill('https://example.org/');await page.getByRole('button',{name:'Open · 2 credits'}).click();await page.getByRole('heading',{name:'Public work fixture'}).waitFor();assert.equal(opened,1);await page.getByRole('button',{name:'Close session'}).click();await page.getByLabel('Public website URL').waitFor();assert.equal(closed,1);assert.deepEqual(errors,[]);
+    await page.getByLabel('Public website URL').fill('https://example.org/');await page.getByRole('button',{name:'Open · 2 credits'}).click();await page.getByRole('heading',{name:'Public work fixture'}).waitFor();assert.equal(opened,1);await page.getByRole('button',{name:'Close session'}).click();await page.getByLabel('Public website URL').waitFor();assert.equal(closed,1);
+    await page.getByRole('button',{name:'Start private sign-in · 2 credits'}).click();const password=page.getByLabel('Private field: Password');await password.fill('fixture-password-only');assert.equal(await password.getAttribute('type'),'password');await page.getByRole('button',{name:'Type privately · 1 credit'}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="Private field: Password"]')?.value==='');assert.equal(privateSteps,1);
+    await page.getByRole('button',{name:'Submit sign-in · 1 credit'}).click();await page.getByRole('heading',{name:'https://example.org/dashboard'}).waitFor();assert.equal(privateSteps,2);assert.equal(shared,0);await page.getByRole('button',{name:'Finish sign-in & review page for Bob · 1 credit'}).click();await page.getByText('Review the exact text Bob will receive').waitFor();assert.equal(shared,0);
+    await page.getByLabel('Authenticated browser task').fill('Read report');confirm=false;await page.getByRole('button',{name:'Share reviewed text & ask Bob'}).click();assert.equal(shared,0);confirm=true;await page.getByRole('button',{name:'Share reviewed text & ask Bob'}).click();await page.getByRole('button',{name:"Check Bob's result"}).waitFor();assert.equal(shared,1);await page.getByRole('button',{name:'Close & clear session'}).click();await page.getByLabel('Approved sign-in site').waitFor();assert.equal(authClosed,1);assert.deepEqual(errors,[]);
   }finally{await browser?.close();await new Promise(r=>app.close(r));}
 });
 
@@ -151,4 +160,3 @@ test('member action broker rejects hidden publish, identity and organization fie
   assert.equal(privateDraftId('a',valid.jobId),privateDraftId('a',valid.jobId));
   assert.notEqual(privateDraftId('a',valid.jobId),privateDraftId('b',valid.jobId));
 });
-
