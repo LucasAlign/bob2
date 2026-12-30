@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mintAssertion, personID } from './auth.mjs';
+import { MONTHLY_SEAT_CREDITS } from './economics.mjs';
 
 const DAY=86400000;
 const integer=n=>Number.isSafeInteger(n);
@@ -18,9 +19,10 @@ export function monthlySubscriptionCents(paidAdditionalSeats){
  * person allowlist, browser-supplied quantity or invented subscription is
  * never sufficient. The shared per-seat limit comes from trusted policy. */
 export function validateRoster(roster,now=Date.now()){
+  const creditsPerSeat=roster?.creditsPerSeat??MONTHLY_SEAT_CREDITS;
   if(roster?.version!==2||!integer(roster.verifiedAt)||!integer(roster.expiresAt)||
     roster.verifiedAt>now||roster.expiresAt<=now||roster.expiresAt>roster.verifiedAt+DAY||
-    !integer(roster.creditsPerSeat)||roster.creditsPerSeat<1||roster.creditsPerSeat>1000000000||
+    !integer(creditsPerSeat)||creditsPerSeat<1||creditsPerSeat>MONTHLY_SEAT_CREDITS||
     !Array.isArray(roster.subscriptions)||roster.subscriptions.length>MAX_SEATS)
     throw Error('The version 2 verified paid-seat roster is missing, expired or invalid. No grants were renewed.');
   const rows=new Map(),subscriptions=[],references=new Set();
@@ -47,14 +49,14 @@ export function validateRoster(roster,now=Date.now()){
         throw Error('Invalid, duplicate or unpaid seat assignment.');
       numbers.add(seat);persons.add(person);
       seats.push({seatNumber:seat,personId:person});
-      if(sub.active)rows.set(person,{active:true,periodStart:sub.periodStart,periodEnd:sub.periodEnd,creditLimit:roster.creditsPerSeat,
+      if(sub.active)rows.set(person,{active:true,periodStart:sub.periodStart,periodEnd:sub.periodEnd,creditLimit:creditsPerSeat,
         validUntil:Math.min(roster.expiresAt,sub.periodEnd)});
     }
     subscriptions.push({subscriptionRef:sub.subscriptionRef,active:sub.active,periodStart:sub.periodStart,periodEnd:sub.periodEnd,
       paidAdditionalSeats:sub.paidAdditionalSeats,seats:seats.sort((a,b)=>a.seatNumber-b.seatNumber)});
   }
   subscriptions.sort((a,b)=>a.subscriptionRef<b.subscriptionRef?-1:a.subscriptionRef>b.subscriptionRef?1:0);
-  return {rows,subscriptions,canonical:JSON.stringify({version:2,expiresAt:roster.expiresAt,creditsPerSeat:roster.creditsPerSeat,subscriptions}),
+  return {rows,subscriptions,canonical:JSON.stringify({version:2,expiresAt:roster.expiresAt,creditsPerSeat,subscriptions}),
     summary:{verified:rows.size,activeSubscriptions,purchasedSeats,assignedSeats:rows.size,unassignedSeats:purchasedSeats-rows.size,monthlyCents,currency:SBRA_SEAT_PLAN.currency}};
 }
 

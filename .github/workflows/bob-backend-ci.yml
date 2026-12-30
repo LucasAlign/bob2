@@ -8,6 +8,7 @@ on:
       - 'test/backend*.mjs'
       - 'test/collab-ui.test.mjs'
       - 'test/subscription-sync.test.mjs'
+      - 'test/model-router.test.mjs'
       - 'test/postgres.integration.test.mjs'
       - 'test/browser-inspector.test.mjs'
       - '.github/workflows/bob-backend-ci.yml'
@@ -26,7 +27,7 @@ jobs:
         with:
           node-version: 24
       - name: Standalone API, security, subscription and recovery tests
-        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs
+        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs test/model-router.test.mjs
       - name: Container build
         run: docker build -f backend/Dockerfile -t bob-standalone-ci .
   member-browser:

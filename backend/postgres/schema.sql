@@ -9,7 +9,7 @@ CREATE SCHEMA IF NOT EXISTS bob;
 REVOKE ALL ON SCHEMA bob FROM PUBLIC;
 GRANT USAGE ON SCHEMA bob TO bob_api,bob_worker;
 CREATE TABLE IF NOT EXISTS bob.schema_version(version integer PRIMARY KEY);
-INSERT INTO bob.schema_version VALUES(1) ON CONFLICT DO NOTHING;
+INSERT INTO bob.schema_version VALUES(2) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS bob.policy(
   id integer PRIMARY KEY CHECK(id=1), enabled boolean NOT NULL DEFAULT false,
   chat_credits integer NOT NULL CHECK(chat_credits BETWEEN 1 AND 10000),
@@ -33,8 +33,21 @@ CREATE TABLE IF NOT EXISTS bob.entitlements(
 );
 CREATE TABLE IF NOT EXISTS bob.usage(
   owner text NOT NULL REFERENCES bob.owners(owner), period_start bigint NOT NULL,
-  used integer NOT NULL DEFAULT 0 CHECK(used>=0), reserved integer NOT NULL DEFAULT 0 CHECK(reserved>=0), PRIMARY KEY(owner,period_start)
+  used integer NOT NULL DEFAULT 0 CHECK(used>=0), reserved integer NOT NULL DEFAULT 0 CHECK(reserved>=0),
+  committed_micros bigint NOT NULL DEFAULT 0 CHECK(committed_micros>=0), PRIMARY KEY(owner,period_start)
 );
+-- Additive upgrade for pre-enrollment v1 databases. Never silently zero an
+-- occupied pilot's historical spend; see the migration runbook.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='bob' AND table_name='usage' AND column_name='committed_micros') THEN
+    PERFORM set_config('row_security','off',true);
+    IF EXISTS(SELECT 1 FROM bob.usage WHERE used>0 OR reserved>0) THEN
+      RAISE EXCEPTION 'Existing paid usage requires audited cost-ledger migration before enabling v2';
+    END IF;
+    PERFORM set_config('row_security','on',true);
+  END IF;
+END $$;
+ALTER TABLE bob.usage ADD COLUMN IF NOT EXISTS committed_micros bigint NOT NULL DEFAULT 0 CHECK(committed_micros>=0);
 CREATE TABLE IF NOT EXISTS bob.agents(
   owner text NOT NULL REFERENCES bob.owners(owner), id text NOT NULL, name text NOT NULL, instructions text NOT NULL, enabled boolean NOT NULL,
   created bigint NOT NULL, PRIMARY KEY(owner,id)

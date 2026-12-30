@@ -60,10 +60,11 @@ export function mountBob(root,{base="/api/bob"}={}) {
   function renderUsage(){
     const u=state.me?.usage;
     if(!u){usageWrap.replaceChildren(node("span",{},"Checking access…"));return;}
-    const pct=u.creditLimit?Math.min(100,Math.round((u.used+u.reserved)*100/u.creditLimit)):0;
+    const pct=u.creditLimit?Math.min(100,Math.round((u.creditLimit-u.remaining)*100/u.creditLimit)):0;
     usageWrap.replaceChildren(node("div",{class:"bw-usage-line"},node("span",{},eligible()?"Your work credits":"Paid seat required"),node("strong",{},u.remaining+" / "+u.creditLimit)),
       node("progress",{max:100,value:pct,"aria-label":"Credits used or reserved"}),
-      node("small",{},u.reserved?u.reserved+" reserved · resets "+formatTime(u.periodEnd):"Used "+u.used+" · resets "+formatTime(u.periodEnd)));
+      node("small",{},u.reserved?u.reserved+" reserved · resets "+formatTime(u.periodEnd):"Used "+u.used+" · resets "+formatTime(u.periodEnd)),
+      u.budgetLimited?node("small",{},"Remaining credits are limited by this seat's compute budget."):null);
   }
   const tabItems=[["chat","Conversations"],["agents","Workforce"],["routines","Routines"],["jobs","Activity"]];
   function renderNav(){
@@ -113,8 +114,9 @@ export function mountBob(root,{base="/api/bob"}={}) {
     const u=state.me?.usage;
     const needed=state.me?.costs?.[state.mode]??(state.mode==="delegate"?6:["research","browse"].includes(state.mode)?5:1);
     const blocked=busy||!!activeJob()||!canWork()||(u?.remaining??0)<needed;
-    send.disabled=blocked||!editor.value.trim();send.textContent=state.mode==="research"?"Research · "+needed+" credits":state.mode==="browse"?"Inspect · "+needed+" credits":"Send";
-    if(costLabel?.isConnected)costLabel.textContent=activeJob()?"Bob is working on this conversation.":!canWork()?"New work is unavailable.":(u?.remaining??0)<needed?"This mode needs "+needed+" credits; "+(u?.remaining??0)+" remain.":state.mode==="delegate"?"Reserves up to "+needed+" credits; unused credits are released.":state.mode==="research"?"Public web research: "+needed+" credits.":state.mode==="browse"?"Read-only public HTML inspection: "+needed+" credits. HTTPS URL on the first line, task on following lines.":needed+" credit"+(needed===1?"":"s")+" per chat.";
+    const variable=!!state.me?.variableCredits;
+    send.disabled=blocked||!editor.value.trim();send.textContent=state.mode==="research"?"Research · "+(variable?"from ":"")+needed+" credits":state.mode==="browse"?"Inspect · "+(variable?"from ":"")+needed+" credits":"Send";
+    if(costLabel?.isConnected)costLabel.textContent=activeJob()?"Bob is working on this conversation.":!canWork()?"New work is unavailable.":(u?.remaining??0)<needed?"This mode needs at least "+needed+" credits; "+(u?.remaining??0)+" remain.":variable?(state.mode==="browse"?"HTTPS URL first. ":"")+"From "+needed+" credit"+(needed===1?"":"s")+". Bob matches model power to the task; longer or more complex work can use more. Stops at your monthly cap.":state.mode==="delegate"?"Reserves up to "+needed+" credits; unused credits are released.":state.mode==="research"?"Public web research: "+needed+" credits.":state.mode==="browse"?"Read-only public HTML inspection: "+needed+" credits. HTTPS URL on the first line, task on following lines.":needed+" credit"+(needed===1?"":"s")+" per chat.";
     modeSelect.disabled=busy||!!activeJob()||selectedThread()?.agent!=="bob";
     editor.disabled=!canWork()||!!activeJob();
   }

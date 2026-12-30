@@ -104,7 +104,7 @@ The member workspace, attachments, public research, subscription sync, and opera
 
 ## SBRA paid seat policy
 
-A $29 monthly subscription includes one assigned seat; each additional paid seat costs $10/month. Every assigned paid seat receives an equal independent work-credit allowance, configured by the verified billing authority. Unassigned seats and unpaid community memberships confer no compute access. The v2 paid-seat roster checks purchased quantity, canonical assignments, stable billing periods and same-period reassignment locks. See the [seat reconciliation runbook](subscription-runbook.md). Actual billing/checkout is not connected yet.
+A $29 monthly subscription includes one assigned seat; each additional paid seat costs $10/month. Every assigned paid seat receives 300 independent monthly work credits by default (a lower equal pilot limit is configurable by the verified billing authority). Production PostgreSQL automatically matches model power and budgets up to $3 of conservative compute commitments per seat. See [automatic power matching](power-matching.md). Unassigned seats and unpaid community memberships confer no compute access. The v2 paid-seat roster checks purchased quantity, canonical assignments, stable billing periods and same-period reassignment locks. See the [seat reconciliation runbook](subscription-runbook.md). Actual billing/checkout is not connected yet.
 
 ## Production-candidate runtime
 

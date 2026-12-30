@@ -1,7 +1,7 @@
 import { pgPool } from './pool.mjs';
 import { pgBobEngine,verifyPgRole } from './engine.mjs';
 import { createBobService } from '../server.mjs';
-import { createModel } from '../model.mjs';
+import { createPowerMatchedModel } from '../model-router.mjs';
 import { createBrowserClient } from '../browser-client.mjs';
 
 const role=process.env.BOB_PROCESS_ROLE;
@@ -17,7 +17,7 @@ if(role==='api'){
   const port=Number(process.env.BOB_BACKEND_PORT??3220),host=process.env.BOB_BACKEND_HOST??'127.0.0.1';
   service.server.listen(port,host,()=>console.log('Bob PostgreSQL API ready on '+host+':'+port));
 }else{
-  engine=pgBobEngine({worker:db,model:createModel(),browser:createBrowserClient(),concurrency:Number(process.env.BOB_WORKER_CONCURRENCY??2)});
+  engine=pgBobEngine({worker:db,model:createPowerMatchedModel(),browser:createBrowserClient(),concurrency:Number(process.env.BOB_WORKER_CONCURRENCY??2)});
   await engine.tick();interval=setInterval(()=>engine.tick().catch(e=>console.error('Bob worker tick failed:',e.code??e.name)),1000);
   console.log('Bob PostgreSQL worker started.');
 }

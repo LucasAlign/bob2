@@ -37,7 +37,7 @@ test('verifies paid seat quantity, canonical member assignment and rejects a leg
     [sub('company'),sub('company')],
   ])assert.throws(()=>validateRoster(roster(NOW,subscriptions),NOW),/duplicate|unpaid|exceed/);
   assert.throws(()=>validateRoster({version:1,verifiedAt:NOW,expiresAt:NOW+3600000,subscribers:[]},NOW),/version 2/);
-  assert.throws(()=>validateRoster(roster(NOW,[],0),NOW),/invalid/);
+  assert.throws(()=>validateRoster(roster(NOW,[],0),NOW),/invalid/);assert.throws(()=>validateRoster(roster(NOW,[],301),NOW),/invalid/);const standard=roster(NOW);delete standard.creditsPerSeat;assert.equal(validateRoster(standard,NOW).rows.get('person-a').creditLimit,300);
   const canceled=validateRoster(roster(NOW,[sub('canceled',2,[seat(1,'a')],{active:false})]),NOW);
   assert.equal(canceled.rows.size,0);assert.equal(canceled.summary.monthlyCents,0);
 });
@@ -54,7 +54,7 @@ test('verified paid-seat roster sync persists revisions, retries delivery, rejec
     assert.equal((await sync.sync(initial)).delivered,1);
     assert.deepEqual(deliveries[0],deliveries[1]);
     assert.equal((await sync.sync(initial)).delivered,0);
-    await assert.rejects(()=>sync.sync({...initial,creditsPerSeat:999}),/stale|modified/);
+    await assert.rejects(()=>sync.sync({...initial,creditsPerSeat:101}),/stale|modified/);
     // Same assigned person, but an altered paid quantity is also a modified source.
     await assert.rejects(()=>sync.sync(roster(now,[sub('verified-paid-record',1)])),/stale|modified/);
     now+=1000;

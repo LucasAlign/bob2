@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { pgBobEngine,verifyPgRole } from '../backend/postgres/engine.mjs';
 import { createBobService } from '../backend/server.mjs';
 import { ownerKey,mintAssertion } from '../backend/auth.mjs';
+import { createPowerMatchedModel } from '../backend/model-router.mjs';
 
 const url=process.env.BOB_TEST_POSTGRES_URL;
 const owner=person=>ownerKey({tenant:'sbra',sub:person});
@@ -14,7 +15,7 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
   const target=new URL(url);assert.ok(['127.0.0.1','localhost'].includes(target.hostname));assert.equal(target.pathname,'/bob_test');
   const {pgPool}=await import('../backend/postgres/pool.mjs');
   const admin=pgPool(url,{allowLocalInsecure:true,max:1});
-  let apiPool,apiPool2,workerPool,workerPool2,api,api2,w1,w2,service;
+  let apiPool,apiPool2,workerPool,workerPool2,api,api2,w1,w2,w3,service;
   let clock=Date.now(),calls=[],releaseLate;
   const controlled={configured:true,webResearch:true,async run(input){
     calls.push(input);
@@ -91,6 +92,36 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
     assert.deepEqual([(await api.detailJob(owner('budget-a'),aj.id)).status,(await api.detailJob(owner('budget-b'),zj.id)).status].sort(),['completed','failed']);
     assert.equal((await api.usage(owner('budget-a'))).reserved+(await api.usage(owner('budget-b'))).reserved,0);
     assert.equal(Number((await admin.unsafe('SELECT active_jobs FROM bob.capacity'))[0].active_jobs),0);
-  }finally{releaseLate?.();await Promise.allSettled([w1?.close(),w2?.close()]);if(service)await service.close();await Promise.allSettled([apiPool?.end(),apiPool2?.end(),workerPool?.end(),workerPool2?.end(),admin.end()]);}
+    // Launch economics: actual matched adapter, controlled HTTP provider,
+    // variable credits, no unbudgeted calls, separate monthly commitment
+    // ledger, and conservative reconciliation of provider usage outliers.
+    await admin.unsafe('UPDATE bob.policy SET call_micros=10000,research_micros=50000,daily_cap_micros=5000000 WHERE id=1');
+    const sent=[];let reportOverrun=false;
+    const routed=createPowerMatchedModel({key:'test-only',fetcher:async(_url,init)=>{
+      sent.push(JSON.parse(init.body));return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Controlled matched response'}]}],usage:{input_tokens:reportOverrun?200000:100,output_tokens:40}}));
+    }});
+    w3=pgBobEngine({worker:workerPool,model:routed,clock:()=>clock,leaseMs:2000});await w3.tick();
+    const match=owner('matched'),limited=owner('limited'),outlier=owner('outlier');
+    await api.syncEntitlement(match,{tenant:'sbra',person:'matched',body:{...initial,creditLimit:300}});
+    await api.syncEntitlement(limited,{tenant:'sbra',person:'limited',body:{...initial,creditLimit:1}});
+    await api.syncEntitlement(outlier,{tenant:'sbra',person:'outlier',body:{...initial,creditLimit:5}});
+    await assert.rejects(()=>api.syncEntitlement(owner('invalid'),{tenant:'sbra',person:'invalid',body:{...initial,creditLimit:301}}),{code:'INVALID_ENTITLEMENT'});
+    const mt=await api.createConversation(match,{}),it=await api.createConversation(limited,{}),ot=await api.createConversation(outlier,{});
+    const light=await api.enqueue(match,mt.id,{text:'Hello!',key:'matched-light'});await w3.tick();await w3.waitForIdle();
+    assert.equal((await api.detailJob(match,light.id)).status,'completed');assert.equal(sent.at(-1).model,'gpt-6-luna');assert.equal((await api.usage(match)).used,1);
+    const deep=await api.enqueue(match,mt.id,{text:'Design a secure architecture and audit the database migration.',key:'matched-deep'});await w3.tick();await w3.waitForIdle();
+    const deepJob=await api.detailJob(match,deep.id);assert.equal(deepJob.status,'completed');assert.equal(sent.at(-1).model,'gpt-6.2-sol');assert.ok(deepJob.modelCalls[0].credits>1);
+    const matchedUsage=await api.usage(match);assert.equal(matchedUsage.used,1+deepJob.modelCalls[0].credits);assert.equal(matchedUsage.reserved,0);
+    const meterRow=(await admin.unsafe('SELECT committed_micros FROM bob.usage WHERE owner=$1',[match]))[0];assert.ok(Number(meterRow.committed_micros)<=matchedUsage.used*10000);
+    const beforeLimited=sent.length,denied=await api.enqueue(limited,it.id,{text:'Design a secure architecture',key:'limited-deep'});await w3.tick();await w3.waitForIdle();
+    assert.equal((await api.detailJob(limited,denied.id)).status,'failed');assert.equal(sent.length,beforeLimited,'Do not call provider if matched cost exceeds remaining credits');assert.equal((await api.usage(limited)).used,0);assert.equal((await api.usage(limited)).reserved,0);
+    reportOverrun=true;
+    const odd=await api.enqueue(outlier,ot.id,{text:'Hello!',key:'reported-outlier'});await w3.tick();await w3.waitForIdle();
+    assert.equal((await api.detailJob(outlier,odd.id)).status,'completed');const limitedBySpend=await api.usage(outlier);assert.equal(limitedBySpend.used,1);assert.equal(limitedBySpend.remaining,0);assert.equal(limitedBySpend.budgetLimited,true);
+    const oddCommitted=Number((await admin.unsafe('SELECT committed_micros FROM bob.usage WHERE owner=$1',[outlier]))[0].committed_micros);assert.ok(oddCommitted>50000);
+    await api.deleteConversation(outlier,ot.id);assert.equal(Number((await admin.unsafe('SELECT committed_micros FROM bob.usage WHERE owner=$1',[outlier]))[0].committed_micros),oddCommitted);
+    const replacement=await api.createConversation(outlier,{});await assert.rejects(()=>api.enqueue(outlier,replacement.id,{text:'Hello',key:'outlier-blocked'}),{code:'QUOTA_EXCEEDED'});
+    assert.equal(Number((await admin.unsafe('SELECT active_jobs FROM bob.capacity'))[0].active_jobs),0);
+  }finally{releaseLate?.();await Promise.allSettled([w1?.close(),w2?.close(),w3?.close()]);if(service)await service.close();await Promise.allSettled([apiPool?.end(),apiPool2?.end(),workerPool?.end(),workerPool2?.end(),admin.end()]);}
 });
 
