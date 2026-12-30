@@ -13,7 +13,7 @@ const result=text=>({text,provider:'test',model:'bounded',usage:{input:12,output
 test('real PostgreSQL: restricted roles, two API replicas and workers, quota, lease fencing, budget and all work modes',{skip:!url,timeout:60000},async()=>{
   const target=new URL(url);assert.ok(['127.0.0.1','localhost'].includes(target.hostname));assert.equal(target.pathname,'/bob_test');
   const {pgPool}=await import('../backend/postgres/pool.mjs');
-  const admin=pgPool(url,{allowLocalInsecure:true,max:2});
+  const admin=pgPool(url,{allowLocalInsecure:true,max:1});
   let apiPool,apiPool2,workerPool,workerPool2,api,api2,w1,w2,service;
   let clock=Date.now(),calls=[],releaseLate;
   const controlled={configured:true,webResearch:true,async run(input){
