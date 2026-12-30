@@ -9,7 +9,7 @@ CREATE SCHEMA IF NOT EXISTS bob;
 REVOKE ALL ON SCHEMA bob FROM PUBLIC;
 GRANT USAGE ON SCHEMA bob TO bob_api,bob_worker;
 CREATE TABLE IF NOT EXISTS bob.schema_version(version integer PRIMARY KEY);
-INSERT INTO bob.schema_version VALUES(2) ON CONFLICT DO NOTHING;
+INSERT INTO bob.schema_version VALUES(3) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS bob.policy(
   id integer PRIMARY KEY CHECK(id=1), enabled boolean NOT NULL DEFAULT false,
   chat_credits integer NOT NULL CHECK(chat_credits BETWEEN 1 AND 10000),
@@ -65,13 +65,16 @@ CREATE TABLE IF NOT EXISTS bob.files(
   created bigint NOT NULL,PRIMARY KEY(owner,id),FOREIGN KEY(owner,conversation) REFERENCES bob.conversations(owner,id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS bob.jobs(
-  owner text NOT NULL,id text NOT NULL,conversation text NOT NULL,agent text NOT NULL,mode text NOT NULL CHECK(mode IN('chat','delegate','research','browse')),
+  owner text NOT NULL,id text NOT NULL,conversation text NOT NULL,agent text NOT NULL,mode text NOT NULL CHECK(mode IN('chat','delegate','research','browse','app_action','computer_plan')),
   request text NOT NULL,status text NOT NULL CHECK(status IN('queued','planning','running','synthesizing','completed','failed','canceled')),
   request_key text NOT NULL,fingerprint text NOT NULL,period_start bigint NOT NULL,reserved_remaining integer NOT NULL CHECK(reserved_remaining>=0),
   credits_per_call integer NOT NULL CHECK(credits_per_call>0),cost_floor_micros bigint NOT NULL CHECK(cost_floor_micros>0),
   created bigint NOT NULL,updated bigint NOT NULL,result text,error text,routine text,lease_token text,lease_until bigint,
   PRIMARY KEY(owner,id),UNIQUE(owner,request_key),FOREIGN KEY(owner,conversation) REFERENCES bob.conversations(owner,id) ON DELETE CASCADE
 );
+ALTER TABLE bob.jobs DROP CONSTRAINT IF EXISTS jobs_mode_check;
+ALTER TABLE bob.jobs ADD CONSTRAINT jobs_mode_check CHECK(mode IN('chat','delegate','research','browse','app_action','computer_plan'));
+CREATE TABLE IF NOT EXISTS bob.tool_calls(owner text NOT NULL REFERENCES bob.owners(owner), request_key text NOT NULL, fingerprint text NOT NULL, operation text NOT NULL, credits integer NOT NULL, committed_micros bigint NOT NULL, created bigint NOT NULL, PRIMARY KEY(owner,request_key));
 CREATE INDEX IF NOT EXISTS bob_jobs_queue ON bob.jobs(status,created);
 CREATE INDEX IF NOT EXISTS bob_jobs_lease ON bob.jobs(lease_until) WHERE lease_token IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS bob_one_turn ON bob.jobs(owner,conversation) WHERE status IN('queued','planning','running','synthesizing');
@@ -106,7 +109,7 @@ CREATE TABLE IF NOT EXISTS bob.routines(
 -- a query accidentally omits its application-level owner predicate. Worker
 -- access is explicit and only granted to the separate trusted process role.
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['owners','entitlements','usage','agents','memory','conversations','files','jobs','messages','steps','activity','model_calls','research_sources','routines'] LOOP
+  FOREACH t IN ARRAY ARRAY['owners','entitlements','usage','agents','memory','conversations','files','jobs','messages','steps','activity','model_calls','research_sources','routines','tool_calls'] LOOP
     EXECUTE format('ALTER TABLE bob.%I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('ALTER TABLE bob.%I FORCE ROW LEVEL SECURITY',t);
     EXECUTE format('DROP POLICY IF EXISTS api_owner ON bob.%I',t);
@@ -123,5 +126,35 @@ GRANT SELECT,UPDATE ON bob.capacity TO bob_api,bob_worker;
 GRANT SELECT ON bob.workers TO bob_api,bob_worker;
 GRANT INSERT,UPDATE,DELETE ON bob.workers TO bob_worker;
 GRANT SELECT,INSERT,UPDATE ON bob.budget TO bob_worker;
+-- API runtime has no direct budget-table privileges. The fixed capability
+-- debit functions as a narrow, owner-bound, transactional budget gateway.
+CREATE OR REPLACE FUNCTION bob.charge_tool(p_owner text,p_key text,p_digest text,p_op text,p_now bigint) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,bob AS $$
+DECLARE e bob.entitlements%ROWTYPE; u bob.usage%ROWTYPE; prior_call bob.tool_calls%ROWTYPE; p bob.policy%ROWTYPE; charge integer; micros bigint; daykey date; spent bigint;
+BEGIN
+  IF p_owner IS NULL OR p_owner IS DISTINCT FROM current_setting('bob.owner',true) OR p_key !~ '^[A-Za-z0-9._:-]{8,160}$' OR p_digest !~ '^[a-f0-9]{64}$' THEN RAISE EXCEPTION 'TOOL_SCOPE'; END IF;
+  charge:=CASE p_op WHEN 'computer.open' THEN 2 WHEN 'computer.step' THEN 1 WHEN 'computer.observe' THEN 1 WHEN 'actions.approve' THEN 1 WHEN 'calendar.upcoming' THEN 1 ELSE NULL END;
+  IF charge IS NULL THEN RAISE EXCEPTION 'TOOL_SCOPE'; END IF;
+  micros:=charge*10000; daykey:=(to_timestamp(p_now/1000.0) AT TIME ZONE 'UTC')::date;
+  PERFORM 1 FROM bob.owners WHERE owner=p_owner FOR UPDATE;
+  SELECT * INTO e FROM bob.entitlements WHERE owner=p_owner;
+  IF e.owner IS NULL OR NOT e.active OR e.valid_until<=p_now OR e.period_end<=p_now OR e.period_start>p_now OR e.credit_limit>300 THEN RAISE EXCEPTION 'TOOL_ENTITLEMENT'; END IF;
+  SELECT * INTO p FROM bob.policy WHERE id=1;
+  IF NOT p.enabled THEN RAISE EXCEPTION 'TOOL_PAUSED'; END IF;
+  SELECT * INTO prior_call FROM bob.tool_calls WHERE owner=p_owner AND request_key=p_key;
+  IF prior_call.owner IS NOT NULL THEN IF prior_call.fingerprint<>p_digest OR prior_call.operation<>p_op THEN RAISE EXCEPTION 'TOOL_CONFLICT'; END IF; RETURN -prior_call.credits; END IF;
+  SELECT * INTO u FROM bob.usage WHERE owner=p_owner AND period_start=e.period_start;
+  IF u.owner IS NULL OR u.used+u.reserved+charge>e.credit_limit OR u.committed_micros+micros>e.credit_limit::bigint*10000 THEN RAISE EXCEPTION 'TOOL_QUOTA'; END IF;
+  INSERT INTO bob.budget(day) VALUES(daykey) ON CONFLICT DO NOTHING;
+  SELECT committed_micros INTO spent FROM bob.budget WHERE day=daykey FOR UPDATE;
+  IF spent+micros>p.daily_cap_micros THEN RAISE EXCEPTION 'TOOL_BUDGET'; END IF;
+  UPDATE bob.budget SET committed_micros=committed_micros+micros WHERE day=daykey;
+  UPDATE bob.usage SET used=used+charge,committed_micros=committed_micros+micros WHERE owner=p_owner AND period_start=e.period_start;
+  INSERT INTO bob.tool_calls VALUES(p_owner,p_key,p_digest,p_op,charge,micros,p_now);
+  RETURN charge;
+END $$;
+REVOKE ALL ON FUNCTION bob.charge_tool(text,text,text,text,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bob.charge_tool(text,text,text,text,bigint) TO bob_api;
+REVOKE INSERT,UPDATE,DELETE ON bob.tool_calls FROM bob_api;
 COMMIT;
 

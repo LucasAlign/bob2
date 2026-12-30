@@ -3,6 +3,8 @@ import { pgBobEngine,verifyPgRole } from './engine.mjs';
 import { createBobService } from '../server.mjs';
 import { createPowerMatchedModel } from '../model-router.mjs';
 import { createBrowserClient } from '../browser-client.mjs';
+import { createToolClient } from '../workbench/transport.mjs';
+import { createWorkbench } from '../workbench/api.mjs';
 
 const role=process.env.BOB_PROCESS_ROLE;
 if(!['api','worker'].includes(role))throw Error('Set BOB_PROCESS_ROLE=api or worker. Run them separately.');
@@ -13,7 +15,8 @@ if(role==='api'){
   const publicKey=process.env.BOB_COLLAB_PUBLIC_KEY?.replace(/\\n/g,'\n');
   if(!publicKey)throw Error('Collab public signing key is required.');
   engine=pgBobEngine({api:db});
-  service=createBobService({engine,publicKey,tenants:(process.env.BOB_TENANTS??'sbra').split(',').map(x=>x.trim()).filter(Boolean),interval:0});
+  const workbench=createWorkbench({connector:createToolClient({url:process.env.BOB_CONNECTOR_URL,secret:process.env.BOB_CONNECTOR_SECRET}),computer:createToolClient({url:process.env.BOB_COMPUTER_URL,secret:process.env.BOB_COMPUTER_SECRET})});
+  service=createBobService({engine,workbench,publicKey,tenants:(process.env.BOB_TENANTS??'sbra').split(',').map(x=>x.trim()).filter(Boolean),interval:0});
   const port=Number(process.env.BOB_BACKEND_PORT??3220),host=process.env.BOB_BACKEND_HOST??'127.0.0.1';
   service.server.listen(port,host,()=>console.log('Bob PostgreSQL API ready on '+host+':'+port));
 }else{

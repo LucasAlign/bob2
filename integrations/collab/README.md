@@ -39,3 +39,7 @@ The Collab draft-store integration test is intended for Collab's disposable Post
 
 The separately deployed PostgreSQL API/worker runtime preserves the v1 API. See backend/postgres/README.md in Bob. When the backend reports browserConfigured, the Bob member workspace exposes a read-only public webpage inspection mode; the member explicitly supplies a public HTTPS URL and confirms. Only the page URL reaches the separate browser inspector, not member history, memory or files. No automatic form submissions, sign-ins, interactive controls or arbitrary tools are available.
 
+## Workbench pilot (schema v3)
+
+The distinct interactive browser and app action workspace appears only when `computerConfigured` or `appActionsConfigured` are reported by the standalone API. The exact app/account/payload must be reviewed and confirmed before executing. Install `app/api/bob/google/callback/route.ts` alongside the existing catchall proxy; register that fixed HTTPS redirect URI with the dedicated Bob Google OAuth client. The member must be signed in to Collab and the backend verifies their paid seat and owner-bound OAuth state. Never put OAuth client credentials in Collab. See Bob's `backend/workbench/README.md` for staging prerequisites, meter costs, and remaining connector work. Google Gmail send and Calendar list/create are implemented; Microsoft, Drive/Docs/Sheets and authenticated browser/desktop are planned, not enabled. Production remains gated on real OAuth consent and isolated browser security verification.
+

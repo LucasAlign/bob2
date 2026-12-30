@@ -11,6 +11,8 @@ on:
       - 'test/model-router.test.mjs'
       - 'test/postgres.integration.test.mjs'
       - 'test/browser-inspector.test.mjs'
+      - 'test/workbench.test.mjs'
+      - 'test/computer-use.test.mjs'
       - '.github/workflows/bob-backend-ci.yml'
   workflow_dispatch:
 
@@ -27,9 +29,10 @@ jobs:
         with:
           node-version: 24
       - name: Standalone API, security, subscription and recovery tests
-        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs test/model-router.test.mjs
+        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs test/model-router.test.mjs test/workbench.test.mjs
       - name: Container build
         run: docker build -f backend/Dockerfile -t bob-standalone-ci .
+      - run: docker build -f backend/workbench/Dockerfile -t bob-connector-ci .
   member-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -89,8 +92,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - name: Public browser isolation and signed request tests
-        run: node --test test/browser-inspector.test.mjs
+        run: node --test test/browser-inspector.test.mjs test/computer-use.test.mjs
       - name: Inspector image
         run: docker build -f backend/browser/Dockerfile -t bob-inspector-ci .
+      - run: docker build -f backend/workbench/Computer.Dockerfile -t bob-computer-ci .
 
 

@@ -1,0 +1,60 @@
+import { randomUUID } from 'node:crypto';
+import { fault } from '../auth.mjs';
+import { publicAddress } from '../browser/network.mjs';
+import { digest,strictId,validateProposalResult,validateComputerPlan } from './protocol.mjs';
+const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys.sort().join(',');
+const input=(v,keys)=>{if(!exact(v,keys))throw fault(400,'INVALID_TOOL_REQUEST','Invalid tool request.');return v;};
+const app=v=>{if(!['gmail','calendar'].includes(v))throw fault(400,'INVALID_APP','Unsupported app.');return v;};
+export function createWorkbench({connector={configured:false},computer={configured:false}}={}){
+  const flags={appActionsConfigured:connector.configured===true,computerConfigured:computer.configured===true};
+  async function dispatch({engine,owner,method,path,body={}}){
+    const call=(client,op,data={})=>{if(!client.configured)throw fault(503,'TOOL_UNAVAILABLE','This tool is not configured.');return client.call(owner,op,data);};
+    const entitled=async()=>{if(!(await engine.usage(owner)).active)throw fault(403,'ENTITLEMENT_REQUIRED','An active paid seat is required.');};
+    const charge=(op,key,data)=>engine.chargeTool(owner,{op,key,fingerprint:digest(data)});
+    if(method==='GET'&&path==='status')return {...flags,connections:flags.appActionsConfigured?(await call(connector,'status')).connections:[]};
+    if(method==='GET'&&path==='actions')return call(connector,'actions.list');
+    if(method!=='POST')throw fault(404,'UNKNOWN_TOOL','Unknown tool route.');
+    if(path==='google/disconnect'){input(body,['app']);return call(connector,'google.disconnect',{app:app(body.app)});}
+    if(path==='actions/cancel'){input(body,['id']);return call(connector,'actions.cancel',{id:strictId(body.id)});}
+    if(path==='computer/close'){input(body,['id']);return call(computer,'computer.close',{id:strictId(body.id)});}
+    await entitled();
+    if(path==='google/start'){input(body,['app']);return call(connector,'google.begin',{app:app(body.app)});}
+    if(path==='google/complete'){input(body,['state','code']);return call(connector,'google.complete',body);}
+    if(path==='actions/propose'){
+      input(body,['jobId']);const job=await engine.detailJob(owner,strictId(body.jobId));
+      if(job.status!=='completed'||job.mode!=='app_action')throw fault(409,'ACTION_UNAVAILABLE','Complete a Bob app action first.');
+      const action=validateProposalResult(job.result);if(action.kind==='needs_input')return action;
+      return call(connector,'actions.propose',{jobId:job.id,action});
+    }
+    if(path==='actions/approve'){
+      input(body,['id','digest','confirmed']);strictId(body.id);
+      if(body.confirmed!==true||typeof body.digest!=='string'||!/^[a-f0-9]{64}$/.test(body.digest))throw fault(400,'APPROVAL_REQUIRED','Review and approve the exact action.');
+      const proposal=(await call(connector,'actions.get',{id:body.id}));
+      if(proposal.digest!==body.digest||!['pending','completed'].includes(proposal.status))throw fault(409,'ACTION_NOT_PENDING','Action changed or is no longer pending.');
+      if(proposal.status==='completed')return proposal;
+      await charge('actions.approve','app-approve:'+body.id,body);return call(connector,'actions.approve',body);
+    }
+    if(path==='calendar/upcoming'){input(body,[]);if(!flags.appActionsConfigured)throw fault(503,'TOOL_UNAVAILABLE','Calendar is unavailable.');await charge('calendar.upcoming','calendar:'+randomUUID(),body);return call(connector,'calendar.upcoming');}
+    if(path.startsWith('computer/')&&!flags.computerConfigured)throw fault(503,'TOOL_UNAVAILABLE','Computer use is unavailable.');
+    if(path==='computer/open'){
+      input(body,['id','url']);strictId(body.id);try{publicAddress(body.url);}catch{throw fault(400,'INVALID_URL','Enter a named public HTTPS address.');}
+      const debit=await charge('computer.open','computer-open:'+body.id,body);return debit?.credits<0?call(computer,'computer.resume',{id:body.id}):call(computer,'computer.open',body);
+    }
+    if(path==='computer/observe'){input(body,['id']);strictId(body.id);await charge('computer.observe','computer-observe:'+randomUUID(),body);return call(computer,'computer.observe',body);}
+    if(path==='computer/step'){
+      input(body,['id','revision','action','confirmed']);strictId(body.id);strictId(body.revision);
+      if(body.confirmed!==true||validateComputerPlan(JSON.stringify(body.action)).kind==='finished')throw fault(400,'APPROVAL_REQUIRED','Confirm a valid exact step.');
+      await charge('computer.step','computer-step:'+body.revision,body);return call(computer,'computer.step',body);
+    }
+    if(path==='computer/plan'){
+      input(body,['id','goal']);strictId(body.id);if(typeof body.goal!=='string'||!body.goal.trim()||body.goal.length>500)throw fault(400,'INVALID_GOAL','Describe a computer task in 500 characters or less.');
+      await charge('computer.observe','computer-observe:'+randomUUID(),body);const view=await call(computer,'computer.observe',{id:body.id});
+      const task={sessionId:view.id,revision:view.revision,goal:body.goal,observation:{url:view.url.slice(0,500),title:view.title.slice(0,150),text:view.text.slice(0,600),controls:view.controls.slice(0,12).map(c=>({...c,label:c.label.slice(0,60)}))}};
+      const conversation=await engine.createConversation(owner,{title:'Computer task'});
+      const job=await engine.enqueue(owner,conversation.id,{mode:'computer_plan',text:JSON.stringify(task),key:randomUUID()});return {job,view};
+    }
+    throw fault(404,'UNKNOWN_TOOL','Unknown tool route.');
+  }
+  return {flags,dispatch};
+}
+

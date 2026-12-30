@@ -27,7 +27,7 @@ function cursor(url) {
   return value;
 }
 
-export function createBobService({db,engine:providedEngine,publicKey,model=createModel(),clock=Date.now,tenants=['sbra'],creditsPerCall=1,researchCredits=creditsPerCall*5,concurrency=2,interval=1000}={}) {
+export function createBobService({db,engine:providedEngine,workbench,publicKey,model=createModel(),clock=Date.now,tenants=['sbra'],creditsPerCall=1,researchCredits=creditsPerCall*5,concurrency=2,interval=1000}={}) {
   if(!db&&!providedEngine)throw new Error('A database or engine is required.');
   const authenticate=assertionVerifier(publicKey,{clock,tenants});
   const engine=providedEngine??bobEngine(db,{model,clock,creditsPerCall,researchCredits,concurrency});
@@ -47,8 +47,9 @@ export function createBobService({db,engine:providedEngine,publicKey,model=creat
         throw fault(404,'NOT_FOUND','Unknown internal API route.');
       }
       const identity=authenticate(req.headers.authorization),owner=ownerKey(identity);
+      if(segments[1]==='tools'&&workbench)return send(res,200,await workbench.dispatch({engine,owner,method,path:segments.slice(2).join('/'),body:method==='POST'?await body(req):{}}));
       if(segments.length===2){
-        if(segments[1]==='me'&&method==='GET')return send(res,200,engine.info?await engine.info(owner):{personId:identity.sub,tenant:identity.tenant,usage:await engine.usage(owner),assistant:(await engine.agents(owner)).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs});
+        if(segments[1]==='me'&&method==='GET')return send(res,200,{...(engine.info?await engine.info(owner):{personId:identity.sub,tenant:identity.tenant,usage:await engine.usage(owner),assistant:(await engine.agents(owner)).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs}),...workbench?.flags});
         if(segments[1]==='usage'&&method==='GET')return send(res,200,await engine.usage(owner));
         if(segments[1]==='agents'){
           if(method==='GET')return send(res,200,{agents:await engine.agents(owner)});
@@ -85,6 +86,7 @@ export function createBobService({db,engine:providedEngine,publicKey,model=creat
         if(method==='GET')return send(res,200,{messages:await engine.messages(owner,id,cursor(url))});
         if(method==='POST'){
           const input=await body(req);
+          if(input.mode==='computer_plan'||(input.mode==='app_action'&&!workbench?.flags.appActionsConfigured))throw fault(400,'INVALID_INPUT','Use a configured workbench action.');
           return send(res,202,await engine.enqueue(owner,id,{text:input.text,mode:input.mode,key:req.headers['idempotency-key']}));
         }
       }

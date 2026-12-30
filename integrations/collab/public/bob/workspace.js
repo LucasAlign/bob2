@@ -68,7 +68,8 @@ export function mountBob(root,{base="/api/bob"}={}) {
   }
   const tabItems=[["chat","Conversations"],["agents","Workforce"],["routines","Routines"],["jobs","Activity"]];
   function renderNav(){
-    tabs.replaceChildren(...tabItems.map(([key,label])=>node("button",{type:"button","aria-current":state.tab===key?"page":null,on:{click:()=>{state.tab=key;render();}}},label)));
+    const items=[...tabItems,...(state.me?.appActionsConfigured||state.me?.computerConfigured?[["tools","Work tools"]]:[])];
+    tabs.replaceChildren(...items.map(([key,label])=>node("button",{type:"button","aria-current":state.tab===key?"page":null,on:{click:()=>{state.tab=key;render();if(key==="tools")safe(loadTools)();}}},label)));
     sidebar.replaceChildren(node("div",{class:"bw-section-title"},node("h2",{},"Conversations"),button("+ New",safe(async()=>{await newThread("bob");}),"bw-secondary",!eligible())),
       ...(state.threads.length?state.threads.map(t=>node("button",{type:"button",class:"bw-thread "+(t.id===state.thread?"selected":""),on:{click:safe(()=>openThread(t.id))}},node("strong",{},t.title),node("small",{},nameOf(t.agent)+" · "+formatTime(t.updated)))):[node("p",{class:"bw-muted"},"Your conversations will appear here.")]));
   }
@@ -105,6 +106,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
     if(state.tab==="agents")renderAgents();
     else if(state.tab==="routines")renderRoutines();
     else if(state.tab==="jobs")renderJobs();
+    else if(state.tab==="tools")renderTools();
     else renderChat();
     renderActivity();
   }
@@ -159,6 +161,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
     editor=node("textarea",{rows:3,maxLength:4000,placeholder:"Ask "+nameOf(t.agent)+"…","aria-label":"Message",on:{input:()=>{state.draft=editor.value;state.sendKey=null;updateComposer();},keydown:e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!send.disabled){e.preventDefault();send.click();}}}});
     editor.value=state.draft;
     modeSelect=node("select",{"aria-label":"Work mode",on:{change:()=>{state.mode=modeSelect.value;state.sendKey=null;updateComposer();if(state.mode==="research")alert("Public research sends only this question to a web-enabled model. Do not enter confidential information.");else if(state.mode==="browse")alert("Enter a public HTTPS address on the first line and an optional task below. Bob inspects a read-only, script-disabled snapshot; no sign-in, clicking or submissions.");else alert();}}},option("chat","Chat"),option("delegate","Delegate to team"),state.me?.webResearch?option("research","Public web research"):null,state.me?.browserConfigured?option("browse","Inspect public webpage"):null);
+    if(state.me?.appActionsConfigured)modeSelect.append(option("app_action","Prepare app action"));
     if(t.agent!=="bob")state.mode="chat";
     modeSelect.value=state.mode;
     send=button("Send",safe(async()=>{
@@ -260,8 +263,47 @@ export function mountBob(root,{base="/api/bob"}={}) {
       ACTIVE.has(j.status)?button("Cancel job",safe(async()=>{state.job=await api("jobs/"+j.id+"/cancel",{method:"POST"});await refresh();renderActivity();updateComposer();}),"bw-secondary"):null,
       j.error?node("p",{class:"bw-error"},j.error):null,
       ...(j.steps||[]).map(s=>node("details",{class:"bw-step"},node("summary",{},s.name+" · "+nice(s.status)),node("p",{},s.assignment),s.result?node("p",{},s.result):null,s.error?node("p",{class:"bw-error"},s.error):null)),
-      j.status==="completed"&&j.result?button("Create private Collab draft",()=>reviewAction(j),"bw-secondary",!eligible()):null,
+      j.status==="completed"&&j.result&&j.mode==="app_action"?button("Review app action",safe(async()=>{const p=await tool("actions/propose",{jobId:j.id});if(p.kind==="needs_input"){alert(p.question);return;}state.tab="tools";await loadTools();render();}),"bw-primary",!eligible()):null,
+      j.status==="completed"&&j.result&&!['app_action','computer_plan'].includes(j.mode)?button("Create private Collab draft",()=>reviewAction(j),"bw-secondary",!eligible()):null,
       node("p",{class:"bw-muted"},(j.modelCalls||[]).reduce((s,c)=>s+c.credits,0)+" credits consumed"+(j.reservedCredits?" · "+j.reservedCredits+" reserved":""))):blank("No selected job","Agent assignments, progress, and credit usage will appear here."));
+  }
+  const tool=(path,data)=>api("tools/"+path,{method:"POST",data});
+  async function loadTools(){
+    state.tools=await api("tools/status");
+    state.proposals=state.tools.appActionsConfigured?(await api("tools/actions")).proposals:[];
+    if(state.tab==="tools")renderTools();
+  }
+  function renderTools(){
+    const parts=[node("h2",{},"Work tools"),node("p",{},"Connect your own accounts and review actions before Bob executes them."),button("Refresh connections",safe(loadTools),"bw-secondary")];
+    if(state.me?.appActionsConfigured){
+      const cards=["gmail","calendar"].map(app=>{
+        const label=app==="gmail"?"Gmail":"Google Calendar",connection=state.tools?.connections?.find(c=>c.app===app);
+        return node("article",{class:"bw-agent"},node("h3",{},label),node("p",{},connection?connection.email:"Not connected"),connection?button("Disconnect",safe(async()=>{if(confirm("Disconnect "+label+" and revoke Bob's access?")){await tool("google/disconnect",{app});await loadTools();}}),"bw-secondary"):button("Connect",safe(async()=>{const response=await tool("google/start",{app}),url=new URL(response.authorizationUrl);if(url.origin!=="https://accounts.google.com"||url.pathname!=="/o/oauth2/v2/auth")throw Error("Invalid authorization destination.");location.assign(url.href);}),"bw-primary",!eligible()),
+          app==="calendar"&&connection?button("View next 7 days · 1 credit",safe(async()=>{state.calendar=await tool("calendar/upcoming",{});renderTools();await refresh();}),"bw-secondary",!eligible()):null);
+      });
+      parts.push(node("h3",{},"Connected apps"),node("div",{class:"bw-agent-grid"},cards),node("p",{class:"bw-muted"},"Microsoft 365, Drive and other connectors are not enabled in this build. Collab private drafts are available from completed conversations."));
+      if(state.calendar)parts.push(node("h3",{},"Upcoming calendar events"),node("p",{},state.calendar.account),...state.calendar.events.map(e=>node("p",{},e.title+" — "+e.start)),!state.calendar.events.length?node("p",{},"No events in this window."):null);
+      parts.push(node("h3",{},"App actions"),node("p",{},"Use Prepare app action in a Bob conversation to draft an email or calendar event, then review it here."));
+      for(const p of state.proposals||[]){
+        const details=Object.entries(p.payload||{}).filter(([k])=>k!=="kind").map(([k,v])=>node("div",{},node("strong",{},nice(k)),node("pre",{class:"bw-action-text"},v)));
+        parts.push(node("article",{class:"bw-agent"},node("h3",{},p.payload.kind==="gmail.send"?"Send email":"Create calendar event"),node("p",{},"Account: "+p.account),status(nice(p.status),p.status==="completed"?"success":""),details,p.error?node("p",{class:"bw-error"},p.error):null,p.providerRef?node("small",{},"Provider confirmed: "+p.providerRef):null,p.status==="pending"?node("div",{class:"bw-row"},button("Approve and execute · 1 credit",safe(async()=>{if(!confirm("Execute this exact reviewed action using "+p.account+"?"))return;await tool("actions/approve",{id:p.id,digest:p.digest,confirmed:true});await loadTools();await refresh();}),"bw-primary",!eligible()),button("Cancel",safe(async()=>{await tool("actions/cancel",{id:p.id});await loadTools();}),"bw-secondary")):null));
+      }
+    }
+    if(state.me?.computerConfigured){
+      const v=state.computer,url=node("input",{placeholder:"https://example.com",maxLength:2048,"aria-label":"Public website URL"});
+      const step=async action=>{if(!confirm("Run this exact browser step? "+JSON.stringify(action)))return;state.computer=await tool("computer/step",{id:v.id,revision:v.revision,action,confirmed:true});state.computerPlan=null;renderTools();await refresh();};
+      parts.push(node("h3",{},"Interactive browser"),node("p",{},"Public, isolated HTTPS sites only. No logins, private pages, files, purchases, or form submissions to external services. Sessions expire after 10 minutes."));
+      if(!v)parts.push(node("div",{class:"bw-row"},url,button("Open · 2 credits",safe(async()=>{state.computer=await tool("computer/open",{id:id(),url:url.value});renderTools();await refresh();}),"bw-primary",!eligible())));
+      else{
+        const goal=node("input",{placeholder:"What should Bob do next?",maxLength:500,"aria-label":"Computer task"});
+        parts.push(node("article",{class:"bw-agent"},node("h3",{},v.title||v.url),node("p",{},v.url),node("small",{},v.stepsRemaining+" steps remaining"),/^[A-Za-z0-9+/=]+$/.test(v.screenshot)&&v.screenshot.length<=1_000_000?node("img",{src:"data:image/jpeg;base64,"+v.screenshot,alt:"Current isolated browser screen",class:"bw-screen"}):null,
+          node("div",{class:"bw-row"},button("Refresh · 1 credit",safe(async()=>{state.computer=await tool("computer/observe",{id:v.id});state.computerPlan=null;renderTools();await refresh();}),"bw-secondary",!eligible()),button("Scroll down · 1 credit",safe(()=>step({kind:"scroll",amount:500})),"bw-secondary",!eligible()),button("Close session",safe(async()=>{await tool("computer/close",{id:v.id});state.computer=null;state.computerPlan=null;renderTools();}),"bw-secondary")),
+          node("div",{class:"bw-row"},goal,button("Ask Bob for next step",safe(async()=>{const result=await tool("computer/plan",{id:v.id,goal:goal.value});state.computer=result.view;state.computerPlan={jobId:result.job.id,revision:result.view.revision};renderTools();await refresh();}),"bw-primary",!eligible())),
+          state.computerPlan?node("div",{},button("Check Bob's proposed step",safe(async()=>{state.computerPlan.job=await api("jobs/"+state.computerPlan.jobId);renderTools();}),"bw-secondary"),state.computerPlan.job?node("div",{},status(nice(state.computerPlan.job.status)),node("pre",{class:"bw-action-text"},state.computerPlan.job.result||state.computerPlan.job.error||"Waiting for Bob"),state.computerPlan.job.status==="completed"&&state.computerPlan.revision===v.revision&&JSON.parse(state.computerPlan.job.result).kind!=="finished"?button("Approve Bob's step · 1 credit",safe(()=>step(JSON.parse(state.computerPlan.job.result))),"bw-primary",!eligible()):null):null):null,
+          node("h3",{},"Visible controls"),...v.controls.map(c=>node("div",{class:"bw-row"},node("span",{},c.label),c.fillable?button("Type text",safe(async()=>{const text=prompt("Enter public, non-sensitive text for "+c.label);if(text!==null)await step({kind:"fill",control:c.index,text});}),"bw-secondary",!eligible()):button("Click",safe(()=>step({kind:"click",control:c.index})),"bw-secondary",!eligible())))));
+      }
+    }
+    center.replaceChildren(...parts);
   }
   function reviewAction(job){
     state.tab="action";renderNav();

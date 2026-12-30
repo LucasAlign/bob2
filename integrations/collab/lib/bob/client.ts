@@ -41,6 +41,8 @@ function assertion(personId: string, service = false) {
 export function allowedMemberPath(method: string, segments: string[]): string | null {
   if (!segments.length || segments.length > 4 || segments.some(segment => !idPattern.test(segment) || segment === "." || segment === "..")) return null;
   const path = segments.join("/");
+  if (method === "GET" && /^(tools\/status|tools\/actions)$/.test(path)) return path;
+  if (method === "POST" && /^tools\/(google\/(start|complete|disconnect)|actions\/(propose|approve|cancel)|calendar\/upcoming|computer\/(open|observe|step|plan|close))$/.test(path)) return path;
   if (method === "GET" && /^(me|usage|agents|conversations|jobs|routines)$/.test(path)) return path;
   if (method === "POST" && /^(agents|conversations|routines)$/.test(path)) return path;
   if (method === "PATCH" && /^(agents|routines)\/[^/]+$/.test(path)) return path;

@@ -96,7 +96,7 @@ async function route(request: Request, context: RouteContext) {
     // entitlement. This route never creates or renews one from membership alone.
     if (!allowed) return error(404, "NOT_FOUND", "Unknown Bob member API route.");
     const acceptsStream = request.headers.get("accept") === "text/event-stream" && /\/events$/.test(allowed);
-    const bodyRequired = request.method === "PATCH" || (request.method === "POST" && !/\/(cancel|run)$/.test(allowed));
+    const bodyRequired = request.method === "PATCH" || (request.method === "POST" && (allowed.startsWith("tools/") || !/\/(cancel|run)$/.test(allowed)));
     let body: string | undefined;
     if (bodyRequired) {
       try { body = await readJsonBody(request); }
