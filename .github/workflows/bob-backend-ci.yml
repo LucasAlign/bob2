@@ -1,0 +1,45 @@
+name: Bob standalone API and member journey
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'integrations/collab/**'
+      - 'test/backend*.mjs'
+      - 'test/collab-ui.test.mjs'
+      - 'test/subscription-sync.test.mjs'
+      - '.github/workflows/bob-backend-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Standalone API, security, subscription and recovery tests
+        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs
+      - name: Container build
+        run: docker build -f backend/Dockerfile -t bob-standalone-ci .
+  member-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: node --test test/collab-ui.test.mjs
+
