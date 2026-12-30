@@ -68,7 +68,7 @@ export async function callBobForMember(personId: string, path: string, method: s
 }
 
 /** Call only from the paid-subscription source of truth or its scheduled lease
- * renewal worker. Active membership alone is NOT a paid entitlement.
+ * renewal worker after verifying the assigned paid seat and quantity. Active membership alone is NOT a paid entitlement.
  * Use durable monotonic revisions and stable monthly period boundaries. */
 export async function syncBobEntitlement(personId: string, entitlement: BobEntitlement) {
   if (!idPattern.test(personId)) throw new Error("Invalid canonical person ID.");

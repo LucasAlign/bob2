@@ -61,7 +61,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
     const u=state.me?.usage;
     if(!u){usageWrap.replaceChildren(node("span",{},"Checking access…"));return;}
     const pct=u.creditLimit?Math.min(100,Math.round((u.used+u.reserved)*100/u.creditLimit)):0;
-    usageWrap.replaceChildren(node("div",{class:"bw-usage-line"},node("span",{},eligible()?"Work credits":"Subscription required"),node("strong",{},u.remaining+" / "+u.creditLimit)),
+    usageWrap.replaceChildren(node("div",{class:"bw-usage-line"},node("span",{},eligible()?"Your work credits":"Paid seat required"),node("strong",{},u.remaining+" / "+u.creditLimit)),
       node("progress",{max:100,value:pct,"aria-label":"Credits used or reserved"}),
       node("small",{},u.reserved?u.reserved+" reserved · resets "+formatTime(u.periodEnd):"Used "+u.used+" · resets "+formatTime(u.periodEnd)));
   }
@@ -78,7 +78,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
     renderUsage();
   }
   async function newThread(agent,title="New conversation"){
-    if(!eligible())throw Error("An active SBRA subscription is required.");
+    if(!eligible())throw Error("An assigned paid SBRA seat is required.");
     const t=await api("conversations",{method:"POST",data:{agentId:agent,title}});
     state.threads=[t,...state.threads];await openThread(t.id);
   }
@@ -99,8 +99,8 @@ export function mountBob(root,{base="/api/bob"}={}) {
   function render(){
     if(disposed)return;
     renderUsage();renderNav();
-    if(!state.me){center.replaceChildren(blank("Getting Bob ready","Checking your Collab membership and subscription."));return;}
-    if(!eligible()&&state.threads.length===0){center.replaceChildren(blank("Bob is not activated for your account","Your SBRA subscription must be verified before you can start work."),button("Check access",safe(async()=>{await refresh();render();}),"bw-primary"));renderActivity();return;}
+    if(!state.me){center.replaceChildren(blank("Getting Bob ready","Checking your Collab membership and paid seat."));return;}
+    if(!eligible()&&state.threads.length===0){center.replaceChildren(blank("Bob is not activated for your account","A verified paid SBRA seat must be assigned to you. Ask your company administrator about seat access, then check again."),button("Check access",safe(async()=>{await refresh();render();}),"bw-primary"));renderActivity();return;}
     if(state.tab==="agents")renderAgents();
     else if(state.tab==="routines")renderRoutines();
     else if(state.tab==="jobs")renderJobs();
@@ -199,7 +199,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
       if(!confirm("Permanently delete this conversation, its files, jobs and linked routine? Used credits will not be restored."))return;
       await api("conversations/"+t.id,{method:"DELETE"});state.selection++;state.thread=null;state.job=null;state.messages=[];state.files=[];state.draft="";await refresh();render();
     }),"bw-secondary",!!activeJob()))),
-      chatLog,node("div",{class:"bw-composer"},!canWork()?node("p",{class:"bw-muted"},eligible()?"Bob is not connected to an AI provider yet.":"Your subscription is inactive. Previous work remains available."):null,
+      chatLog,node("div",{class:"bw-composer"},!canWork()?node("p",{class:"bw-muted"},eligible()?"Bob is not connected to an AI provider yet.":"Your paid seat is inactive. Previous work remains available."):null,
         fileList,editor,node("div",{class:"bw-compose-actions"},modeSelect,attach,button("Attach text",()=>attach.click(),"bw-secondary",!eligible()),node("span",{class:"bw-spacer"}),send),costLabel,directory,node("small",{class:"bw-muted"},"Text, Markdown, CSV, JSON · 24 KB total. Attached files are included in AI requests for this conversation.")));
     messageView();chatLog.scrollTop=chatLog.scrollHeight;renderFiles();updateComposer();
   }

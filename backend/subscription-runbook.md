@@ -1,34 +1,59 @@
-# Verified paid-subscription reconciliation
+# Verified SBRA paid-seat reconciliation
 
-No existing paid-billing ledger was identified in the Collab source. Active directory/community membership is **not** evidence of payment. An authorized SBRA billing operator or existing billing system must supply an explicitly verified full roster keyed by canonical Collab person IDs. Do not use a mock roster for real member access.
+## Subscription plan
 
-The included reconciliation worker runs on the trusted Collab/billing host, not on Bob and never in the browser. It takes a private JSON snapshot of the paid source (format below), a private SQLite delivery-state path and server-only BOB_BACKEND_URL / BOB_COLLAB_PRIVATE_KEY. Use a single worker and preserve the state database. Do not run multiple billing authorities or reset the state over existing grants. If the endpoint rejects a stale revision, pause and reconcile the authoritative revision rather than overriding it.
+| Monthly subscription | Included seats | Additional seats | Monthly subtotal |
+| --- | ---: | ---: | ---: |
+| Base | 1 | 0 | $29 |
+| Two people | 1 | 1 | $39 |
+| Five people | 1 | 4 | $69 |
+| Ten people | 1 | 9 | $119 |
 
-Example structure (timestamps and identities are placeholders; generate from the actual paid source):
+The plan is USD $29/month for one assigned seat, plus $10/month for each paid additional seat. Subtotals exclude taxes or other adjustments; the real billing authority determines actual payment, renewal, and cancellation. Every assigned paid seat receives the same independent monthly Bob work-credit allowance. There is no company-wide pooled usage and no credit transfer between members. The allowance amount is an explicit trusted operator setting, not a number inferred from the subscription price.
+
+A subscription can have unassigned paid seats; they confer no Bob access until assigned to canonical Collab people. No ordinary community/directory membership or flat person allowlist implies payment. A member may occupy at most one active seat across the roster. A seat number is stable within a subscription: seat 1 is included; seat 2 onward represents a paid additional seat. A seat cannot be reassigned to a different person in the same billing period, even after unassignment, downgrade or cancellation. This conservative policy prevents one purchased seat from minting successive independent monthly allowances. Reassignment is allowed at the next non-overlapping paid billing period. If mid-cycle transfer is needed later, build a transferable remaining-credit ledger rather than resetting usage.
+
+## Authoritative input
+
+No existing paid-billing ledger was identified in the Collab source. An authorized SBRA billing operator or existing billing system must supply an explicitly verified complete snapshot from actual paid subscriptions, paid additional quantities and seat assignments. Do not use a mock roster for real member access.
+
+The reconciliation worker runs on the trusted Collab/billing host, not on Bob and never in the browser. It takes a private JSON snapshot (format below), a private SQLite delivery-state path and server-only BOB_BACKEND_URL / BOB_COLLAB_PRIVATE_KEY. Use one worker and preserve and back up the private state database. Do not reset state over existing grants, as it stores both monotonic revisions and seat bindings. If the endpoint rejects a stale revision, pause and reconcile the authoritative revision rather than overriding it.
+
+Example structure (timestamps, IDs and credit amount are placeholders; generate from the actual verified paid source and approved policy):
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "verifiedAt": 1798632000000,
-  "expiresAt": 1798718400000,
-  "subscribers": [
+  "expiresAt": 1798635600000,
+  "creditsPerSeat": 100,
+  "subscriptions": [
     {
-      "personId": "canonical-person-id",
       "subscriptionRef": "verified-paid-subscription-reference",
       "active": true,
       "periodStart": 1796083200000,
       "periodEnd": 1798761600000,
-      "creditLimit": 100
+      "paidAdditionalSeats": 2,
+      "seats": [
+        { "seatNumber": 1, "personId": "canonical-person-a" },
+        { "seatNumber": 2, "personId": "canonical-person-b" }
+      ]
     }
   ]
 }
 ```
 
-A roster is a **complete** verified snapshot, not a partial delta. Missing previously active members are revoked. Leases can never extend past the roster freshness deadline or billing period; maximum freshness is 24h. Repeated snapshots preserve exact revisions and delivered updates. A newer verified snapshot with the same billing period changes the lease without resetting credits. Network failures stay in an outbox; retry with the same file and state. Revocations are attempted before grants. Expired or stale snapshots cannot renew access. Use trusted fresh snapshots every few hours, and immediate refresh at cancellation or cap change. The worker cannot fetch or verify payment by itself; the source of truth is the real verified paid roster.
+This example pays $49/month for three seats, two assigned and one unassigned. The example creditsPerSeat is illustrative, not a production allowance.
+
+The version 2 format replaces the old flat person roster. Version 1 is rejected. If there is prior pilot sync state, retain it and use a newly verified, strictly newer v2 snapshot; do not silently reset person revisions or usage. The worker creates the seat/subscription period tables on existing state. A trusted operator must backfill/verify original paid seat history before migration if pilot members had real prior access.
+
+A roster is a **complete** verified snapshot, not a partial delta. Missing previously active members, unassigned seats and canceled subscriptions are revoked. Leases cannot extend beyond roster freshness or paid period end (max freshness 24h). Repeated snapshots preserve revisions and delivered updates. Newer verified snapshots with the same period renew leases without resetting credits. Network failures stay in a durable outbox; retry with the same file and state. Revocations are attempted first; a failed revocation blocks all pending active grants and renewals until delivery succeeds. Expired or stale snapshots cannot renew access. Use trusted fresh snapshots every few hours and immediate refresh at cancellation, quantity, assignment or cap change.
+
+The sync result reports verified / assigned seats, purchased and unassigned seats, active subscriptions, nominal aggregate monthly cents in USD, delivery failures and blocked active updates. It does not charge customers, create subscriptions, verify payment itself, or grant any seat not present in the authoritative paid source.
 
 ```powershell
-node backend/subscription-sync.mjs <private-verified-roster.json> <private-sync-state.sqlite>
+node backend/subscription-sync.mjs <private-verified-seat-roster.json> <private-sync-state.sqlite>
 ```
 
-Do not put any roster, private PEM, billing reference or delivery database in git. If a provider billing webhook is later integrated directly, choose one authoritative writer, ensure monotonically increasing revisions and preserve existing billing-period boundaries.
+Never put a roster, private PEM, billing reference or delivery database in git. If a provider billing webhook is integrated directly, choose one authoritative writer, enforce these seat and period rules, and preserve monotonic revisions. The internal signed Bob entitlement endpoint is trusted; a billing integration must never bypass the paid-seat reconciliation policy.
 
