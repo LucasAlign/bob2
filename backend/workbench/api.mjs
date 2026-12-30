@@ -5,21 +5,25 @@ import { digest,strictId,validateProposalResult,validateComputerPlan } from './p
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys.sort().join(',');
 const input=(v,keys)=>{if(!exact(v,keys))throw fault(400,'INVALID_TOOL_REQUEST','Invalid tool request.');return v;};
 const app=v=>{if(!['gmail','calendar'].includes(v))throw fault(400,'INVALID_APP','Unsupported app.');return v;};
+const msApp=v=>{if(!['outlook','outlook_calendar'].includes(v))throw fault(400,'INVALID_APP','Unsupported app.');return v;};
 export function createWorkbench({connector={configured:false},computer={configured:false}}={}){
   const flags={appActionsConfigured:connector.configured===true,computerConfigured:computer.configured===true};
   async function dispatch({engine,owner,method,path,body={}}){
     const call=(client,op,data={})=>{if(!client.configured)throw fault(503,'TOOL_UNAVAILABLE','This tool is not configured.');return client.call(owner,op,data);};
     const entitled=async()=>{if(!(await engine.usage(owner)).active)throw fault(403,'ENTITLEMENT_REQUIRED','An active paid seat is required.');};
     const charge=(op,key,data)=>engine.chargeTool(owner,{op,key,fingerprint:digest(data)});
-    if(method==='GET'&&path==='status')return {...flags,connections:flags.appActionsConfigured?(await call(connector,'status')).connections:[]};
+    if(method==='GET'&&path==='status')return {...flags,...(flags.appActionsConfigured?await call(connector,'status'):{connections:[],availableApps:[]})};
     if(method==='GET'&&path==='actions')return call(connector,'actions.list');
     if(method!=='POST')throw fault(404,'UNKNOWN_TOOL','Unknown tool route.');
     if(path==='google/disconnect'){input(body,['app']);return call(connector,'google.disconnect',{app:app(body.app)});}
+    if(path==='microsoft/disconnect'){input(body,['app']);return call(connector,'microsoft.disconnect',{app:msApp(body.app)});}
     if(path==='actions/cancel'){input(body,['id']);return call(connector,'actions.cancel',{id:strictId(body.id)});}
     if(path==='computer/close'){input(body,['id']);return call(computer,'computer.close',{id:strictId(body.id)});}
     await entitled();
     if(path==='google/start'){input(body,['app']);return call(connector,'google.begin',{app:app(body.app)});}
     if(path==='google/complete'){input(body,['state','code']);return call(connector,'google.complete',body);}
+    if(path==='microsoft/start'){input(body,['app']);return call(connector,'microsoft.begin',{app:msApp(body.app)});}
+    if(path==='microsoft/complete'){input(body,['state','code']);return call(connector,'microsoft.complete',body);}
     if(path==='actions/propose'){
       input(body,['jobId']);const job=await engine.detailJob(owner,strictId(body.jobId));
       if(job.status!=='completed'||job.mode!=='app_action')throw fault(409,'ACTION_UNAVAILABLE','Complete a Bob app action first.');
@@ -30,11 +34,12 @@ export function createWorkbench({connector={configured:false},computer={configur
       input(body,['id','digest','confirmed']);strictId(body.id);
       if(body.confirmed!==true||typeof body.digest!=='string'||!/^[a-f0-9]{64}$/.test(body.digest))throw fault(400,'APPROVAL_REQUIRED','Review and approve the exact action.');
       const proposal=(await call(connector,'actions.get',{id:body.id}));
-      if(proposal.digest!==body.digest||!['pending','completed'].includes(proposal.status))throw fault(409,'ACTION_NOT_PENDING','Action changed or is no longer pending.');
-      if(proposal.status==='completed')return proposal;
+      if(proposal.digest!==body.digest||!['pending','completed','accepted'].includes(proposal.status))throw fault(409,'ACTION_NOT_PENDING','Action changed or is no longer pending.');
+      if(['completed','accepted'].includes(proposal.status))return proposal;
       await charge('actions.approve','app-approve:'+body.id,body);return call(connector,'actions.approve',body);
     }
     if(path==='calendar/upcoming'){input(body,[]);if(!flags.appActionsConfigured)throw fault(503,'TOOL_UNAVAILABLE','Calendar is unavailable.');await charge('calendar.upcoming','calendar:'+randomUUID(),body);return call(connector,'calendar.upcoming');}
+    if(path==='microsoft/calendar/upcoming'){input(body,[]);if(!flags.appActionsConfigured)throw fault(503,'TOOL_UNAVAILABLE','Calendar is unavailable.');await charge('calendar.upcoming','calendar:'+randomUUID(),{provider:'microsoft'});return call(connector,'outlook.calendar.upcoming');}
     if(path.startsWith('computer/')&&!flags.computerConfigured)throw fault(503,'TOOL_UNAVAILABLE','Computer use is unavailable.');
     if(path==='computer/open'){
       input(body,['id','url']);strictId(body.id);try{publicAddress(body.url);}catch{throw fault(400,'INVALID_URL','Enter a named public HTTPS address.');}

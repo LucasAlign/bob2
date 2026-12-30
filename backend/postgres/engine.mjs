@@ -272,7 +272,7 @@ export function pgBobEngine({api,worker,model,browser,clock=Date.now,concurrency
         result=await call(j,'chat',{instructions:modelSafety+' Respond directly to the member.',input:{assistant:await context(j,j.agent),conversation:await history(j),documents:await docs(j)},maxOutputTokens:1600},signal);
       }else if(j.mode==='app_action'){
         await stage(j,'running','preparing_app_action',{},signal);
-        result=JSON.stringify(validateProposalResult(await call(j,'app_action',{instructions:actionProposalPrompt(),input:{objective:j.request},maxOutputTokens:2000,json:true},signal)));
+        result=JSON.stringify(validateProposalResult(await call(j,'app_action',{instructions:actionProposalPrompt(),input:{objective:j.request,recentConversation:(await history(j)).slice(-5,-1).map(m=>({role:m.role,content:jsonBudget(m.content,1200)}))},maxOutputTokens:2000,json:true},signal)));
       }else if(j.mode==='computer_plan'){
         await stage(j,'running','planning_computer_step',{},signal);
         const task=JSON.parse(j.request);

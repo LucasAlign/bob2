@@ -134,6 +134,10 @@ export function mountBob(root,{base="/api/bob"}={}) {
   }
   function renderMessage(m){
     const body=node("div",{class:"bw-message-body"});
+    const job=state.jobs.find(j=>j.id===m.job);
+    if(m.role==="assistant"&&job?.mode==="app_action"&&job.status==="completed"){
+      try{const action=JSON.parse(m.content);if(action.kind==="needs_input")body.append(action.question);else{body.append(node("strong",{},"Prepared for review — not executed"),...Object.entries(action).map(([k,v])=>node("div",{},node("strong",{},nice(k)+": "),String(v))),button("Review app action",safe(async()=>{await tool("actions/propose",{jobId:job.id});state.tab="tools";await loadTools();render();}),"bw-primary",!eligible()));}return body;}catch{}
+    }
     const sources=(m.citations||[]).flatMap(c=>{try{const u=new URL(c.url);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password?[{...c,url:u.href}]:[];}catch{return [];}});
     let cursor=0;
     for(const c of [...sources].sort((a,b)=>a.start-b.start)){
@@ -276,17 +280,17 @@ export function mountBob(root,{base="/api/bob"}={}) {
   function renderTools(){
     const parts=[node("h2",{},"Work tools"),node("p",{},"Connect your own accounts and review actions before Bob executes them."),button("Refresh connections",safe(loadTools),"bw-secondary")];
     if(state.me?.appActionsConfigured){
-      const cards=["gmail","calendar"].map(app=>{
-        const label=app==="gmail"?"Gmail":"Google Calendar",connection=state.tools?.connections?.find(c=>c.app===app);
-        return node("article",{class:"bw-agent"},node("h3",{},label),node("p",{},connection?connection.email:"Not connected"),connection?button("Disconnect",safe(async()=>{if(confirm("Disconnect "+label+" and revoke Bob's access?")){await tool("google/disconnect",{app});await loadTools();}}),"bw-secondary"):button("Connect",safe(async()=>{const response=await tool("google/start",{app}),url=new URL(response.authorizationUrl);if(url.origin!=="https://accounts.google.com"||url.pathname!=="/o/oauth2/v2/auth")throw Error("Invalid authorization destination.");location.assign(url.href);}),"bw-primary",!eligible()),
-          app==="calendar"&&connection?button("View next 7 days · 1 credit",safe(async()=>{state.calendar=await tool("calendar/upcoming",{});renderTools();await refresh();}),"bw-secondary",!eligible()):null);
+      const cards=(state.tools?.availableApps||[]).map(app=>{
+        const label={gmail:"Gmail",calendar:"Google Calendar",outlook:"Microsoft Outlook",outlook_calendar:"Outlook Calendar"}[app],connection=state.tools?.connections?.find(c=>c.app===app),microsoft=app.startsWith("outlook"),provider=microsoft?"microsoft":"google";
+        return node("article",{class:"bw-agent"},node("h3",{},label),node("p",{},connection?connection.email:"Not connected"),connection?button("Disconnect",safe(async()=>{if(confirm("Disconnect "+label+" from Bob?")){const result=await tool(provider+"/disconnect",{app});await loadTools();if(!result.remoteRevoked)alert("Bob removed the local connection. To revoke the provider's consent as well, use your account's app permissions settings.");}}),"bw-secondary"):button("Connect",safe(async()=>{const response=await tool(provider+"/start",{app}),url=new URL(response.authorizationUrl);if(microsoft?(url.origin!=="https://login.microsoftonline.com"||url.pathname!=="/common/oauth2/v2.0/authorize"):(url.origin!=="https://accounts.google.com"||url.pathname!=="/o/oauth2/v2/auth"))throw Error("Invalid authorization destination.");location.assign(url.href);}),"bw-primary",!eligible()),
+          ["calendar","outlook_calendar"].includes(app)&&connection?button("View next 7 days · 1 credit",safe(async()=>{state.calendar=await tool(microsoft?"microsoft/calendar/upcoming":"calendar/upcoming",{});renderTools();await refresh();}),"bw-secondary",!eligible()):null);
       });
-      parts.push(node("h3",{},"Connected apps"),node("div",{class:"bw-agent-grid"},cards),node("p",{class:"bw-muted"},"Microsoft 365, Drive and other connectors are not enabled in this build. Collab private drafts are available from completed conversations."));
+      parts.push(node("h3",{},"Connected apps"),node("div",{class:"bw-agent-grid"},cards),node("p",{class:"bw-muted"},"Collab private drafts are available from completed conversations. Other apps will appear as their connectors are enabled."));
       if(state.calendar)parts.push(node("h3",{},"Upcoming calendar events"),node("p",{},state.calendar.account),...state.calendar.events.map(e=>node("p",{},e.title+" — "+e.start)),!state.calendar.events.length?node("p",{},"No events in this window."):null);
       parts.push(node("h3",{},"App actions"),node("p",{},"Use Prepare app action in a Bob conversation to draft an email or calendar event, then review it here."));
       for(const p of state.proposals||[]){
         const details=Object.entries(p.payload||{}).filter(([k])=>k!=="kind").map(([k,v])=>node("div",{},node("strong",{},nice(k)),node("pre",{class:"bw-action-text"},v)));
-        parts.push(node("article",{class:"bw-agent"},node("h3",{},p.payload.kind==="gmail.send"?"Send email":"Create calendar event"),node("p",{},"Account: "+p.account),status(nice(p.status),p.status==="completed"?"success":""),details,p.error?node("p",{class:"bw-error"},p.error):null,p.providerRef?node("small",{},"Provider confirmed: "+p.providerRef):null,p.status==="pending"?node("div",{class:"bw-row"},button("Approve and execute · 1 credit",safe(async()=>{if(!confirm("Execute this exact reviewed action using "+p.account+"?"))return;await tool("actions/approve",{id:p.id,digest:p.digest,confirmed:true});await loadTools();await refresh();}),"bw-primary",!eligible()),button("Cancel",safe(async()=>{await tool("actions/cancel",{id:p.id});await loadTools();}),"bw-secondary")):null));
+        parts.push(node("article",{class:"bw-agent"},node("h3",{},["gmail.send","outlook.send"].includes(p.payload.kind)?"Send email":"Create calendar event"),node("p",{},"App: "+nice(p.app)+" · Account: "+p.account),status(nice(p.status),["completed","accepted"].includes(p.status)?"success":""),details,p.error?node("p",{class:"bw-error"},p.error):null,p.providerRef?node("small",{},"Provider response: "+p.providerRef):null,p.status==="pending"?node("div",{class:"bw-row"},button("Approve and execute · 1 credit",safe(async()=>{if(!confirm("Execute this exact reviewed action using "+p.account+"?"))return;await tool("actions/approve",{id:p.id,digest:p.digest,confirmed:true});await loadTools();await refresh();}),"bw-primary",!eligible()),button("Cancel",safe(async()=>{await tool("actions/cancel",{id:p.id});await loadTools();}),"bw-secondary")):null));
       }
     }
     if(state.me?.computerConfigured){
@@ -337,7 +341,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
     finally{if(!disposed)timer=setTimeout(poll,1800);}
   }
   async function boot(){
-    try{await refresh();if(disposed)return;if(state.threads.length)await openThread(state.threads[0].id);else render();}catch(e){if(!disposed){alert(e.message);center.replaceChildren(blank("Bob is unavailable","Check your Collab sign-in or try again."),button("Retry",boot,"bw-primary"));}}
+    try{await refresh();if(disposed)return;if(state.threads.length)await openThread(state.threads[0].id);else render();const url=new URL(location.href),connection=url.searchParams.get("connection");if(connection&&state.me?.appActionsConfigured){url.searchParams.delete("connection");history.replaceState(null,"",url.href);state.tab="tools";await loadTools();render();alert(connection==="success"?"Account connection completed.":"Account connection could not be completed. Try connecting again.");}}catch(e){if(!disposed){alert(e.message);center.replaceChildren(blank("Bob is unavailable","Check your Collab sign-in or try again."),button("Retry",boot,"bw-primary"));}}
     if(!disposed){clearTimeout(timer);timer=setTimeout(poll,1800);}
   }
   render();boot();
