@@ -107,13 +107,14 @@ export function mountBob(root,{base="/api/bob"}={}) {
     else renderChat();
     renderActivity();
   }
-  let editor,send,modeSelect,chatLog,fileList;
+  let editor,send,modeSelect,chatLog,fileList,costLabel;
   function updateComposer(){
     if(!editor?.isConnected)return;
     const u=state.me?.usage;
     const needed=state.me?.costs?.[state.mode]??(state.mode==="delegate"?6:state.mode==="research"?5:1);
     const blocked=busy||!!activeJob()||!canWork()||(u?.remaining??0)<needed;
     send.disabled=blocked||!editor.value.trim();send.textContent=state.mode==="research"?"Research · "+needed+" credits":"Send";
+    if(costLabel?.isConnected)costLabel.textContent=activeJob()?"Bob is working on this conversation.":!canWork()?"New work is unavailable.":(u?.remaining??0)<needed?"This mode needs "+needed+" credits; "+(u?.remaining??0)+" remain.":state.mode==="delegate"?"Reserves up to "+needed+" credits; unused credits are released.":state.mode==="research"?"Public web research: "+needed+" credits.":needed+" credit"+(needed===1?"":"s")+" per chat.";
     modeSelect.disabled=busy||!!activeJob()||selectedThread()?.agent!=="bob";
     editor.disabled=!canWork()||!!activeJob();
   }
@@ -178,6 +179,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
       state.files=[...state.files,entry];renderFiles();
     })}});
     fileList=node("div",{class:"bw-files"});
+    costLabel=node("small",{class:"bw-muted",role:"status","aria-live":"polite"});
     const query=node("input",{placeholder:"Business name or service",maxLength:120,"aria-label":"Directory search"});
     const directory=node("details",{class:"bw-directory"},node("summary",{},"Attach SBRA directory excerpt"),node("div",{class:"bw-row"},query,button("Find & attach",safe(async()=>{
       if(!confirm("Attach matching listings from the first page of your authorized SBRA directory? This excerpt will be sent to the AI provider when you chat or delegate."))return;
@@ -194,7 +196,7 @@ export function mountBob(root,{base="/api/bob"}={}) {
       await api("conversations/"+t.id,{method:"DELETE"});state.selection++;state.thread=null;state.job=null;state.messages=[];state.files=[];state.draft="";await refresh();render();
     }),"bw-secondary",!!activeJob()))),
       chatLog,node("div",{class:"bw-composer"},!canWork()?node("p",{class:"bw-muted"},eligible()?"Bob is not connected to an AI provider yet.":"Your subscription is inactive. Previous work remains available."):null,
-        fileList,editor,node("div",{class:"bw-compose-actions"},modeSelect,attach,button("Attach text",()=>attach.click(),"bw-secondary",!eligible()),node("span",{class:"bw-spacer"}),send),directory,node("small",{class:"bw-muted"},"Text, Markdown, CSV, JSON · 24 KB total. Attached files are included in AI requests for this conversation.")));
+        fileList,editor,node("div",{class:"bw-compose-actions"},modeSelect,attach,button("Attach text",()=>attach.click(),"bw-secondary",!eligible()),node("span",{class:"bw-spacer"}),send),costLabel,directory,node("small",{class:"bw-muted"},"Text, Markdown, CSV, JSON · 24 KB total. Attached files are included in AI requests for this conversation.")));
     messageView();chatLog.scrollTop=chatLog.scrollHeight;renderFiles();updateComposer();
   }
   function renderAgents(){
