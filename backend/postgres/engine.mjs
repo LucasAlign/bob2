@@ -55,7 +55,7 @@ export function pgBobEngine({api,worker,model,browser,clock=Date.now,concurrency
   const stepsIn=(tx,j)=>q(tx,'SELECT id,agent,name,assignment,status,result,error FROM bob.steps WHERE owner=$1 AND job=$2 ORDER BY agent',[j.owner,j.id]);
   async function detailIn(tx,owner,id){const j=await requireJob(tx,owner,id);return {...jobView(j),steps:await stepsIn(tx,j),modelCalls:await q(tx,'SELECT stage,credits,provider,model,input_tokens,output_tokens,status,created FROM bob.model_calls WHERE owner=$1 AND job=$2 ORDER BY created,id',[owner,id])};}
   const detailJob=(owner,id)=>read(owner,tx=>detailIn(tx,owner,id));
-  const emit=(tx,j,event,detail={})=>q(tx,'INSERT INTO bob.activity(owner,job,event,detail,created) VALUES($1,$2,$3,$4::jsonb,$5)',[j.owner,j.id,event,json(detail),now()]);
+  const emit=(tx,j,event,detail={})=>q(tx,'INSERT INTO bob.activity(owner,job,event,detail,created) VALUES($1,$2,$3,$4::jsonb,$5)',[j.owner,j.id,event,tx.json(detail),now()]);
   async function finish(tx,j,status,{result=null,error=null,token=null}={}){
     const current=await requireJob(tx,j.owner,j.id);
     if(!ACTIVE.has(current.status)||(token!==null&&(current.lease_token!==token||current.lease_until<=now())))return false;
@@ -220,7 +220,7 @@ export function pgBobEngine({api,worker,model,browser,clock=Date.now,concurrency
         if(s==='research'){
           const cs=(Array.isArray(response.citations)?response.citations:[]).slice(0,40).flatMap(c=>{try{const url=new URL(c.url);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?[{url:url.href,title:capped(c.title,220),start:Number.isSafeInteger(c.start)?c.start:null,end:Number.isSafeInteger(c.end)?c.end:null}]:[];}catch{return [];}});
           if(!cs.length)throw fault(502,'NO_RESEARCH_SOURCES','Research returned no usable sources.');
-          await q(tx,'INSERT INTO bob.research_sources VALUES($1,$2,$3::jsonb)',[j.owner,j.id,json(cs)]);
+          await q(tx,'INSERT INTO bob.research_sources VALUES($1,$2,$3::jsonb)',[j.owner,j.id,tx.json(cs)]);
         }
         await q(tx,"UPDATE bob.model_calls SET provider=$1,model=$2,input_tokens=$3,output_tokens=$4,status='completed' WHERE owner=$5 AND id=$6 AND status='started'",[capped(response.provider,50),capped(response.model,100),safeCount(response.usage?.input),safeCount(response.usage?.output),j.owner,callId]);
       });

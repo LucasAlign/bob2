@@ -66,7 +66,7 @@ test('real PostgreSQL: restricted roles, two API replicas and workers, quota, le
     const same=await api2.enqueue(owner('alice'),t.id,{text:'Delegate review',mode:'delegate',key:'alice-0001'});assert.equal(same.id,job.id);
     async function drain(){await Promise.all([w1.tick(),w2.tick()]);await Promise.all([w1.waitForIdle(),w2.waitForIdle()]);}
     await drain();
-    const completed=await api.detailJob(owner('alice'),job.id);assert.equal(completed.status,'completed');assert.equal(completed.modelCalls.length,4);assert.equal((await api.usage(owner('alice'))).used,4);
+    const completed=await api.detailJob(owner('alice'),job.id);assert.equal(completed.status,'completed');assert.equal(completed.modelCalls.length,4);assert.equal((await api.activity(owner('alice'),job.id)).find(x=>x.event==='queued').detail.mode,'delegate');assert.equal((await api.usage(owner('alice'))).used,4);
     assert.equal((await api.usage(owner('beth'))).used,4);assert.equal(calls.filter(x=>x.json).length,2);
     const research=await api.enqueue(owner('alice'),t.id,{text:'Public research',mode:'research',key:'alice-r001'});await drain();assert.equal((await api.detailJob(owner('alice'),research.id)).status,'completed');
     assert.deepEqual(calls.find(x=>x.web).input,{publicQuestion:'Public research'});
