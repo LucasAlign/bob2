@@ -111,10 +111,10 @@ export function mountBob(root,{base="/api/bob"}={}) {
   function updateComposer(){
     if(!editor?.isConnected)return;
     const u=state.me?.usage;
-    const needed=state.me?.costs?.[state.mode]??(state.mode==="delegate"?6:state.mode==="research"?5:1);
+    const needed=state.me?.costs?.[state.mode]??(state.mode==="delegate"?6:["research","browse"].includes(state.mode)?5:1);
     const blocked=busy||!!activeJob()||!canWork()||(u?.remaining??0)<needed;
-    send.disabled=blocked||!editor.value.trim();send.textContent=state.mode==="research"?"Research · "+needed+" credits":"Send";
-    if(costLabel?.isConnected)costLabel.textContent=activeJob()?"Bob is working on this conversation.":!canWork()?"New work is unavailable.":(u?.remaining??0)<needed?"This mode needs "+needed+" credits; "+(u?.remaining??0)+" remain.":state.mode==="delegate"?"Reserves up to "+needed+" credits; unused credits are released.":state.mode==="research"?"Public web research: "+needed+" credits.":needed+" credit"+(needed===1?"":"s")+" per chat.";
+    send.disabled=blocked||!editor.value.trim();send.textContent=state.mode==="research"?"Research · "+needed+" credits":state.mode==="browse"?"Inspect · "+needed+" credits":"Send";
+    if(costLabel?.isConnected)costLabel.textContent=activeJob()?"Bob is working on this conversation.":!canWork()?"New work is unavailable.":(u?.remaining??0)<needed?"This mode needs "+needed+" credits; "+(u?.remaining??0)+" remain.":state.mode==="delegate"?"Reserves up to "+needed+" credits; unused credits are released.":state.mode==="research"?"Public web research: "+needed+" credits.":state.mode==="browse"?"Read-only public HTML inspection: "+needed+" credits. HTTPS URL on the first line, task on following lines.":needed+" credit"+(needed===1?"":"s")+" per chat.";
     modeSelect.disabled=busy||!!activeJob()||selectedThread()?.agent!=="bob";
     editor.disabled=!canWork()||!!activeJob();
   }
@@ -156,13 +156,17 @@ export function mountBob(root,{base="/api/bob"}={}) {
     chatLog=node("div",{class:"bw-chat-log",role:"log","aria-label":"Conversation messages","aria-live":"polite"});
     editor=node("textarea",{rows:3,maxLength:4000,placeholder:"Ask "+nameOf(t.agent)+"…","aria-label":"Message",on:{input:()=>{state.draft=editor.value;state.sendKey=null;updateComposer();},keydown:e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!send.disabled){e.preventDefault();send.click();}}}});
     editor.value=state.draft;
-    modeSelect=node("select",{"aria-label":"Work mode",on:{change:()=>{state.mode=modeSelect.value;state.sendKey=null;updateComposer();if(state.mode==="research")alert("Public research sends only this question to a web-enabled model. Do not enter confidential information.");else alert();}}},option("chat","Chat"),option("delegate","Delegate to team"),state.me?.webResearch?option("research","Public web research"):null);
+    modeSelect=node("select",{"aria-label":"Work mode",on:{change:()=>{state.mode=modeSelect.value;state.sendKey=null;updateComposer();if(state.mode==="research")alert("Public research sends only this question to a web-enabled model. Do not enter confidential information.");else if(state.mode==="browse")alert("Enter a public HTTPS address on the first line and an optional task below. Bob inspects a read-only, script-disabled snapshot; no sign-in, clicking or submissions.");else alert();}}},option("chat","Chat"),option("delegate","Delegate to team"),state.me?.webResearch?option("research","Public web research"):null,state.me?.browserConfigured?option("browse","Inspect public webpage"):null);
     if(t.agent!=="bob")state.mode="chat";
     modeSelect.value=state.mode;
     send=button("Send",safe(async()=>{
       const text=editor.value.trim(),thread=state.thread,mode=state.mode;
       if(!text||!thread||activeJob())return;
       if(mode==="research"&&!confirm("Submit this question for public web research? Do not include confidential information. Attached files, memory and earlier messages will not be included."))return;
+      if(mode==="browse"){
+        try{const u=new URL(text.split(/\r?\n/)[0].trim());if(u.protocol!=="https:"||u.username||u.password||u.port)throw Error();}catch{throw Error("Enter an explicit public HTTPS URL on the first line.");}
+        if(!confirm("Inspect this public webpage? Bob will fetch only the URL, without credentials, then analyze an inert public snapshot. Prior messages, files and memory will not be included."))return;
+      }
       const intent=JSON.stringify([thread,text,mode]);
       if(state.sendKey?.intent!==intent)state.sendKey={intent,key:id()};
       send.disabled=true;

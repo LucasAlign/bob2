@@ -27,97 +27,97 @@ function cursor(url) {
   return value;
 }
 
-export function createBobService({db,publicKey,model=createModel(),clock=Date.now,tenants=['sbra'],creditsPerCall=1,researchCredits=creditsPerCall*5,concurrency=2,interval=1000}={}) {
-  if(!db)throw new Error('A database is required.');
+export function createBobService({db,engine:providedEngine,publicKey,model=createModel(),clock=Date.now,tenants=['sbra'],creditsPerCall=1,researchCredits=creditsPerCall*5,concurrency=2,interval=1000}={}) {
+  if(!db&&!providedEngine)throw new Error('A database or engine is required.');
   const authenticate=assertionVerifier(publicKey,{clock,tenants});
-  const engine=bobEngine(db,{model,clock,creditsPerCall,researchCredits,concurrency});
+  const engine=providedEngine??bobEngine(db,{model,clock,creditsPerCall,researchCredits,concurrency});
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://bob.internal'),method=req.method;
       const segments=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
       if(method==='GET'&&url.pathname==='/healthz')return send(res,200,{status:'ok',service:'bob',apiVersion:'v1',modelConfigured:engine.modelConfigured});
-      if(method==='GET'&&url.pathname==='/readyz')return send(res,engine.modelConfigured?200:503,{status:engine.modelConfigured?'ready':'model_unconfigured'});
+      if(method==='GET'&&url.pathname==='/readyz'){const ready=engine.ready?await engine.ready():engine.modelConfigured;return send(res,ready?200:503,{status:ready?'ready':'compute_unavailable'});}
       if(segments[0]!=='v1')throw fault(404,'NOT_FOUND','Unknown API route.');
       if(segments[1]==='internal'){
         const identity=authenticate(req.headers.authorization,'service');
         if(method==='PUT'&&segments[2]==='entitlements'&&segments.length===4){
           const person=personID(segments[3]),owner=ownerKey({tenant:identity.tenant,sub:person});
-          return send(res,200,engine.syncEntitlement(owner,{tenant:identity.tenant,person,body:await body(req)}));
+          return send(res,200,await engine.syncEntitlement(owner,{tenant:identity.tenant,person,body:await body(req)}));
         }
         throw fault(404,'NOT_FOUND','Unknown internal API route.');
       }
       const identity=authenticate(req.headers.authorization),owner=ownerKey(identity);
       if(segments.length===2){
-        if(segments[1]==='me'&&method==='GET')return send(res,200,{personId:identity.sub,tenant:identity.tenant,usage:engine.usage(owner),assistant:engine.agents(owner).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs});
-        if(segments[1]==='usage'&&method==='GET')return send(res,200,engine.usage(owner));
+        if(segments[1]==='me'&&method==='GET')return send(res,200,engine.info?await engine.info(owner):{personId:identity.sub,tenant:identity.tenant,usage:await engine.usage(owner),assistant:(await engine.agents(owner)).find(a=>a.id==='bob')??null,modelConfigured:engine.modelConfigured,webResearch:engine.webResearch,costs:engine.costs});
+        if(segments[1]==='usage'&&method==='GET')return send(res,200,await engine.usage(owner));
         if(segments[1]==='agents'){
-          if(method==='GET')return send(res,200,{agents:engine.agents(owner)});
-          if(method==='POST')return send(res,201,engine.saveAgent(owner,await body(req)));
+          if(method==='GET')return send(res,200,{agents:await engine.agents(owner)});
+          if(method==='POST')return send(res,201,await engine.saveAgent(owner,await body(req)));
         }
         if(segments[1]==='conversations'){
-          if(method==='GET')return send(res,200,{conversations:engine.conversations(owner)});
-          if(method==='POST')return send(res,201,engine.createConversation(owner,await body(req)));
+          if(method==='GET')return send(res,200,{conversations:await engine.conversations(owner)});
+          if(method==='POST')return send(res,201,await engine.createConversation(owner,await body(req)));
         }
-        if(segments[1]==='jobs'&&method==='GET')return send(res,200,{jobs:engine.listJobs(owner)});
+        if(segments[1]==='jobs'&&method==='GET')return send(res,200,{jobs:await engine.listJobs(owner)});
         if(segments[1]==='routines'){
-          if(method==='GET')return send(res,200,{routines:engine.routines(owner)});
-          if(method==='POST')return send(res,201,engine.createRoutine(owner,await body(req)));
+          if(method==='GET')return send(res,200,{routines:await engine.routines(owner)});
+          if(method==='POST')return send(res,201,await engine.createRoutine(owner,await body(req)));
         }
       }
       const [,resource,id,sub,child]=segments;
       if(resource==='conversations'){
-        if(segments.length===3&&method==='DELETE')return send(res,200,engine.deleteConversation(owner,id));
+        if(segments.length===3&&method==='DELETE')return send(res,200,await engine.deleteConversation(owner,id));
         if(sub==='files'&&segments.length===4){
-          if(method==='GET')return send(res,200,{files:engine.files(owner,id)});
-          if(method==='POST')return send(res,201,engine.addFile(owner,id,await body(req)));
+          if(method==='GET')return send(res,200,{files:await engine.files(owner,id)});
+          if(method==='POST')return send(res,201,await engine.addFile(owner,id,await body(req)));
         }
-        if(sub==='files'&&segments.length===5&&method==='DELETE')return send(res,200,engine.removeFile(owner,id,child));
+        if(sub==='files'&&segments.length===5&&method==='DELETE')return send(res,200,await engine.removeFile(owner,id,child));
       }
       if(resource==='agents'){
-        if(segments.length===3&&method==='PATCH')return send(res,200,engine.saveAgent(owner,await body(req),id));
+        if(segments.length===3&&method==='PATCH')return send(res,200,await engine.saveAgent(owner,await body(req),id));
         if(sub==='memory'&&segments.length===4){
-          if(method==='GET')return send(res,200,{memory:engine.agentMemory(owner,id)});
-          if(method==='POST')return send(res,201,engine.addMemory(owner,id,(await body(req)).content));
+          if(method==='GET')return send(res,200,{memory:await engine.agentMemory(owner,id)});
+          if(method==='POST')return send(res,201,await engine.addMemory(owner,id,(await body(req)).content));
         }
-        if(sub==='memory'&&segments.length===5&&method==='DELETE')return send(res,200,engine.deleteMemory(owner,id,child));
+        if(sub==='memory'&&segments.length===5&&method==='DELETE')return send(res,200,await engine.deleteMemory(owner,id,child));
       }
       if(resource==='conversations'&&sub==='messages'&&segments.length===4){
-        if(method==='GET')return send(res,200,{messages:engine.messages(owner,id,cursor(url))});
+        if(method==='GET')return send(res,200,{messages:await engine.messages(owner,id,cursor(url))});
         if(method==='POST'){
           const input=await body(req);
-          return send(res,202,engine.enqueue(owner,id,{text:input.text,mode:input.mode,key:req.headers['idempotency-key']}));
+          return send(res,202,await engine.enqueue(owner,id,{text:input.text,mode:input.mode,key:req.headers['idempotency-key']}));
         }
       }
       if(resource==='jobs'){
-        if(segments.length===3&&method==='GET')return send(res,200,engine.detailJob(owner,id));
-        if(segments.length===4&&sub==='cancel'&&method==='POST')return send(res,200,engine.cancel(owner,id));
+        if(segments.length===3&&method==='GET')return send(res,200,await engine.detailJob(owner,id));
+        if(segments.length===4&&sub==='cancel'&&method==='POST')return send(res,200,await engine.cancel(owner,id));
         if(segments.length===4&&sub==='events'&&method==='GET'){
           let after=cursor(url);
-          if(req.headers.accept!=='text/event-stream')return send(res,200,{events:engine.activity(owner,id,after)});
+          if(req.headers.accept!=='text/event-stream')return send(res,200,{events:await engine.activity(owner,id,after)});
           // The authenticated server may relay this durable timeline to its user.
           // Bound a single SSE request to 25s; clients can resume using a cursor.
-          engine.detailJob(owner,id);
+          await engine.detailJob(owner,id);
           res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});
-          let ended=false;const began=Date.now();
+          let ended=false,flushing=false;const began=Date.now();
           const stop=()=>{ended=true;clearInterval(timer);};
-          const flush=()=>{
-            if(ended)return;
+          const flush=async()=>{
+            if(ended||flushing)return;flushing=true;
             try{
-              for(const event of engine.activity(owner,id,after)){
+              for(const event of await engine.activity(owner,id,after)){
                 res.write('id: '+event.seq+'\nevent: activity\ndata: '+JSON.stringify(event)+'\n\n');after=event.seq;
               }
-              const job=engine.detailJob(owner,id);
+              const job=await engine.detailJob(owner,id);
               if(terminal.has(job.status)||Date.now()-began>25_000){stop();res.end();}
               else res.write(': keepalive\n\n');
-            }catch{stop();res.end();}
+            }catch{stop();res.end();}finally{flushing=false;}
           };
           const timer=setInterval(flush,1000);
           res.on('close',stop);flush();return;
         }
       }
       if(resource==='routines'){
-        if(segments.length===3&&method==='PATCH')return send(res,200,engine.toggleRoutine(owner,id,(await body(req)).enabled));
-        if(segments.length===4&&sub==='run'&&method==='POST')return send(res,202,engine.runRoutine(owner,id,req.headers['idempotency-key']));
+        if(segments.length===3&&method==='PATCH')return send(res,200,await engine.toggleRoutine(owner,id,(await body(req)).enabled));
+        if(segments.length===4&&sub==='run'&&method==='POST')return send(res,202,await engine.runRoutine(owner,id,req.headers['idempotency-key']));
       }
       throw fault(404,'NOT_FOUND','Unknown API route.');
     }catch(error){

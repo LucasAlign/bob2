@@ -35,3 +35,7 @@ A completed Bob job can be converted to an explicitly reviewed private SBRA requ
 
 The Collab draft-store integration test is intended for Collab's disposable PostgreSQL CI (COLLAB_TEST_DATABASE_URL, localhost collab_test only). It checks private visibility, outsider denial, deterministic retries, and rejection of conflicting edits under the actual restrictive runtime role. Add lib/bob/draft-store.integration.test.ts to Collab's test:network:integration command.
 
+## PostgreSQL and browser runtime milestone
+
+The separately deployed PostgreSQL API/worker runtime preserves the v1 API. See backend/postgres/README.md in Bob. When the backend reports browserConfigured, the Bob member workspace exposes a read-only public webpage inspection mode; the member explicitly supplies a public HTTPS URL and confirms. Only the page URL reaches the separate browser inspector, not member history, memory or files. No automatic form submissions, sign-ins, interactive controls or arbitrary tools are available.
+

@@ -102,3 +102,7 @@ The member workspace, attachments, public research, subscription sync, and opera
 - Online backup: node backend/backup.mjs SOURCE.sqlite NEW_PRIVATE_BACKUP.sqlite. Includes committed WAL data and verifies SQLite integrity. Store on separate encrypted storage; verify restore in staging periodically.
 - Test: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs test/collab-ui.test.mjs. Browser acceptance needs Chrome, Edge or Playwright Chromium.
 
+## Production-candidate runtime
+
+See [separate PostgreSQL API and worker deployment](postgres/README.md). It adds forced owner RLS, distributed leases, shared queue capacity and a configurable conservative daily provider commitment limit. The existing SQLite pilot remains available for development. The optional read-only public-page inspector is isolated from the API, databases and member credentials. Full interactive browsing/authenticated sessions are not yet available.
+

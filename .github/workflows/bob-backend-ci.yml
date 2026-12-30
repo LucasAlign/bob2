@@ -8,6 +8,8 @@ on:
       - 'test/backend*.mjs'
       - 'test/collab-ui.test.mjs'
       - 'test/subscription-sync.test.mjs'
+      - 'test/postgres.integration.test.mjs'
+      - 'test/browser-inspector.test.mjs'
       - '.github/workflows/bob-backend-ci.yml'
   workflow_dispatch:
 
@@ -42,4 +44,52 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: node --test test/collab-ui.test.mjs
+
+  postgres-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bob_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      BOB_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/bob_test
+      BOB_PG_ALLOW_LOCAL_INSECURE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix backend --ignore-scripts
+      - name: Real multi-replica PostgreSQL runtime
+        run: node --test test/postgres.integration.test.mjs
+      - name: Production PostgreSQL image
+        run: docker build -f backend/postgres/Dockerfile -t bob-postgres-ci .
+  isolated-inspector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Public browser isolation and signed request tests
+        run: node --test test/browser-inspector.test.mjs
+      - name: Inspector image
+        run: docker build -f backend/browser/Dockerfile -t bob-inspector-ci .
+
 
