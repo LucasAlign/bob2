@@ -135,7 +135,7 @@ export function proactiveNotices({ api, $, openView, openEmail }) {
     const [view, query] = hash.split('?');
     const email = view === 'sorted' && new URLSearchParams(query).get('email');
     if (destination.origin === location.origin && destination.pathname === '/' && ['sorted','calendar','connections'].includes(view)) {
-      actions.append(button(view === 'sorted' ? 'View email' : view === 'calendar' ? 'See calendar' : 'Reconnect', async () => {
+      actions.append(button(view === 'sorted' ? 'View email' : view === 'calendar' ? 'See calendar' : row.id?.startsWith('messages:') ? 'Messages connection' : 'Reconnect', async () => {
         if (email) await openEmail(email);
         else openView(view);
       }, 'primary'));
@@ -151,11 +151,11 @@ export function proactiveNotices({ api, $, openView, openEmail }) {
     try {
       const data = await api('proactive');
       const showOffer = data.preference === 'unset' && (data.available?.email || data.available?.calendar);
-      const rows = data.preference === 'on' ? data.notices ?? [] : [];
+      const rows = [...(data.preference === 'on' ? data.notices ?? [] : []), ...(data.textNotices ?? [])].sort((a,b) => a.created-b.created).slice(-10);
       const next = JSON.stringify([showOffer, rows]);
       if (next === signature) return;
       signature = next;
-      box.replaceChildren(...(showOffer ? [offer()] : rows.map(notice)));
+      box.replaceChildren(...(showOffer ? [offer()] : []), ...rows.map(notice));
       box.hidden = !showOffer && !rows.length;
     } catch { /* the existing server will be checked again when Bob is open */ }
     finally { checking = false; }
