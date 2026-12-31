@@ -361,6 +361,9 @@ body:not([data-screen=home]) .top { position: sticky; top: 0; z-index: 5; backgr
 
 body[data-screen=home] {
   position: fixed; left: 0; right: 0; top: var(--app-top, 0);
+  /* On iOS, 100vh can be taller than the visual viewport (browser chrome
+     or keyboard). Do not let the general body min-height override our fit. */
+  min-height: 0;
   height: var(--app-height, 100dvh);
   display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: "top" "chat" "dock";
@@ -368,7 +371,7 @@ body[data-screen=home] {
 }
 body[data-screen=home] .top { grid-area: top; max-width: none; width: 100%; margin: 0; padding-bottom: .6rem; border-bottom: 1px solid var(--line); background: #fbfaf7e6; }
 body[data-screen=home] .side-toggle { display: inline-flex; align-items: center; gap: .35rem; }
-body[data-screen=home] main { grid-area: chat; max-width: none; width: 100%; margin: 0; padding: 0 max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+body[data-screen=home] main { grid-area: chat; min-height: 0; min-width: 0; max-width: none; width: 100%; margin: 0; padding: 0 max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 body[data-screen=home] .dock { grid-area: dock; display: block; }
 body[data-screen=home] .side { grid-area: side; }
 
@@ -566,7 +569,14 @@ body[data-screen=home] .dock-inner { max-width: 44rem; }
 body[data-screen=home] .composer { padding: .25rem; border: 1px solid var(--edge); border-radius: 1.65rem; }
 body[data-screen=home] .composer:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); }
 body[data-screen=home] .composer-row { gap: .2rem; }
-body[data-screen=home] .composer textarea { font-size: 1rem; min-height: 2.75rem; padding: .6rem .25rem; }
+body[data-screen=home] .composer textarea {
+  font-size: 1rem; min-height: 2.75rem; padding: .6rem .25rem;
+  max-height: min(9.5rem, max(2.75rem, calc(var(--app-height, 100dvh) * .32)));
+  overflow-y: auto;
+}
+body[data-screen=home] .photo-preview img {
+  max-height: min(7rem, max(2rem, calc(var(--app-height, 100dvh) * .20)));
+}
 body[data-screen=home] .composer-button { width: 2.75rem; height: 2.75rem; }
 body[data-screen=home] #photo, body[data-screen=home] #mic { background: var(--raised); color: var(--text); border: 0; box-shadow: none; }
 body[data-screen=home] #photo svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
