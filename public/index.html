@@ -20,7 +20,7 @@
     <div class="top-left">
     <nav class="go" aria-label="Go back">
       <button class="quiet go-button" id="go-back" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M12 5l-7 7 7 7"/></svg><span id="go-back-label">Back</span></button>
-      <button class="quiet go-button" id="go-home" type="button" hidden><span aria-hidden="true">🏠</span> Home</button>
+      <button class="quiet go-button" id="go-home" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M6 10v10h12V10M10 20v-6h4v6"/></svg> <span>Home</span></button>
     </nav>
     <a class="brand" href="#home" data-open-view="home" aria-label="Bob home">
       <img class="logo" src="/logo.svg" alt="Bob" width="1823" height="361"> <span class="version">2.0</span>
@@ -33,25 +33,34 @@
     <button class="quiet side-toggle" id="side-toggle" type="button" aria-label="Recent work" title="Recent work" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3z"/></svg><span class="top-action-label">Recent</span></button>
     <details class="tools-menu" id="tools-menu">
       <summary aria-label="Tools" title="Tools"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span class="top-action-label">Tools</span></summary>
-      <nav aria-label="Bob tools">
-        <a href="#today" data-open-view="today">Today</a>
-        <a href="#sorted" data-open-view="sorted">Sorted email</a>
-        <a href="#notifications" data-open-view="notifications">Notifications</a>
-        <a href="#projects" data-open-view="projects">Projects &amp; tasks</a>
-        <a href="#work-search" data-open-view="work-search">Search work</a>
-        <a href="#notes" data-open-view="notes">Notes</a>
-        <a href="#workflows" data-open-view="workflows">Workflows</a>
-        <a href="#queue" data-open-view="queue">Work queue <span id="queue-nav-count" hidden></span></a>
-        <a href="#memory" data-open-view="memory">Memory</a>
-        <a href="#devices" data-open-view="devices">Linked devices</a>
-        <a href="#activity" data-open-view="activity">Activity</a>
-        <a href="#calendar" data-open-view="calendar">Calendar</a>
-        <a href="#grants" data-open-view="grants">Grants</a>
-        <a href="#shortcuts" data-open-view="shortcuts">Quick links</a>
-        <a href="#saved" data-open-view="saved">Saved work</a>
-        <a href="#connections" data-open-view="connections">Connections</a>
-        <a href="/admin" id="admin-nav" hidden>Who can use Bob</a>
-        <a href="/admin/requests" id="requests-nav" hidden>What people ask</a>
+      <nav aria-label="Bob tools" class="tools-groups">
+        <section class="tools-group" aria-labelledby="tools-group-0">
+          <h3 id="tools-group-0">Your day</h3>
+          <a href="#today" data-open-view="today">Today</a>
+          <a href="#calendar" data-open-view="calendar">Calendar</a>
+          <a href="#sorted" data-open-view="sorted">Sorted email</a>
+          <a href="#notifications" data-open-view="notifications">Notifications</a>
+        </section>
+        <section class="tools-group" aria-labelledby="tools-group-1">
+          <h3 id="tools-group-1">Work</h3>
+          <a href="#activity" data-open-view="activity">Activity</a>
+          <a href="#projects" data-open-view="projects">Projects &amp; tasks</a>
+          <a href="#work-search" data-open-view="work-search">Search work</a>
+          <a href="#notes" data-open-view="notes">Notes</a>
+          <a href="#workflows" data-open-view="workflows">Workflows</a>
+          <a href="#queue" data-open-view="queue">Work queue <span id="queue-nav-count" hidden></span></a>
+          <a href="#grants" data-open-view="grants">Grants</a>
+          <a href="#saved" data-open-view="saved">Saved work</a>
+          <a href="#shortcuts" data-open-view="shortcuts">Quick links</a>
+        </section>
+        <section class="tools-group" aria-labelledby="tools-group-2">
+          <h3 id="tools-group-2">Your Bob</h3>
+          <a href="#memory" data-open-view="memory">Memory</a>
+          <a href="#devices" data-open-view="devices">Linked devices</a>
+          <a href="#connections" data-open-view="connections">Connections</a>
+          <a href="/admin" id="admin-nav" hidden>Who can use Bob</a>
+          <a href="/admin/requests" id="requests-nav" hidden>What people ask</a>
+        </section>
       </nav>
     </details>
     </div>

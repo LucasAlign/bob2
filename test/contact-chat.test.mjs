@@ -57,11 +57,32 @@ test('contact chat is usable at phone and desktop widths and opens real Activity
     const dock = await page.locator('#dock').boundingBox();
     assert.ok(dock.y + dock.height <= viewport.height + .5);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'false', 'Recent is closed by default');
+    await page.locator('#side-toggle').click();
+    assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'true');
+    assert.ok(await page.locator('#side').isVisible());
+    if (viewport.width >= 1024) {
+      await page.reload();
+      await page.locator('#side-files li').first().waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'true', 'desktop preference persists');
+      await page.locator('#side-toggle').click();
+      // Reload put the previous message into the transcript.
+    } else {
+      await page.locator('#side-close').click();
+    }
+    await page.locator('#tools-menu summary').click();
+    assert.deepEqual(await page.locator('.tools-group h3').allTextContents(), ['Your day', 'Work', 'Your Bob']);
+    const menu = await page.locator('.tools-groups').boundingBox();
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= viewport.width + .5, 'tools menu fits viewport');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#tools-menu').getAttribute('open'), null);
+    assert.ok(await page.locator('#tools-menu summary').evaluate(el => el === document.activeElement));
     await page.locator('.chat-activity').click();
     assert.equal(await page.locator('body').getAttribute('data-screen'), 'activity');
     await page.locator('#go-back').click();
     await page.waitForFunction(() => document.body.dataset.screen === 'home');
-    assert.ok(await page.locator('#request-turn').isVisible(), 'opening activity does not discard the chat');
+    assert.ok(await page.locator('#request-turn').isVisible() || await page.locator('#transcript .request-turn').first().isVisible(),
+      'opening activity does not discard the chat');
     assert.deepEqual(errors, []);
     await page.close();
   }

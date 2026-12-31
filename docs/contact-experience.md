@@ -18,3 +18,7 @@ The first release focuses the experience on a continuous personal conversation. 
 5. **Production:** carry the chat-first component system into the standalone multi-tenant backend and Collab pilot, with account isolation, usage metering, approval enforcement and integration tests. Keep the existing deployment intact until migration acceptance is verified.
 
 No claim of feature parity is made: this change is a frontend improvement, not a new provider, live voice or SMS connector.
+
+## Streamlined workspace follow-up
+
+The same palette and contact identity now carry into work screens and sign-in. The Tools menu is organized by Your day, Work, and Your Bob; no routes were removed. Recent work is available on demand and remembers desktop preference. Today's daily summaries use two columns on desktop, one on mobile. All current account, data, approval, and workflow behavior stays in place.

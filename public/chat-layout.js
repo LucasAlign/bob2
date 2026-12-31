@@ -113,8 +113,9 @@ export function sidePanel({ $, api, ask, mention, openRecent, openView, quickAsk
     if (open) render();
     if (open && !wide.matches) $('side-close').focus();
   }
-  // Open by default on a computer screen, closed on a phone.
-  const applyWidth = () => setOpen(wide.matches && localStorage.getItem(preference) !== 'hidden', { remember: false });
+  // Conversation is the default workspace on every device. Desktop users can
+  // opt into the companion panel, and their preference persists.
+  const applyWidth = () => setOpen(wide.matches && localStorage.getItem(preference) === 'shown', { remember: false });
   applyWidth();
   wide.addEventListener('change', applyWidth);
   toggle.addEventListener('click', () => setOpen(!isOpen()));

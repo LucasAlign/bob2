@@ -138,6 +138,18 @@ $('go-back').addEventListener('click', () => {
   else openView('home', { main: true });
 });
 window.addEventListener('popstate', () => openView(location.hash.slice(1), { navigate: false }));
+// The grouped tool menu behaves like a lightweight app menu, not a separate screen.
+const toolsMenu = $('tools-menu');
+document.addEventListener('click', event => {
+  if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && toolsMenu.open) {
+    toolsMenu.open = false;
+    toolsMenu.querySelector('summary').focus();
+  }
+});
+
 
 async function openFolder() {
   const { id } = await api('open-folder', {});
