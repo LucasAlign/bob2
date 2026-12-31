@@ -500,6 +500,8 @@ function submitRequest(options = {}) {
   const turn = $('request-turn');
   turn.textContent = request;
   turn.hidden = false;
+  // The previous reply is now in the transcript. Never show it under the new message.
+  $('answer').hidden = true;
   $('proposal-panel').hidden = true;
   input.value = '';
   follow.sent();
