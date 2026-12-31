@@ -12,7 +12,7 @@ import { memoryView } from './memory.js';
 import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
 import { computerFiles } from './computer-files.js';
-import { checkIns } from './checkins.js';
+import { checkIns, proactiveNotices } from './checkins.js';
 import { fitToScreen, followConversation, sidePanel } from './chat-layout.js';
 import { otherEmail } from './other-email.js';
 import { keepSignedUp, notificationsScreen, offerNotifications, turnOffHere } from './push.js';
@@ -72,10 +72,15 @@ async function api(path, data) {
 }
 
 // `main` opens home on its main screen instead of in the middle of the chat.
-function openView(name, { navigate = true, focus = true, main = false } = {}) {
+function openView(name, { navigate = true, focus = true } = {}) {
   if (!$(name)?.hasAttribute('data-view')) name = 'home';
   const calendarWasHidden = $('calendar').hidden;
+  const previousView = currentView;
   currentView = name;
+  if (name !== 'connections') {
+    $('messages-pilot-token').value = '';
+    $('messages-pilot-token-box').hidden = true;
+  }
   document.body.dataset.screen = name;
   document.querySelectorAll('[data-view]').forEach(view => {
     view.hidden = view.id !== name;
@@ -90,15 +95,21 @@ function openView(name, { navigate = true, focus = true, main = false } = {}) {
     history.pushState({ screens: (history.state?.screens ?? 0) + 1 }, '', name === 'home' ? '/' : '#' + name);
   }
   // The browser's own Back button returns to home the way the person left it.
-  if (name === 'home' && navigate) follow.showMain(main);
+  if (name === 'home') {
+    if (previousView !== 'home' && !$('ask').disabled && $('answer').hidden && !$('request-turn').hidden) {
+      renderTranscript();
+      $('request-turn').hidden = true;
+    }
+    follow.showMain(false);
+  }
   follow.arrows();
   if (calendarWasHidden && !$('calendar').hidden && !firstStatus) calendar.show();
   if (focus) {
     window.scrollTo(0, 0);
     // On a phone, the main screen stays in full view instead of opening the keyboard.
-    const heading = name === 'home' ? $(main && matchMedia('(pointer: coarse)').matches ? 'greeting' : 'request') : $(name).querySelector('h2');
+    const heading = name === 'home' ? $('request') : $(name).querySelector('h2');
     if (name !== 'home') heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
+    if (name !== 'home' || !matchMedia('(pointer: coarse)').matches) heading.focus({ preventScroll: true });
   }
   library.show(name);
   if (name === 'devices') linkedDevices.show();
@@ -129,15 +140,27 @@ const calendar = homeCalendar({ $, api, onChange(label) {
 } });
 document.querySelectorAll('[data-open-view]').forEach(link => link.addEventListener('click', event => {
   event.preventDefault();
-  openView(link.dataset.openView, { main: true });
+  openView(link.dataset.openView);
 }));
-$('go-home').addEventListener('click', () => openView('home', { main: true }));
+$('go-home').addEventListener('click', () => openView('home'));
 $('go-chat').addEventListener('click', () => openView('home'));
 $('go-back').addEventListener('click', () => {
   if (currentView !== 'home' && history.state?.screens) history.back();
-  else openView('home', { main: true });
+  else openView('home');
 });
 window.addEventListener('popstate', () => openView(location.hash.slice(1), { navigate: false }));
+// The grouped tool menu behaves like a lightweight app menu, not a separate screen.
+const toolsMenu = $('tools-menu');
+document.addEventListener('click', event => {
+  if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && toolsMenu.open) {
+    toolsMenu.open = false;
+    toolsMenu.querySelector('summary').focus();
+  }
+});
+
 
 async function openFolder() {
   const { id } = await api('open-folder', {});
@@ -155,6 +178,42 @@ $('file-manager').addEventListener('click', async () => {
   } catch (error) {
     status.textContent = error.message;
   } finally { button.disabled = false; }
+});
+
+let messagesPilotLoading = false;
+async function refreshMessagesPilot(enabled = true) {
+  if (!enabled || messagesPilotLoading) {
+    if (!enabled) $('messages-pilot-status').textContent = 'Sign in to pair a Mac.';
+    return;
+  }
+  messagesPilotLoading = true;
+  try {
+    const state = await api('messages-pilot');
+    $('messages-pilot-status').textContent = state.connected
+      ? state.online ? 'Mac helper connected.' : 'Mac helper is waiting or offline; no complete coverage promised.'
+      : 'Not connected.';
+    $('messages-pilot-pair').hidden = state.connected;
+    $('messages-pilot-revoke').hidden = !state.connected;
+  } finally { messagesPilotLoading = false; }
+}
+$('messages-pilot-pair').addEventListener('click', async () => {
+  const btn = $('messages-pilot-pair'); btn.disabled = true;
+  try {
+    const { token } = await api('messages-pilot/pair', { consent: 'selected-read-only-signals' });
+    $('messages-pilot-token').value = token;
+    $('messages-pilot-token-box').hidden = false;
+    await refreshMessagesPilot();
+  } catch (error) { $('messages-pilot-status').textContent = error.message; }
+  finally { btn.disabled = false; }
+});
+$('messages-pilot-revoke').addEventListener('click', async () => {
+  try {
+    await api('messages-pilot/revoke', {});
+    $('messages-pilot-token').value = '';
+    $('messages-pilot-token-box').hidden = true;
+    await refreshMessagesPilot();
+    window.dispatchEvent(new Event('bob:proactive'));
+  } catch (error) { $('messages-pilot-status').textContent = error.message; }
 });
 
 async function refresh() {
@@ -200,6 +259,8 @@ async function refresh() {
   $('connected-search-status').textContent = state.googleConfigured ?
     (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : state.driveEnded ? 'Google ended Bob’s connection to Google Drive. Connect it again below.' : 'Connect Google Drive so Bob can find your files there.') :
     'Google Drive needs Google setup on this Bob.';
+  $('messages-pilot-section').hidden = !state.messagesPilotEnabled;
+  if (state.messagesPilotEnabled) refreshMessagesPilot().catch(() => {});
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';
@@ -730,6 +791,7 @@ checkIns({
     $('request').focus();
   },
 }).start();
+proactiveNotices({ api, $, openView, openEmail }).start();
 otherMail = otherEmail({ api, $, refresh, onConnected: () => helper.offer().catch(() => {}) });
 refresh().then(() => {
   if (tappedEmail) openEmail(tappedEmail);

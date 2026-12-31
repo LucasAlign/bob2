@@ -30,16 +30,16 @@ export function followConversation($, scroller) {
   let frame = 0;
   const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   let main = false;
-  const hasChat = () => ['transcript', 'request-turn', 'answer', 'proposal-panel'].some(id => !$(id).hidden);
+  const hasChat = () => ['transcript', 'request-turn', 'answer', 'proposal-panel', 'checkins', 'proactive-notices'].some(id => !$(id).hidden);
   const conversing = () => !main && hasChat();
 
-  // On a chat, the arrow leads to the main screen. On Bob's other screens, it leads to the one before.
+  // The conversation is home. Only a transient work screen needs a way back.
   function arrows() {
     const onHome = document.body.dataset.screen === 'home';
-    $('go-back').hidden = onHome && !conversing();
-    $('go-back-label').textContent = onHome ? 'Home' : 'Back';
+    $('go-back').hidden = onHome;
+    $('go-back-label').textContent = 'Back';
     $('go-home').hidden = onHome;
-    $('go-chat').hidden = !(main && hasChat());
+    $('go-chat').hidden = true;
     document.body.classList.toggle('can-go-back', !$('go-back').hidden);
   }
 
@@ -113,8 +113,9 @@ export function sidePanel({ $, api, ask, mention, openRecent, openView, quickAsk
     if (open) render();
     if (open && !wide.matches) $('side-close').focus();
   }
-  // Open by default on a computer screen, closed on a phone.
-  const applyWidth = () => setOpen(wide.matches && localStorage.getItem(preference) !== 'hidden', { remember: false });
+  // Conversation is the default workspace on every device. Desktop users can
+  // opt into the companion panel, and their preference persists.
+  const applyWidth = () => setOpen(false, { remember: false });
   applyWidth();
   wide.addEventListener('change', applyWidth);
   toggle.addEventListener('click', () => setOpen(!isOpen()));

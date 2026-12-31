@@ -88,3 +88,84 @@ export function checkIns({ api, $, onReply, onChange }) {
 
   return { start, check, askForNotifications };
 }
+
+
+// Account-internal proactive alerts are independent of the device's push
+// permission. The server creates them; the browser never scans mail itself.
+export function proactiveNotices({ api, $, openView, openEmail }) {
+  const box = $('proactive-notices');
+  let signature = '';
+  let checking = false;
+  const element = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+  const button = (label, run, className = 'quiet') => {
+    const node = element('button', label, className);
+    node.type = 'button';
+    node.addEventListener('click', async () => {
+      node.disabled = true;
+      try { await run(); }
+      catch { node.textContent = 'Try again'; }
+      finally { node.disabled = false; }
+    });
+    return node;
+  };
+  const choose = async on => {
+    await api('proactive/settings', { on, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    await check();
+    window.dispatchEvent(new Event('bob:proactive'));
+  };
+  function offer() {
+    const node = element('div', '', 'checkin-card');
+    const actions = element('div', '', 'checkin-actions');
+    actions.append(button('Yes, keep me posted', () => choose(true), 'primary'),
+      button('Not now', () => choose(false)));
+    node.append(element('p', 'Want me to keep an eye on your connected email and calendar?'),
+      element('p', 'I’ll sort new email and only flag what matters, give you a morning roundup, and remind you before events. Updates stay in this chat. I won’t send or change anything.', 'notice-body'), actions);
+    return node;
+  }
+  function notice(row) {
+    const node = element('div', '', 'checkin-card');
+    const actions = element('div', '', 'checkin-actions');
+    const destination = new URL(row.url, location.origin);
+    const hash = destination.hash.slice(1);
+    const [view, query] = hash.split('?');
+    const email = view === 'sorted' && new URLSearchParams(query).get('email');
+    if (destination.origin === location.origin && destination.pathname === '/' && ['sorted','calendar','connections'].includes(view)) {
+      actions.append(button(view === 'sorted' ? 'View email' : view === 'calendar' ? 'See calendar' : row.id?.startsWith('messages:') ? 'Messages connection' : 'Reconnect', async () => {
+        if (email) await openEmail(email);
+        else openView(view);
+      }, 'primary'));
+    }
+    actions.append(button('Dismiss', async () => { await api('proactive/dismiss', { id: row.id }); await check(); }));
+    const when = new Date(row.created).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    node.append(element('p', when, 'notice-time'), element('p', row.title), element('p', row.body, 'notice-body'), actions);
+    return node;
+  }
+  async function check() {
+    if (checking) return;
+    checking = true;
+    try {
+      const data = await api('proactive');
+      const showOffer = data.preference === 'unset' && (data.available?.email || data.available?.calendar);
+      const rows = [...(data.preference === 'on' ? data.notices ?? [] : []), ...(data.textNotices ?? [])].sort((a,b) => a.created-b.created).slice(-10);
+      const next = JSON.stringify([showOffer, rows]);
+      if (next === signature) return;
+      signature = next;
+      box.replaceChildren(...(showOffer ? [offer()] : []), ...rows.map(notice));
+      box.hidden = !showOffer && !rows.length;
+    } catch { /* the existing server will be checked again when Bob is open */ }
+    finally { checking = false; }
+  }
+  function start() {
+    check();
+    setInterval(() => { if (!document.hidden) check(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('focus', check);
+    window.addEventListener('bob:proactive', check);
+  }
+  return { start, check };
+}
