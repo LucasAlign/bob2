@@ -104,7 +104,7 @@ test('proactive notices appear as actionable chat messages, not a menu', { skip:
   });
   await page.goto(origin);
   await page.getByRole('button', { name: 'Yes, keep me posted' }).click();
-  const notice = page.locator('#proactive-notices .checkin-card');
+  const notice = page.locator('#proactive-notices .checkin-card').filter({ hasText: 'Project review' });
   await notice.waitFor();
   assert.match(await notice.innerText(), /Project review/);
   assert.match(await notice.innerText(), /<img src=x onerror=alert\(1\)>/);
