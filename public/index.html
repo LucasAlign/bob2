@@ -20,9 +20,9 @@
     <div class="top-left">
     <nav class="go" aria-label="Go back">
       <button class="quiet go-button" id="go-back" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M12 5l-7 7 7 7"/></svg><span id="go-back-label">Back</span></button>
-      <button class="quiet go-button" id="go-home" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M6 10v10h12V10M10 20v-6h4v6"/></svg> <span>Home</span></button>
+      <button class="quiet go-button" id="go-home" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M6 10v10h12V10M10 20v-6h4v6"/></svg> <span>Chat</span></button>
     </nav>
-    <a class="brand" href="#home" data-open-view="home" aria-label="Bob home">
+    <a class="brand" href="#connections" data-open-view="connections" aria-label="Bob settings" title="Bob settings">
       <img class="logo" src="/logo.svg" alt="Bob" width="1823" height="361"> <span class="version">2.0</span>
       <img class="contact-avatar" src="/icon-192.png" alt="" width="192" height="192">
       <span class="contact-identity"><strong>Bob</strong><small>Your assistant</small></span>
@@ -75,7 +75,7 @@
     <section class="voice" aria-labelledby="greeting">
       <div id="orb" class="orb" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
       <h1 id="greeting" tabindex="-1">What’s on your mind?</h1>
-      <p class="welcome-note">Send me a message and we’ll take it from there.</p>
+      <p class="welcome-note">Just tell me what you need.</p>
       <button class="quiet go-button go-chat" id="go-chat" type="button" hidden>Back to our chat <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M12 5l7 7-7 7"/></svg></button>
       <div class="prompt-suggestions" aria-label="Suggested requests">
         <button class="quiet" type="button" data-request="Help me find something I lost">🔎 Find something I lost</button>
@@ -109,6 +109,7 @@
       <p id="answer-status" role="status"></p>
       <div id="answer-content"></div>
     </section>
+    <div id="proactive-notices" class="checkins" aria-label="Updates from Bob" aria-live="polite" hidden></div>
       <details class="panel home-panel" id="proposal-panel" hidden>
         <summary id="followup">Proposal follow-up</summary>
         <form id="workflow">
@@ -410,7 +411,8 @@
     </section>
     <section class="panel" id="notifications" data-view hidden aria-labelledby="notifications-title">
       <h2 id="notifications-title">Notifications</h2>
-      <p class="muted">Bob can reach you on this phone or computer, even when Bob is closed. Email waits until morning if it comes in between 9 pm and 8 am.</p>
+      <p class="muted">Turn on device notifications to let Bob reach you even when the app is closed. Email alerts wait until morning between 9 pm and 8 am.</p>
+      <div id="proactive-settings" class="push-top"></div>
       <div id="push-top" class="push-top"></div>
       <p id="push-status" role="status"></p>
       <h3>What to tell you about</h3>

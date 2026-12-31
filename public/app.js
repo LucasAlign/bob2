@@ -12,7 +12,7 @@ import { memoryView } from './memory.js';
 import { clearConversation, facts, syncCompanion, thread } from './conversation.js';
 import { helperSetup } from './helper.js';
 import { computerFiles } from './computer-files.js';
-import { checkIns } from './checkins.js';
+import { checkIns, proactiveNotices } from './checkins.js';
 import { fitToScreen, followConversation, sidePanel } from './chat-layout.js';
 import { otherEmail } from './other-email.js';
 import { keepSignedUp, notificationsScreen, offerNotifications, turnOffHere } from './push.js';
@@ -72,9 +72,10 @@ async function api(path, data) {
 }
 
 // `main` opens home on its main screen instead of in the middle of the chat.
-function openView(name, { navigate = true, focus = true, main = false } = {}) {
+function openView(name, { navigate = true, focus = true } = {}) {
   if (!$(name)?.hasAttribute('data-view')) name = 'home';
   const calendarWasHidden = $('calendar').hidden;
+  const previousView = currentView;
   currentView = name;
   document.body.dataset.screen = name;
   document.querySelectorAll('[data-view]').forEach(view => {
@@ -90,15 +91,21 @@ function openView(name, { navigate = true, focus = true, main = false } = {}) {
     history.pushState({ screens: (history.state?.screens ?? 0) + 1 }, '', name === 'home' ? '/' : '#' + name);
   }
   // The browser's own Back button returns to home the way the person left it.
-  if (name === 'home' && navigate) follow.showMain(main);
+  if (name === 'home') {
+    if (previousView !== 'home' && !$('ask').disabled && $('answer').hidden && !$('request-turn').hidden) {
+      renderTranscript();
+      $('request-turn').hidden = true;
+    }
+    follow.showMain(false);
+  }
   follow.arrows();
   if (calendarWasHidden && !$('calendar').hidden && !firstStatus) calendar.show();
   if (focus) {
     window.scrollTo(0, 0);
     // On a phone, the main screen stays in full view instead of opening the keyboard.
-    const heading = name === 'home' ? $(main && matchMedia('(pointer: coarse)').matches ? 'greeting' : 'request') : $(name).querySelector('h2');
+    const heading = name === 'home' ? $('request') : $(name).querySelector('h2');
     if (name !== 'home') heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
+    if (name !== 'home' || !matchMedia('(pointer: coarse)').matches) heading.focus({ preventScroll: true });
   }
   library.show(name);
   if (name === 'devices') linkedDevices.show();
@@ -129,13 +136,13 @@ const calendar = homeCalendar({ $, api, onChange(label) {
 } });
 document.querySelectorAll('[data-open-view]').forEach(link => link.addEventListener('click', event => {
   event.preventDefault();
-  openView(link.dataset.openView, { main: true });
+  openView(link.dataset.openView);
 }));
-$('go-home').addEventListener('click', () => openView('home', { main: true }));
+$('go-home').addEventListener('click', () => openView('home'));
 $('go-chat').addEventListener('click', () => openView('home'));
 $('go-back').addEventListener('click', () => {
   if (currentView !== 'home' && history.state?.screens) history.back();
-  else openView('home', { main: true });
+  else openView('home');
 });
 window.addEventListener('popstate', () => openView(location.hash.slice(1), { navigate: false }));
 // The grouped tool menu behaves like a lightweight app menu, not a separate screen.
@@ -742,6 +749,7 @@ checkIns({
     $('request').focus();
   },
 }).start();
+proactiveNotices({ api, $, openView, openEmail }).start();
 otherMail = otherEmail({ api, $, refresh, onConnected: () => helper.offer().catch(() => {}) });
 refresh().then(() => {
   if (tappedEmail) openEmail(tappedEmail);

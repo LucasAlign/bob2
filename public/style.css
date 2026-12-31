@@ -651,3 +651,31 @@ body:not([data-screen=home]) #today .work-dashboard { grid-template-columns: rep
 @media (max-width: 40rem) {
   body:not([data-screen=home]) #today .work-dashboard { grid-template-columns: 1fr; }
 }
+
+/* Conversation first. Tools are reached by asking Bob; the one profile
+   shortcut opens Connections, with an optional menu on that settings page. */
+body[data-screen=home] .top .top-actions,
+body[data-screen=home] .top .go,
+body[data-screen=home] .prompt-suggestions,
+body[data-screen=home] .go-chat,
+body[data-screen=home] .side,
+body[data-screen=home] .side-backdrop { display: none !important; }
+@media (min-width: 64rem) {
+  body[data-screen=home].side-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "top" "chat" "dock";
+  }
+}
+body[data-screen=home] .top { justify-content: center; }
+body[data-screen=home] .brand { padding: .15rem .25rem; }
+body[data-screen=home] .contact-identity small { display: none; }
+body[data-screen=home] .contact-avatar { width: 2.2rem; height: 2.2rem; }
+body[data-screen=home] .contact-identity strong { font-size: 1rem; }
+body[data-screen=home] .voice .orb { display: none; }
+body[data-screen=home] .voice { padding-block: 1.4rem; }
+body:not([data-screen=connections]):not([data-screen=home]) .tools-menu { display: none; }
+body[data-screen=home] .push-offer { margin: .4rem 0; }
+#proactive-notices { margin: .3rem 0; }
+#proactive-notices .checkin-card { width: fit-content; max-width: min(100%, 40rem); background: var(--incoming); border: 0; border-radius: 1.15rem 1.15rem 1.15rem .3rem; }
+#proactive-notices .notice-time { font-size: .82rem; font-weight: 500; color: var(--muted); margin-bottom: .35rem; }
+#proactive-notices .notice-body { white-space: pre-wrap; font-weight: 400; overflow-wrap: anywhere; }

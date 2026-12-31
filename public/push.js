@@ -85,7 +85,7 @@ export async function turnOnNotifications() {
   }
   const permission = await Notification.requestPermission();
   if (permission === 'denied') return blockedHelp();
-  if (permission !== 'granted') return 'Okay, notifications stay off. You can turn them on any time under Tools, Notifications.';
+  if (permission !== 'granted') return 'Okay, notifications stay off. You can ask Bob to open notifications any time.';
   const { publicKey } = await (await fetch('/api/push')).json();
   const worker = await registration();
   await navigator.serviceWorker.ready;
@@ -159,7 +159,19 @@ export function notificationsScreen({ $, openView }) {
   const say = message => { status.textContent = message; };
 
   async function render() {
-    const [state, data] = await Promise.all([pushState(), fetch('/api/push').then(response => response.json())]);
+    const [state, data, proactive] = await Promise.all([pushState(), fetch('/api/push').then(response => response.json()),
+      fetch('/api/proactive').then(response => response.json())]);
+    const enabled = proactive.preference === 'on';
+    $('proactive-settings').replaceChildren(
+      element('h3', 'Proactive updates in chat'),
+      element('p', enabled ? 'Bob is watching connected email and calendar and will post important updates in our conversation.' :
+        'Let Bob watch connected email and calendar and post important updates in our conversation, even without device notifications.'),
+      button(enabled ? 'Turn off chat updates' : 'Turn on chat updates', 'quiet big-button', async () => {
+        await post('proactive/settings', { on: !enabled, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        window.dispatchEvent(new Event('bob:proactive'));
+        await render();
+        say(enabled ? 'Chat updates are off.' : 'Chat updates are on.');
+      }, say));
     const devices = data.devices ?? [];
     const here = localStorage.getItem(deviceKey);
     const top = $('push-top');

@@ -212,9 +212,18 @@ const alertCalendars = session => calendarSources(session).filter(({ key }) => l
 const endedGoogle = () => linkedMail.list().filter(account => account.provider === 'google' && account.secret.broken).map(account => account.email);
 const googleSignins = session => ['google', 'mail', 'calendar'].filter(service => session[service]?.refresh);
 async function checkAlerts(account) {
-  if (!account.delivery.devices().length) return;
+  const hasPush = account.delivery.devices().length > 0;
+  if (!hasPush && !account.alerts.chatEnabled()) return;
   const session = sessionFor(account);
-  const send = (message, { ttl }) => delivery.send(message, { ...pushOptions, ttl });
+  const epoch = alerts.chatEpoch();
+  const send = async (message, { ttl, key = message.tag + ':' + Date.now() }) => {
+    const kept = alerts.publishChat(message, { ttl, key, epoch });
+    // A persisted chat notice is independently useful; push remains optional.
+    const pushed = hasPush ? await delivery.send(message, { ...pushOptions, ttl }).catch(error => {
+      console.error('Alert push:', error.message); return false;
+    }) : false;
+    return kept || pushed;
+  };
   const before = googleSignins(session);
   const lostBefore = endedGoogle();
   await refreshTokens(session);
@@ -1656,6 +1665,10 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
     alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 } });
+  if (path === '/api/proactive' && req.method === 'GET') return send(res, 200, {
+    preference: alerts.chatPreference(), notices: alerts.chatNotices(),
+    available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 }
+  });
   if (path === '/api/sorted' && req.method === 'GET') return send(res, 200, { emails: triage.list(), ai: modelConfigured() });
   if (path === '/api/companion' && req.method === 'GET') {
     return send(res, 200, { turns: companion.turns(40), memories: companion.memories(), topics });
@@ -1874,6 +1887,7 @@ async function apiRoutes(req, res, path, session) {
     session.mail = null;
     session.drive = null;
     if (!gmailToken(session)) triage.forget('gmail');
+    alerts.clearChatNotices();
     return send(res, 200, { disconnected: true });
   }
   function queue(fields) {
@@ -2008,6 +2022,7 @@ async function apiRoutes(req, res, path, session) {
     const provider = linkedMail.get(text(input.id, 16))?.provider;
     if (!linkedMail.remove(text(input.id, 16))) throw problem(404, 'That email account is already disconnected.');
     triage.forget(text(input.id, 16));
+    alerts.clearChatNotices();
     // Also withdraw the permission saved on the computer, when it is reachable. Without an account here, Bob never asks it for email anyway.
     if (provider === outlookPc) askHelper(session, 'mail-forget').catch(() => {});
     return send(res, 200, { removed: true });
@@ -2045,6 +2060,13 @@ async function apiRoutes(req, res, path, session) {
     triage.rule(text(input.address, 254).toLowerCase(), text(input.level, 10));
     return send(res, 200, { emails: triage.list() });
   }
+  if (path === '/api/proactive/settings') {
+    if (typeof input.on !== 'boolean') throw problem(400, 'Choose whether Bob should send proactive updates.');
+    alerts.setChat(input.on);
+    if (input.timeZone) alerts.setTimeZone(calendarZone(input.timeZone));
+    return send(res, 200, { preference: alerts.chatPreference(), notices: alerts.chatNotices() });
+  }
+  if (path === '/api/proactive/dismiss') return send(res, 200, { dismissed: alerts.dismissChat(text(input.id, 64)) });
   if (path === '/api/push/settings') {
     alerts.turn(text(input.kind, 20), input.on === true);
     return send(res, 200, { alerts: alerts.settings() });
@@ -2072,6 +2094,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/memory/forget-all') {
     if (input.confirm !== 'forget everything') throw problem(400, 'Confirm before Bob forgets everything.');
     companion.forgetAll();
+    alerts.clearChatNotices();
     asks.clear();
     return send(res, 200, { forgotten: true });
   }
@@ -2099,6 +2122,7 @@ async function apiRoutes(req, res, path, session) {
     session.calendar = null;
     session.oauth = null;
     if (!gmailToken(session)) triage.forget('gmail');
+    alerts.clearChatNotices();
     return send(res, 200, { disconnected: true });
   }
   if (path === '/api/start') {
@@ -2325,8 +2349,8 @@ async function connectGoogle(session, token, adding) {
     linkedMail.save('google', email, { ...token, refresh }, linked?.id);
     return 'added';
   }
-  if (known) { linkedMail.remove(linked.id); triage.forget(linked.id); }
-  if (main?.email && email && main.email !== email) triage.forget('gmail');
+  if (known) { linkedMail.remove(linked.id); triage.forget(linked.id); alerts.clearChatNotices(); }
+  if (main?.email && email && main.email !== email) { triage.forget('gmail'); alerts.clearChatNotices(); }
   session.google = { ...token, refresh: token.refresh ?? main?.refresh, ...(email ? { email } : {}) };
   endings.clear('google');
   vault.sync(session);

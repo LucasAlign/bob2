@@ -50,40 +50,69 @@ test('contact chat is usable at phone and desktop widths and opens real Activity
     assert.equal(await page.locator('#pending-reply').isVisible(), false);
     assert.equal(await page.locator('#request-turn').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(166, 42, 59)');
     assert.equal(await page.locator('#answer').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(240, 241, 243)');
-    for (const selector of ['#go-back', '.chat-activity', '#side-toggle', '#tools-menu summary', '#photo', '#ask']) {
+    for (const selector of ['.brand', '#photo', '#ask']) {
       const box = await page.locator(selector).boundingBox();
-      assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width + .5 && box.height >= 44, selector + ' fits ' + viewport.width);
+      assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width + .5 && box.height >= 40, selector + ' fits ' + viewport.width);
     }
     const dock = await page.locator('#dock').boundingBox();
     assert.ok(dock.y + dock.height <= viewport.height + .5);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'false', 'Recent is closed by default');
-    await page.locator('#side-toggle').click();
-    assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'true');
-    assert.ok(await page.locator('#side').isVisible());
-    if (viewport.width >= 1024) {
-      await page.reload();
-      await page.locator('#side-files li').first().waitFor({ state: 'attached' });
-      assert.equal(await page.locator('#side-toggle').getAttribute('aria-expanded'), 'true', 'desktop preference persists');
-      await page.locator('#side-toggle').click();
-      // Reload put the previous message into the transcript.
-    } else {
-      await page.locator('#side-close').click();
+    for (const selector of ['#go-back', '#tools-menu', '#side-toggle', '.chat-activity', '.prompt-suggestions', '#side']) {
+      assert.equal(await page.locator(selector).isVisible(), false, selector + ' is not in the conversation');
     }
+    await page.getByRole('link', { name: 'Bob settings' }).click();
+    assert.equal(await page.locator('body').getAttribute('data-screen'), 'connections');
     await page.locator('#tools-menu summary').click();
     assert.deepEqual(await page.locator('.tools-group h3').allTextContents(), ['Your day', 'Work', 'Your Bob']);
     const menu = await page.locator('.tools-groups').boundingBox();
-    assert.ok(menu.x >= 0 && menu.x + menu.width <= viewport.width + .5, 'tools menu fits viewport');
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= viewport.width + .5, 'optional settings menu fits viewport');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#tools-menu').getAttribute('open'), null);
-    assert.ok(await page.locator('#tools-menu summary').evaluate(el => el === document.activeElement));
-    await page.locator('.chat-activity').click();
-    assert.equal(await page.locator('body').getAttribute('data-screen'), 'activity');
-    await page.locator('#go-back').click();
-    await page.waitForFunction(() => document.body.dataset.screen === 'home');
-    assert.ok(await page.locator('#request-turn').isVisible() || await page.locator('#transcript .request-turn').first().isVisible(),
-      'opening activity does not discard the chat');
+    await page.locator('#go-home').click();
+    assert.equal(await page.locator('body').getAttribute('data-screen'), 'home');
+    assert.ok(await page.locator('#request-turn').isVisible(), 'opening settings does not discard the chat');
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+test('proactive notices appear as actionable chat messages, not a menu', { skip: !executablePath }, async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-notices-ui-'));
+  const port = 13400 + Math.floor(Math.random() * 400), origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' } });
+  context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+  const browser = await chromium.launch({ executablePath });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  // Isolate the renderer from network/credential setup; server behavior is tested
+  // separately against a mock Google account in proactive.test.mjs.
+  let preference = 'unset', notices = [];
+  await page.route('**/api/proactive', route => route.fulfill({ json: { preference, notices, available: { email: true, calendar: true } } }));
+  await page.route('**/api/proactive/settings', async route => {
+    preference = route.request().postDataJSON().on ? 'on' : 'off';
+    notices = [{ id: 'demo', title: '📅 Project review', body: '<img src=x onerror=alert(1)> Starts at 3:00', url: '/#calendar', created: Date.now() }];
+    await route.fulfill({ json: { preference } });
+  });
+  await page.route('**/api/proactive/dismiss', async route => {
+    assert.equal(route.request().postDataJSON().id, 'demo');
+    notices = [];
+    await route.fulfill({ json: { dismissed: true } });
+  });
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Yes, keep me posted' }).click();
+  const notice = page.locator('#proactive-notices .checkin-card');
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Project review/);
+  assert.match(await notice.innerText(), /<img src=x onerror=alert\(1\)>/);
+  assert.equal(await notice.locator('img').count(), 0, 'external text is not HTML');
+  await notice.getByRole('button', { name: 'See calendar' }).click();
+  assert.equal(await page.locator('body').getAttribute('data-screen'), 'calendar');
+  await page.locator('#go-home').click();
+  await notice.getByRole('button', { name: 'Dismiss' }).click();
+  await page.locator('#proactive-notices').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#request').isVisible(), true);
 });

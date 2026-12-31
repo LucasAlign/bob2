@@ -5,7 +5,7 @@ const realFetch = globalThis.fetch;
 const scope = name => 'https://www.googleapis.com/auth/' + name;
 const all = ['gmail.modify', 'calendar.events.freebusy', 'calendar.calendarlist.readonly', 'calendar.events'].map(scope).join(' ');
 const old = ['gmail.compose', 'calendar.events.freebusy', 'calendar.events.owned'].map(scope).join(' ');
-const mail = (id, subject, from, labels, extra = {}) => ({ id, threadId: 't-' + id, labelIds: labels, internalDate: String(Date.parse('2026-12-20T15:00:00Z')), snippet: subject,
+const mail = (id, subject, from, labels, extra = {}) => ({ id, threadId: 't-' + id, labelIds: labels, internalDate: String(extra.received ?? Date.parse('2026-12-20T15:00:00Z')), snippet: subject,
   payload: { mimeType: 'multipart/mixed', headers: [['Subject', subject], ['From', from], ['To', 'ann@gmail.example, joe@friends.example'], ['Cc', 'pat@friends.example'],
     ['Delivered-To', 'ann@gmail.example'], ['Message-ID', '<' + id + '@example>']].map(([name, value]) => ({ name, value })),
   parts: [{ mimeType: 'text/plain', body: { data: Buffer.from('Hello from ' + subject).toString('base64url') } }, ...(extra.parts ?? [])] } });
@@ -20,7 +20,7 @@ const first = {
 };
 const second = {
   email: 'ann.work@gmail.example',
-  mail: new Map([mail('w1', 'Budget review', 'Gary <gary@work.example>', ['INBOX', 'UNREAD'])].map(row => [row.id, row])),
+  mail: new Map([mail('w1', 'Budget review', 'Gary <gary@work.example>', ['INBOX', 'UNREAD'], { received: Date.now() - 60000 })].map(row => [row.id, row])),
   drafts: new Map(), sent: [], notified: [], events: new Map(),
 };
 let state = first;

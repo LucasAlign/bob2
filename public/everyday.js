@@ -155,6 +155,19 @@ export function intentFor(request, now = new Date()) {
   if (/^(?:sort|triage|go through|sift through|prioriti[sz]e)\s+(?:through )?(?:my |the )?(?:new )?(?:e-?mails?|inbox|mail)(?: for me)?[.!?]?$|^(?:what'?s|what is|which e-?mails? (?:is|are)|show me what'?s)\s+important\s*(?:in my (?:e-?mails?|inbox|mail))?[.!?]?$|^(?:open|show(?: me)?)\s+(?:my |the )?(?:sorted|important) (?:e-?mails?|mail)[.!?]?$/i.test(polite)) return { kind: 'view', view: 'sorted' };
   const work = productivityIntent(phrase, now);
   if (work) return work;
+  // The chat is the only front door. Explicit requests for an existing tool
+  // open that tool, while action requests continue through the normal agent.
+  const toolName = polite.replace(/[?!.]+$/, '').match(/^(?:open|show(?: me)?|view|go to)\s+(?:my |the |bob's )?(.+)$/i)?.[1]?.toLowerCase();
+  const chatTools = { calendar: 'calendar', notes: 'notes', workflows: 'workflows',
+    routines: 'workflows', 'work queue': 'queue', queue: 'queue', memory: 'memory',
+    devices: 'devices', 'linked devices': 'devices', 'search work': 'work-search',
+    'work search': 'work-search', settings: 'connections', connections: 'connections',
+    grants: 'grants', 'grant applications': 'grants', 'saved work': 'saved',
+    'saved drafts': 'saved', 'quick links': 'shortcuts', shortcuts: 'shortcuts',
+    notifications: 'notifications', 'proactive updates': 'notifications',
+    today: 'today', activity: 'activity', projects: 'projects', tasks: 'projects',
+    'projects & tasks': 'projects', 'sorted emails': 'sorted', 'sorted email': 'sorted' };
+  if (toolName && Object.hasOwn(chatTools, toolName)) return { kind: 'view', view: chatTools[toolName] };
   const grant = /\b(?:grant applications?|grant forms?|apply for (?:a |the )?grant|(?:train|teach)\b.+\b(?:organizations?|nonprofits?)|organi[sz]ation profiles?)\b/i.test(phrase);
   const publicUrl = phrase.match(/https?:\/\/[^\s<>"“”]+/i)?.[0];
   const browse = /^(?:(?:can|could|would) you |please |hey bob[, ]+)*(?:open|inspect|visit|browse|show me|go to)\s+(?:(?:the |a |this )?(?:website|web ?page|public page|link|form)\b|https?:\/\/)/i.test(phrase);
@@ -1340,19 +1353,6 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
     if (modelEnabled()) $('photo').click();
   }
 
-  function helpButtons() {
-    const big = (label, handler) => { const node = button(label, handler); node.classList.add('big-button'); return node; };
-    const row = make('div');
-    row.className = 'help-buttons';
-    row.append(
-      big('🔎 Find something I lost', findPrompt),
-      big('⏰ Set a reminder', reminderPrompt),
-      big('📷 Read a letter or bill', letterPrompt),
-      big('✉️ Write an email', () => email({ recipient: '', subject: '', body: '' })),
-    );
-    return [row];
-  }
-
   function scamWarning(voice) {
     const message = 'Please be careful: this sounds like a scam. Real government offices, banks, and companies never ask you to pay with gift cards, ' +
       'wire money, or crypto, and they don’t threaten you to pay today. Don’t pay, don’t call the number they gave, and don’t share any codes. ' +
@@ -1393,7 +1393,7 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
           await Promise.all(undo.map(row => api('checkins/remove', { id: row.id }).catch(() => {})));
           window.dispatchEvent(new Event('bob:checkins'));
           answer('Okay, I won’t remind you to ' + undo.map(row => yours(row.text)).join(' or ') + '.');
-        } else answer('Okay, I stopped. What would you like to do?', ...helpButtons());
+        } else answer('Okay, I stopped. What would you like to do?');
         return;
       }
       lastReminders = [];
@@ -1470,11 +1470,11 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
       else if (intent.kind === 'phrases') showPhrases();
       else if (scamSigns(effectiveRequest)) scamWarning(voice);
       else if (/^(?:hi|hello|hey|good (?:morning|afternoon|evening))\b[\s\w,!?.]{0,20}$/i.test(effectiveRequest)) {
-        answer('Hello! I’m Bob. Tell me what you need in your own words, or pick one of these:', ...helpButtons());
+        answer('Hey! I’m here. What can I do for you?');
       } else {
         asked.outcome = modelEnabled() ? 'failed' : 'lost';
         const teachIt = button('Teach Bob what this means', () => teach('', request.slice(0, 120)));
-        answer('I didn’t quite understand that, but that’s okay. Try saying it another way, or pick one of these:', ...helpButtons(), teachIt);
+        answer('I didn’t quite understand that. Tell me what you want to accomplish in your own words.', teachIt);
         if (voice) say('I didn’t quite understand. Try saying it another way.');
       }
       if (intent.reply && intent.kind !== 'chat' && !$('answer').hidden && !status.textContent) status.textContent = intent.reply;
