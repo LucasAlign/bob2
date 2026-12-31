@@ -1,5 +1,9 @@
 # Bob 2.0
 
+## Standalone Bob for Collab
+
+The independent Node 24 backend lives in [backend/](backend/README.md). See [release gates](backend/RELEASE.md), [Collab integration](integrations/collab/README.md), and [verified subscriber synchronization](backend/subscription-runbook.md). Run `npm run test:backend` and `npm run test:collab` for the new service. The legacy Windows pilot below is independent of the member backend.
+
 A voice-first Windows pilot for finding and opening files, checking your schedule, and drafting email. It also handles the original proposal follow-up from file search through meeting suggestions and a saved task.
 
 ## Run the pilot

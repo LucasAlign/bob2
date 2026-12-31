@@ -1,0 +1,10 @@
+import { createToolServer } from './transport.mjs';
+import { createAuthenticatedBroker } from './authenticated.mjs';
+import { parsePilotOwners } from './protocol.mjs';
+if(process.env.BOB_AUTH_BROWSER_ENABLED!=='true')throw Error('Authenticated browser remains disabled until pilot enablement is explicit.');
+const sites=JSON.parse(process.env.BOB_AUTH_BROWSER_SITES??'[]');
+if(!Array.isArray(sites)||!sites.length)throw Error('Authenticated browser requires an explicit reviewed site policy.');
+const broker=createAuthenticatedBroker({sites,allowedOwners:parsePilotOwners(process.env.BOB_AUTH_BROWSER_PILOT_OWNERS),maxSessions:Number(process.env.BOB_AUTH_BROWSER_MAX_SESSIONS??2)});
+const server=createToolServer({secret:process.env.BOB_AUTH_BROWSER_SECRET,handle:broker.handle,service:'bob-authenticated-browser',maxConcurrent:6});
+server.listen(Number(process.env.BOB_AUTH_BROWSER_PORT??3260),process.env.BOB_AUTH_BROWSER_HOST??'127.0.0.1',()=>console.log('Bob authenticated browser pilot ready.'));
+for(const event of ['SIGINT','SIGTERM'])process.on(event,()=>server.close(()=>broker.close()));

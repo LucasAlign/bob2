@@ -1,0 +1,13 @@
+{
+  "name": "@lucasalign/bob-backend",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "start:postgres": "node --env-file-if-exists=.env postgres/main.mjs"
+  },
+  "dependencies": { "postgres": "3.4.9" }
+}
+

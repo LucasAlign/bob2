@@ -1,0 +1,102 @@
+name: Bob standalone API and member journey
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'integrations/collab/**'
+      - 'test/backend*.mjs'
+      - 'test/collab-ui.test.mjs'
+      - 'test/subscription-sync.test.mjs'
+      - 'test/model-router.test.mjs'
+      - 'test/postgres.integration.test.mjs'
+      - 'test/browser-inspector.test.mjs'
+      - 'test/workbench.test.mjs'
+      - 'test/computer-use.test.mjs'
+      - 'test/authenticated-browser.test.mjs'
+      - 'test/production-preflight.test.mjs'
+      - '.github/workflows/bob-backend-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Standalone API, security, subscription and recovery tests
+        run: node --test test/backend.test.mjs test/backend-ops.test.mjs test/subscription-sync.test.mjs test/model-router.test.mjs test/workbench.test.mjs test/production-preflight.test.mjs
+      - name: Container build
+        run: docker build -f backend/Dockerfile -t bob-standalone-ci .
+      - run: docker build -f backend/workbench/Dockerfile -t bob-connector-ci .
+  member-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: node --test test/collab-ui.test.mjs
+
+  postgres-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bob_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      BOB_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/bob_test
+      BOB_PG_ALLOW_LOCAL_INSECURE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix backend --ignore-scripts
+      - name: Real multi-replica PostgreSQL runtime
+        run: node --test test/postgres.integration.test.mjs
+      - name: Production PostgreSQL image
+        run: docker build -f backend/postgres/Dockerfile -t bob-postgres-ci .
+  isolated-inspector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Public browser isolation and signed request tests
+        run: node --test test/browser-inspector.test.mjs test/computer-use.test.mjs test/authenticated-browser.test.mjs
+      - name: Inspector image
+        run: docker build -f backend/browser/Dockerfile -t bob-inspector-ci .
+      - run: docker build -f backend/workbench/Computer.Dockerfile -t bob-computer-ci .
+      - run: docker build -f backend/workbench/AuthComputer.Dockerfile -t bob-auth-browser-ci .
+
