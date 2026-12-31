@@ -486,7 +486,6 @@ function renderTranscript(skip = 0) {
     nodes.push(node);
   }
   $('transcript').replaceChildren(...nodes);
-  $('transcript').scrollTop = $('transcript').scrollHeight;
   $('transcript').hidden = !shown.length;
   $('new-conversation').hidden = !turns.length;
 }
