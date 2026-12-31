@@ -36,6 +36,7 @@ import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
 import { alertStore, eventLead, worthAlerting } from './alerts.mjs';
 import { messagesPilot } from './messages-pilot.mjs';
+import { smsConfig, smsPilot, signedSms, twiml } from './sms-pilot.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -95,7 +96,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), messages: messagesPilot(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), messages: messagesPilot(database), sms: smsPilot(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
   },
 });
 accounts.openAll();
@@ -108,12 +109,13 @@ const checkins = accounts.scoped('checkins');
 const delivery = accounts.scoped('delivery');
 const alerts = accounts.scoped('alerts');
 const messages = accounts.scoped('messages');
+const sms = accounts.scoped('sms');
 const triage = accounts.scoped('triage');
 const linkedMail = accounts.scoped('mail');
 const approvals = accounts.scoped('approvals');
 const asks = accounts.scoped('asks');
 // Old requests go away on time even for someone who hasn't been back.
-const cleanAsks = () => { for (const account of accounts.all()) { account.asks.cleanup(); account.messages.cleanup(); } };
+const cleanAsks = () => { for (const account of accounts.all()) { account.asks.cleanup(); account.messages.cleanup(); account.sms.cleanup(); } };
 cleanAsks();
 setInterval(cleanAsks, 3600000).unref();
 
@@ -263,6 +265,8 @@ setInterval(async () => {
 // gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
 const signInRequired = googleConfigured;
 const messagesPilotEnabled = signInRequired && process.env.BOB_MESSAGES_PILOT === '1';
+const smsPilotCfg = signInRequired ? smsConfig(process.env, origin) : null;
+const smsOwner = account => !!smsPilotCfg && normalEmail(emailOf(account)) === smsPilotCfg.email && access.allows(identityOf(account));
 const access = accessList({ dataDir, DatabaseSync });
 
 // Snapshot every few minutes, and once more when Bob is stopped (publishing stops the old copy).
@@ -1203,6 +1207,7 @@ function endAccess(key) {
   account.db.prepare('DELETE FROM logins').run();
   account.delivery.removeAll(); // Their phones stop getting notifications too.
   account.messages.revoke();
+  account.sms.revoke();
   const session = browsers.get(key);
   if (!session) return account.db.prepare('DELETE FROM paired_devices').run();
   codes.delete(session.code);
@@ -1669,6 +1674,7 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
     alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 } });
+  if (path === '/api/sms-pilot' && req.method === 'GET') return send(res, 200, smsOwner(session.account) ? sms.status(smsPilotCfg) : { enabled:false, pending:false });
   if (path === '/api/messages-pilot' && req.method === 'GET') return send(res, 200, messagesPilotEnabled ? messages.status() : { connected:false, online:false, notices:[] });
   if (path === '/api/proactive' && req.method === 'GET') return send(res, 200, {
     preference: alerts.chatPreference(), notices: alerts.chatNotices(), textNotices: messagesPilotEnabled ? messages.status().notices : [],
@@ -1727,7 +1733,7 @@ async function apiRoutes(req, res, path, session) {
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
       account: (({ email, name, login, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, login: login ?? null, guest: guest === '1',
         admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
-      signInRequired, messagesPilotEnabled,
+      signInRequired, messagesPilotEnabled, smsPilotAvailable:smsOwner(session.account),
       // Requests are only logged where an admin can read them, and each person is told once.
       asksLogged: signInRequired, asksNotice: signInRequired && !asks.told(),
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
@@ -2065,6 +2071,11 @@ async function apiRoutes(req, res, path, session) {
     triage.rule(text(input.address, 254).toLowerCase(), text(input.level, 10));
     return send(res, 200, { emails: triage.list() });
   }
+  if (path === '/api/sms-pilot/pair') {
+    if (!smsOwner(session.account) || input.consent !== 'dedicated-text-test') throw problem(403, 'Texting pilot unavailable.');
+    return send(res, 200, sms.pair(smsPilotCfg));
+  }
+  if (path === '/api/sms-pilot/revoke') { sms.revoke(); return send(res,200,{ disconnected:true }); }
   if (path === '/api/messages-pilot/pair') {
     if (!messagesPilotEnabled || !input.consent || input.consent !== 'selected-read-only-signals') throw problem(403, 'Sign in and explicitly approve the selected Messages pilot.');
     return send(res, 200, messages.pair(session.account.key));
@@ -2111,6 +2122,7 @@ async function apiRoutes(req, res, path, session) {
     if (input.confirm !== 'forget everything') throw problem(400, 'Confirm before Bob forgets everything.');
     companion.forgetAll();
     messages.revoke();
+    sms.revoke();
     alerts.clearChatNotices();
     asks.clear();
     return send(res, 200, { forgotten: true });
@@ -2250,6 +2262,16 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
     const url = new URL(req.url, origin);
     const path = url.pathname;
+    if (path === '/webhooks/sms') {
+      if (!smsPilotCfg || req.url !== '/webhooks/sms') throw problem(404,'Not found.');
+      if (req.method !== 'POST') throw problem(405,'Use POST.');
+      if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') throw problem(415,'Expected form data.');
+      const event = signedSms((await received(req, 16384)).toString('utf8'), req.headers['x-twilio-signature'], smsPilotCfg);
+      const owners = accounts.all().filter(smsOwner);
+      const answer = event && owners.length === 1 ? owners[0].sms.receive(event,smsPilotCfg) : '';
+      res.writeHead(200, {'Content-Type':'application/xml; charset=utf-8'});
+      return res.end(twiml(answer));
+    }
     if (path === '/device/messages/event' || path === '/device/messages/heartbeat') {
       if (req.method !== 'POST') throw problem(405, 'Use POST.');
       const match = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);
