@@ -31,6 +31,7 @@ export function followConversation($, scroller) {
   const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
   let lastTop = scroller.scrollTop;
   let touchY = null;
+  let positionedLongAnswer = false;
   let main = false;
   const hasChat = () => ['transcript', 'request-turn', 'answer', 'proposal-panel', 'checkins', 'proactive-notices'].some(id => !$(id).hidden);
   const conversing = () => !main && hasChat();
@@ -70,7 +71,8 @@ export function followConversation($, scroller) {
     const turn = $('request-turn');
     const answer = $('answer');
     // A long answer is read from its top, with the question just above it, like a chat app does.
-    if (!turn.hidden && !answer.hidden && turn.offsetHeight + answer.offsetHeight + 24 > scroller.clientHeight) {
+    if (!positionedLongAnswer && !turn.hidden && !answer.hidden && turn.offsetHeight + answer.offsetHeight + 24 > scroller.clientHeight) {
+      positionedLongAnswer = true;
       moveTo(turn.offsetTop - scroller.offsetTop - 12);
       following = false;
     } else moveTo(scroller.scrollHeight);
@@ -97,7 +99,7 @@ export function followConversation($, scroller) {
   soon();
   return {
     // Called when the person sends something: jump to the bottom and follow Bob's answer.
-    sent() { main = false; lastTop = scroller.scrollTop; following = true; soon(); },
+    sent() { main = false; positionedLongAnswer = false; lastTop = scroller.scrollTop; following = true; soon(); },
     // The main screen, with the chat put aside but not cleared; false brings the chat back.
     showMain(show) { main = show; lastTop = scroller.scrollTop; following = !show; settle(); },
     arrows,

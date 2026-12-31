@@ -234,6 +234,15 @@ test('reading older chat stays put during new messages and layout changes', { sk
       const s = document.querySelector('main');
       return s.scrollHeight - s.clientHeight - s.scrollTop < 2;
     });
+    // A long answer may initially position itself at its beginning, but must
+    // not force the reader back there after they return to the bottom.
+    await page.locator('#answer-content').evaluate(el => { el.textContent = 'Long answer. '.repeat(1000); });
+    await page.waitForTimeout(80);
+    await page.locator('main').evaluate(s => { s.scrollTop = s.scrollHeight; });
+    await page.waitForTimeout(80);
+    await page.locator('#answer-content').evaluate(el => { el.append(' Another update.'); });
+    await page.waitForTimeout(80);
+    assert.ok(await page.locator('main').evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop < 2), 'long answer must not reset after scrolling to its end');
     await page.close();
   }
 });
