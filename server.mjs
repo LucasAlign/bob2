@@ -36,6 +36,7 @@ import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
 import { alertStore, eventLead, worthAlerting } from './alerts.mjs';
 import { messagesPilot } from './messages-pilot.mjs';
+import { codexPilot } from './codex-pilot.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -95,7 +96,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), messages: messagesPilot(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), messages: messagesPilot(database), codex: codexPilot(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
   },
 });
 accounts.openAll();
@@ -264,6 +265,12 @@ setInterval(async () => {
 const signInRequired = googleConfigured;
 const messagesPilotEnabled = signInRequired && process.env.BOB_MESSAGES_PILOT === '1';
 const access = accessList({ dataDir, DatabaseSync });
+// No hosted production or guest mode, and no implicit access for other admins.
+// The prototype runs only fixed synthetic code; no provider key is read.
+const codexOwner = normalEmail(process.env.BOB_CODEX_PILOT_OWNER);
+const codexEnabled = localOnly && ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname) && signInRequired && process.env.BOB_CODEX_PILOT === 'mock' &&
+  Boolean(codexOwner) && access.people().some(person => person.owner && person.email === codexOwner);
+
 
 // Snapshot every few minutes, and once more when Bob is stopped (publishing stops the old copy).
 if (backups) {
@@ -1203,6 +1210,7 @@ function endAccess(key) {
   account.db.prepare('DELETE FROM logins').run();
   account.delivery.removeAll(); // Their phones stop getting notifications too.
   account.messages.revoke();
+  account.codex.clear();
   const session = browsers.get(key);
   if (!session) return account.db.prepare('DELETE FROM paired_devices').run();
   codes.delete(session.code);
@@ -1662,6 +1670,12 @@ async function api(req, res, path) {
 
 async function apiRoutes(req, res, path, session) {
   if (path.startsWith('/api/admin/')) return adminRoutes(req, res, path, session);
+  if (path === '/api/codex-pilot/command') {
+    if (!codexEnabled || normalEmail(emailOf(session.account)) !== codexOwner || !access.isAdmin(codexOwner))
+      throw problem(403, 'The private Codex demo is not enabled for this account.');
+    if (req.method !== 'POST') throw problem(405, 'Use POST.');
+    return send(res, 200, session.account.codex.command(await json(req, 1024)));
+  }
   if (path === '/api/checkins' && req.method === 'GET') {
     checkins.cleanup();
     const withDelivery = row => ({ ...row, delivery: row.kind === 'reminder' ? delivery.summary(row.id, row.due) : null });
@@ -2111,6 +2125,7 @@ async function apiRoutes(req, res, path, session) {
     if (input.confirm !== 'forget everything') throw problem(400, 'Confirm before Bob forgets everything.');
     companion.forgetAll();
     messages.revoke();
+    session.account.codex.clear();
     alerts.clearChatNotices();
     asks.clear();
     return send(res, 200, { forgotten: true });
