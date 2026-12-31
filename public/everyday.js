@@ -398,7 +398,9 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
   }
 
   function readAloud(message) {
-    return button('Read aloud', () => say(message));
+    const read = button('Read aloud', () => say(message));
+    read.classList.add('read-aloud');
+    return read;
   }
 
   function button(label, handler) {
