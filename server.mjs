@@ -35,6 +35,7 @@ import { companionStore, topics } from './companion.mjs';
 import { checkinStore, zonedTime } from './checkins.mjs';
 import { deliveryStore } from './delivery.mjs';
 import { alertStore, eventLead, worthAlerting } from './alerts.mjs';
+import { messagesPilot } from './messages-pilot.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
@@ -94,7 +95,7 @@ const accounts = accountStore({
   DatabaseSync,
   setup: database => {
     database.exec(schema);
-    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
+    return { vault: tokenVault(database, dataDir), workspace: workspaces(database), jobs: grantJobs(database), companion: companionStore(database), checkins: checkinStore(database), delivery: deliveryStore(database), alerts: alertStore(database), messages: messagesPilot(database), triage: triageStore(database), mail: mailAccounts(database, secrets), approvals: approvalStore(database, secrets), asks: askLog(database) };
   },
 });
 accounts.openAll();
@@ -106,12 +107,13 @@ const companion = accounts.scoped('companion');
 const checkins = accounts.scoped('checkins');
 const delivery = accounts.scoped('delivery');
 const alerts = accounts.scoped('alerts');
+const messages = accounts.scoped('messages');
 const triage = accounts.scoped('triage');
 const linkedMail = accounts.scoped('mail');
 const approvals = accounts.scoped('approvals');
 const asks = accounts.scoped('asks');
 // Old requests go away on time even for someone who hasn't been back.
-const cleanAsks = () => { for (const account of accounts.all()) account.asks.cleanup(); };
+const cleanAsks = () => { for (const account of accounts.all()) { account.asks.cleanup(); account.messages.cleanup(); } };
 cleanAsks();
 setInterval(cleanAsks, 3600000).unref();
 
@@ -260,6 +262,7 @@ setInterval(async () => {
 // Sign in with Google is required whenever Google is set up. Without Google (local demo), each browser
 // gets its own private guest account instead. Bob is invite-only: see access.mjs for who may sign in.
 const signInRequired = googleConfigured;
+const messagesPilotEnabled = signInRequired && process.env.BOB_MESSAGES_PILOT === '1';
 const access = accessList({ dataDir, DatabaseSync });
 
 // Snapshot every few minutes, and once more when Bob is stopped (publishing stops the old copy).
@@ -1199,6 +1202,7 @@ function endAccess(key) {
   if (!account) return;
   account.db.prepare('DELETE FROM logins').run();
   account.delivery.removeAll(); // Their phones stop getting notifications too.
+  account.messages.revoke();
   const session = browsers.get(key);
   if (!session) return account.db.prepare('DELETE FROM paired_devices').run();
   codes.delete(session.code);
@@ -1665,8 +1669,9 @@ async function apiRoutes(req, res, path, session) {
   }
   if (path === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: pushKeys.publicKey, devices: delivery.devices(),
     alerts: alerts.settings(), available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 } });
+  if (path === '/api/messages-pilot' && req.method === 'GET') return send(res, 200, messagesPilotEnabled ? messages.status() : { connected:false, online:false, notices:[] });
   if (path === '/api/proactive' && req.method === 'GET') return send(res, 200, {
-    preference: alerts.chatPreference(), notices: alerts.chatNotices(),
+    preference: alerts.chatPreference(), notices: alerts.chatNotices(), textNotices: messagesPilotEnabled ? messages.status().notices : [],
     available: { email: mailSources(session).length > 0, calendar: alertCalendars(session).length > 0 }
   });
   if (path === '/api/sorted' && req.method === 'GET') return send(res, 200, { emails: triage.list(), ai: modelConfigured() });
@@ -1722,7 +1727,7 @@ async function apiRoutes(req, res, path, session) {
       pairingPending: (codes.get(session.code)?.expires ?? 0) > Date.now(),
       account: (({ email, name, login, guest }) => ({ id: session.id, email: email ?? null, name: name ?? null, login: login ?? null, guest: guest === '1',
         admin: signInRequired && Boolean(email) && access.isAdmin(email) }))(profileOf(session.account)),
-      signInRequired,
+      signInRequired, messagesPilotEnabled,
       // Requests are only logged where an admin can read them, and each person is told once.
       asksLogged: signInRequired, asksNotice: signInRequired && !asks.told(),
       tasks: db.prepare(`SELECT tasks.id, title, mode, status, draftId, subject, body
@@ -2060,13 +2065,24 @@ async function apiRoutes(req, res, path, session) {
     triage.rule(text(input.address, 254).toLowerCase(), text(input.level, 10));
     return send(res, 200, { emails: triage.list() });
   }
+  if (path === '/api/messages-pilot/pair') {
+    if (!messagesPilotEnabled || !input.consent || input.consent !== 'selected-read-only-signals') throw problem(403, 'Sign in and explicitly approve the selected Messages pilot.');
+    return send(res, 200, messages.pair(session.account.key));
+  }
+  if (path === '/api/messages-pilot/revoke') {
+    messages.revoke();
+    return send(res, 200, { disconnected: true });
+  }
   if (path === '/api/proactive/settings') {
     if (typeof input.on !== 'boolean') throw problem(400, 'Choose whether Bob should send proactive updates.');
     alerts.setChat(input.on);
     if (input.timeZone) alerts.setTimeZone(calendarZone(input.timeZone));
     return send(res, 200, { preference: alerts.chatPreference(), notices: alerts.chatNotices() });
   }
-  if (path === '/api/proactive/dismiss') return send(res, 200, { dismissed: alerts.dismissChat(text(input.id, 64)) });
+  if (path === '/api/proactive/dismiss') {
+    const id = text(input.id, 64);
+    return send(res, 200, { dismissed: id.startsWith('messages:') ? messages.dismiss(id) : alerts.dismissChat(id) });
+  }
   if (path === '/api/push/settings') {
     alerts.turn(text(input.kind, 20), input.on === true);
     return send(res, 200, { alerts: alerts.settings() });
@@ -2094,6 +2110,7 @@ async function apiRoutes(req, res, path, session) {
   if (path === '/api/memory/forget-all') {
     if (input.confirm !== 'forget everything') throw problem(400, 'Confirm before Bob forgets everything.');
     companion.forgetAll();
+    messages.revoke();
     alerts.clearChatNotices();
     asks.clear();
     return send(res, 200, { forgotten: true });
@@ -2233,6 +2250,18 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
     const url = new URL(req.url, origin);
     const path = url.pathname;
+    if (path === '/device/messages/event' || path === '/device/messages/heartbeat') {
+      if (req.method !== 'POST') throw problem(405, 'Use POST.');
+      const match = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);
+      const account = match && accounts.find(match[2]);
+      if (!messagesPilotEnabled || !account || !access.allows(identityOf(account)) || !account.messages.authenticated(match[1])) throw problem(401, 'Messages pilot is disconnected.');
+      const input = await json(req, 2048);
+      if (path.endsWith('/heartbeat')) {
+        account.messages.heartbeat(match[1]);
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 200, account.messages.event(match[1], input));
+    }
     if (path.startsWith('/device/')) return await deviceRoute(req, res, path);
     if (path === '/auth/signin' && req.method === 'GET') return signIn(res);
     if (path === '/auth/callback' && pendingSignins.has(url.searchParams.get('state'))) return await signInCallback(res, url);

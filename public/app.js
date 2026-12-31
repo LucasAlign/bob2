@@ -77,6 +77,10 @@ function openView(name, { navigate = true, focus = true } = {}) {
   const calendarWasHidden = $('calendar').hidden;
   const previousView = currentView;
   currentView = name;
+  if (name !== 'connections') {
+    $('messages-pilot-token').value = '';
+    $('messages-pilot-token-box').hidden = true;
+  }
   document.body.dataset.screen = name;
   document.querySelectorAll('[data-view]').forEach(view => {
     view.hidden = view.id !== name;
@@ -176,6 +180,42 @@ $('file-manager').addEventListener('click', async () => {
   } finally { button.disabled = false; }
 });
 
+let messagesPilotLoading = false;
+async function refreshMessagesPilot(enabled = true) {
+  if (!enabled || messagesPilotLoading) {
+    if (!enabled) $('messages-pilot-status').textContent = 'Sign in to pair a Mac.';
+    return;
+  }
+  messagesPilotLoading = true;
+  try {
+    const state = await api('messages-pilot');
+    $('messages-pilot-status').textContent = state.connected
+      ? state.online ? 'Mac helper connected.' : 'Mac helper is waiting or offline; no complete coverage promised.'
+      : 'Not connected.';
+    $('messages-pilot-pair').hidden = state.connected;
+    $('messages-pilot-revoke').hidden = !state.connected;
+  } finally { messagesPilotLoading = false; }
+}
+$('messages-pilot-pair').addEventListener('click', async () => {
+  const btn = $('messages-pilot-pair'); btn.disabled = true;
+  try {
+    const { token } = await api('messages-pilot/pair', { consent: 'selected-read-only-signals' });
+    $('messages-pilot-token').value = token;
+    $('messages-pilot-token-box').hidden = false;
+    await refreshMessagesPilot();
+  } catch (error) { $('messages-pilot-status').textContent = error.message; }
+  finally { btn.disabled = false; }
+});
+$('messages-pilot-revoke').addEventListener('click', async () => {
+  try {
+    await api('messages-pilot/revoke', {});
+    $('messages-pilot-token').value = '';
+    $('messages-pilot-token-box').hidden = true;
+    await refreshMessagesPilot();
+    window.dispatchEvent(new Event('bob:proactive'));
+  } catch (error) { $('messages-pilot-status').textContent = error.message; }
+});
+
 async function refresh() {
   const state = await api('status');
   const initial = firstStatus;
@@ -219,6 +259,8 @@ async function refresh() {
   $('connected-search-status').textContent = state.googleConfigured ?
     (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : state.driveEnded ? 'Google ended Bob’s connection to Google Drive. Connect it again below.' : 'Connect Google Drive so Bob can find your files there.') :
     'Google Drive needs Google setup on this Bob.';
+  $('messages-pilot-section').hidden = !state.messagesPilotEnabled;
+  if (state.messagesPilotEnabled) refreshMessagesPilot().catch(() => {});
   $('device').textContent = state.device
     ? state.device.name + (state.device.online ? ' is connected' : ' is offline')
     : 'Set up your computer so Bob can find your files.';

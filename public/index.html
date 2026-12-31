@@ -593,6 +593,17 @@
       <button id="other-mail-add" class="quiet" type="button">Add a different email</button>
       <p class="muted">“Use Outlook on my computer” is for the Outlook program on a Windows PC, such as Outlook 2019. Bob can use the email and calendar there, always asks you before it sends or deletes anything, and needs the computer to be on.</p>
       <p id="other-mail-status" role="status"></p>
+      <div id="messages-pilot-section" hidden>
+      <h3>Messages (read-only pilot)</h3>
+      <p class="muted">Requires a supported Mac running Apple Messages and a local BlueBubbles bridge. Choose specific conversations on your Mac. Bob receives only a label and a possible-reply/deadline signal, never the message text. It cannot send messages.</p>
+      <p id="messages-pilot-status" role="status"></p>
+      <button id="messages-pilot-pair" class="primary" type="button" hidden>Approve and pair Messages pilot</button>
+      <button id="messages-pilot-revoke" class="quiet" type="button" hidden>Disconnect Messages and erase signals</button>
+      <div id="messages-pilot-token-box" hidden>
+        <p class="muted">Copy this device token into your Mac helper setup. It is shown only once. Do not share it.</p>
+        <textarea id="messages-pilot-token" rows="3" readonly aria-label="Messages pilot device token"></textarea>
+      </div>
+      </div>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
       <button id="helper-open" class="primary" type="button">Set up my computer</button>
