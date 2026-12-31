@@ -48,8 +48,43 @@ test('contact chat is usable at phone and desktop widths and opens real Activity
     assert.ok(await page.locator('.contact-avatar').isVisible());
     assert.ok(await page.locator('#answer').isVisible());
     assert.equal(await page.locator('#pending-reply').isVisible(), false);
-    assert.equal(await page.locator('#request-turn').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(166, 42, 59)');
-    assert.equal(await page.locator('#answer').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(240, 241, 243)');
+    const desktop = viewport.width >= 48 * 16;
+    assert.equal(await page.locator('#request-turn').evaluate(el => getComputedStyle(el).backgroundColor),
+      desktop ? 'rgb(48, 49, 54)' : 'rgb(166, 42, 59)');
+    assert.equal(await page.locator('#answer').evaluate(el => getComputedStyle(el).backgroundColor),
+      desktop ? 'rgb(243, 243, 244)' : 'rgb(240, 241, 243)');
+    if (desktop) {
+      const brand = await page.locator('.brand').boundingBox();
+      const transcript = await page.locator('#home').boundingBox();
+      const composer = await page.locator('#request-form').boundingBox();
+      assert.ok(Math.abs(brand.x - transcript.x) < 2, 'contact heading aligns with conversation');
+      assert.ok(Math.abs(composer.x - transcript.x) < 2 && Math.abs(composer.width - transcript.width) < 2,
+        'composer shares the reading column');
+      assert.ok((await page.locator('.top').boundingBox()).height < 60, 'compact heading');
+      assert.equal(await page.locator('#ask').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(41, 42, 45)');
+      const contrast = await page.evaluate(() => {
+        const luminance = rgb => rgb.match(/\d+/g).map(Number).slice(0, 3)
+          .map(x => x / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+          .reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0);
+        return ['#request-turn', '#answer', '#ask'].map(selector => {
+          const { color, backgroundColor } = getComputedStyle(document.querySelector(selector));
+          const [a, b] = [luminance(color), luminance(backgroundColor)].sort((x, y) => y - x);
+          return (a + .05) / (b + .05);
+        });
+      });
+      assert.ok(contrast.every(value => value >= 4.5), 'desktop bubbles and send button meet AA contrast');
+      await page.locator('#request').fill('What is on my calendar tomorrow?');
+      await page.locator('#ask').click();
+      await page.waitForFunction(() => !document.getElementById('ask').disabled && !document.getElementById('answer').hidden);
+      const read = page.getByRole('button', { name: 'Read aloud' });
+      assert.ok(await read.isVisible(), 'Read aloud remains available in the reply');
+      const readBox = await read.boundingBox();
+      assert.ok(readBox.height >= 24 && readBox.height < 34, 'compact secondary action still has a usable target');
+      assert.equal(await read.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+      await read.focus();
+      assert.equal(await read.evaluate(el => document.activeElement === el && el.tabIndex === 0), true);
+      assert.equal(await page.locator('#request-turn').innerText(), 'What is on my calendar tomorrow?');
+    }
     for (const selector of ['.brand', '#photo', '#ask']) {
       const box = await page.locator(selector).boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width + .5 && box.height >= 40, selector + ' fits ' + viewport.width);

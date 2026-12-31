@@ -689,3 +689,124 @@ body[data-screen=home] .push-offer { margin: .4rem 0; }
 #proactive-notices .checkin-card { width: fit-content; max-width: min(100%, 40rem); background: var(--incoming); border: 0; border-radius: 1.15rem 1.15rem 1.15rem .3rem; }
 #proactive-notices .notice-time { font-size: .82rem; font-weight: 500; color: var(--muted); margin-bottom: .35rem; }
 #proactive-notices .notice-body { white-space: pre-wrap; font-weight: 400; overflow-wrap: anywhere; }
+
+
+/* Desktop is a conversation with a contact, rather than a product dashboard.
+   Preserve the physical mobile viewport/composer rules and the existing tools,
+   live status, and approval flows. Bob's red stapler stays as the avatar; the
+   conversation itself uses a quiet, neutral palette. */
+@media (min-width: 48rem) {
+  body[data-screen=home] {
+    --chat-width: 48rem;
+    --page: #ffffff;
+    --surface: #ffffff;
+    --raised: #f5f5f6;
+    --field: #ffffff;
+    --line: #e9e9ea;
+    --edge: #d7d7d9;
+    --text: #222222;
+    --muted: #62626a;
+    --accent: #3f4145;
+    --button: #292a2d;
+    --button-text: #ffffff;
+    --outgoing: #303136;
+    --incoming: #f3f3f4;
+  }
+
+  /* Align the little contact heading with the actual reading column. */
+  body[data-screen=home] .top {
+    padding-block: max(.25rem, env(safe-area-inset-top)) .25rem;
+    min-height: 3.3rem;
+    border-color: var(--line);
+    justify-content: flex-start;
+  }
+  body[data-screen=home] .top-left {
+    width: min(100%, var(--chat-width));
+    margin-inline: auto;
+  }
+  body[data-screen=home] .brand {
+    gap: .5rem;
+    min-height: 2.4rem;
+    padding: .25rem .35rem;
+    border-radius: .6rem;
+  }
+  body[data-screen=home] .brand:hover { background: var(--raised); }
+  body[data-screen=home] .contact-avatar { width: 1.65rem; height: 1.65rem; }
+  body[data-screen=home] .contact-identity strong { font-size: .95rem; font-weight: 600; }
+
+  body[data-screen=home] main { padding-inline: max(1.5rem, env(safe-area-inset-left)) max(1.5rem, env(safe-area-inset-right)); }
+  body[data-screen=home] #home, body[data-screen=home] .dock-inner { max-width: var(--chat-width); }
+  body[data-screen=home] #home { padding: .9rem 0 .8rem; }
+  body[data-screen=home] .voice { padding-block: 1rem; }
+  body[data-screen=home] #greeting { font-size: 1.2rem; font-weight: 580; letter-spacing: -.02em; color: var(--text); }
+  body[data-screen=home] .welcome-note { font-size: .9rem; margin-bottom: 0; }
+
+  body[data-screen=home] .transcript { gap: .2rem; margin-bottom: .15rem; }
+  body[data-screen=home] :is(.request-turn,.reply-turn) {
+    max-width: min(78%, 36rem);
+    margin-block: .45rem;
+    padding: .65rem .85rem;
+    line-height: 1.5;
+    font-size: .96rem;
+  }
+  body[data-screen=home] .request-turn { border-radius: 1.15rem 1.15rem .4rem 1.15rem; }
+  body[data-screen=home] .reply-turn { border-radius: 1.15rem 1.15rem 1.15rem .4rem; }
+  body[data-screen=home] .transcript-day { color: var(--muted); font-weight: 500; font-size: .8rem; margin: 1rem 0 .45rem; }
+  body[data-screen=home] #answer.home-panel,
+  body[data-screen=home] .heads-up {
+    max-width: min(88%, 40rem);
+    padding: .75rem .9rem;
+    font-size: .96rem;
+    line-height: 1.5;
+    border-radius: 1.15rem 1.15rem 1.15rem .4rem;
+  }
+  body[data-screen=home] #answer .agent-text { font-size: .96rem; }
+
+  /* Real updates and reviewable actions stay in the conversation. Visually
+     distinguish their controls from plain messages instead of adding a menu. */
+  body[data-screen=home] :is(#checkins,#proactive-notices) .checkin-card,
+  body[data-screen=home] #answer.home-panel:has(#answer-content :is(form,table,iframe,.browser-preview)) {
+    background: var(--surface); border: 1px solid var(--line);
+  }
+  body[data-screen=home] :is(#checkins,#proactive-notices) .checkin-card {
+    width: fit-content; max-width: min(88%, 40rem); border-radius: 1rem;
+  }
+  body[data-screen=home] :is(#checkins,#proactive-notices) .checkin-card p { font-size: .94rem; }
+  body[data-screen=home] #proactive-notices .notice-time { font-size: .8rem; font-weight: 500; }
+  body[data-screen=home] :is(.checkin-actions,.agent-meta,.agent-suggestions,.agent-plan,.email-confirm) button,
+  body[data-screen=home] :is(#answer,#heads-up) .big-button {
+    min-height: 2.4rem; padding: .48rem .72rem; font-size: .88rem; font-weight: 600; border-radius: .55rem;
+  }
+  /* Listening is optional, not another panel inside a normal reply. The
+     native button remains focusable, and has a comfortable desktop hit target. */
+  body[data-screen=home] #answer-content > .read-aloud {
+    display: inline-flex; align-items: center; min-height: 1.65rem;
+    padding: .15rem .35rem; margin: 0; border-radius: .3rem;
+    font-size: .82rem; font-weight: 500; color: var(--muted); background: transparent;
+  }
+  body[data-screen=home] #answer-content > .read-aloud:hover { color: var(--text); text-decoration: underline; }
+  body[data-screen=home] .agent-meta { color: var(--muted); font-size: .8rem; }
+  body[data-screen=home] .agent-feedback > button:not(.primary) {
+    background: transparent; border: 1px solid var(--line);
+  }
+  body[data-screen=home] .agent-feedback > button:not(.primary):hover { background: var(--surface); }
+  body[data-screen=home] .approval-dialog {
+    width: min(33rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); border: 1px solid var(--line);
+  }
+
+  body[data-screen=home] .dock { padding: .5rem 1.5rem max(1.1rem, env(safe-area-inset-bottom)); }
+  body[data-screen=home] #voice-note { font-size: .8rem; margin-bottom: .35rem; }
+  body[data-screen=home] .composer {
+    border-radius: 1.35rem; border-color: var(--edge);
+    padding: .32rem; background: var(--field);
+  }
+  body[data-screen=home] .composer:focus-within { border-color: #77777e; outline: 1px solid #77777e; }
+  body[data-screen=home] .composer-row { gap: .3rem; }
+  body[data-screen=home] .composer textarea { padding: .65rem .3rem; font-size: .96rem; }
+  body[data-screen=home] .composer-button { border-radius: 50%; }
+  body[data-screen=home] #photo, body[data-screen=home] #mic { background: transparent; color: var(--muted); }
+  body[data-screen=home] #photo:hover, body[data-screen=home] #mic:hover { background: var(--raised); color: var(--text); }
+  body[data-screen=home] #mic[aria-pressed=true] { background: var(--outgoing); color: #fff; }
+  body[data-screen=home] #ask { background: var(--button); color: var(--button-text); }
+  body[data-screen=home] #ask .send-icon { width: 1.05rem; height: 1.05rem; }
+}
