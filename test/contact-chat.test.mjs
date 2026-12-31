@@ -104,7 +104,7 @@ test('proactive notices appear as actionable chat messages, not a menu', { skip:
   });
   await page.goto(origin);
   await page.getByRole('button', { name: 'Yes, keep me posted' }).click();
-  const notice = page.locator('#proactive-notices .checkin-card');
+  const notice = page.locator('#proactive-notices .checkin-card').filter({ hasText: 'Project review' });
   await notice.waitFor();
   assert.match(await notice.innerText(), /Project review/);
   assert.match(await notice.innerText(), /<img src=x onerror=alert\(1\)>/);
@@ -177,4 +177,72 @@ test('mobile composer stays inside the visual viewport with browser bars and key
   assert.equal(await page.locator('#request-turn').innerText(), 'Second message');
   await page.evaluate(() => window.testVisibleViewport(844));
   await checkComposer(844);
+});
+
+test('reading older chat stays put during new messages and layout changes', { skip: !executablePath }, async context => {
+  const dir = mkdtempSync(join(tmpdir(), 'bob-chat-scroll-'));
+  const port = 14300 + Math.floor(Math.random() * 300), origin = 'http://localhost:' + port;
+  const server = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, BOB_HOST: '127.0.0.1', BOB_PORT: String(port), BOB_ORIGIN: origin, BOB_DATA: dir, OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' } });
+  context.after(() => { server.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); });
+    server.on('exit', code => reject(new Error('Server exited ' + code)));
+  });
+  const browser = await chromium.launch({ executablePath });
+  context.after(() => browser.close());
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+    const page = await browser.newPage({ viewport });
+    await page.route('**/api/companion', route => route.fulfill({ json: {
+      memories: [], turns: Array.from({ length: 20 }, (_, i) => ({
+        role: i % 2 ? 'assistant' : 'user', text: `Message ${i}: ` + 'Conversation history. '.repeat(30), created: Date.now() - (20 - i) * 1000,
+      })),
+    } }));
+    await page.goto(origin);
+    await page.waitForFunction(() => {
+      const s = document.querySelector('main');
+      return s.scrollHeight - s.clientHeight > 900 && s.scrollHeight - s.clientHeight - s.scrollTop < 2;
+    });
+    const before = await page.evaluate(() => {
+      const s = document.querySelector('main');
+      // Updates can queue a follow frame before a manual scroll event is delivered.
+      document.querySelector('#transcript').append(Object.assign(document.createElement('p'), { textContent: 'New message' }));
+      s.scrollTop -= 40;
+      return s.scrollTop;
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(Math.abs(await page.locator('main').evaluate(s => s.scrollTop) - before) < 2, 'small upward scroll must not snap back during a queued update');
+    const reading = await page.locator('main').evaluate(s => { s.scrollTop -= 500; return s.scrollTop; });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => document.querySelector('#transcript').append(Object.assign(document.createElement('p'), { textContent: 'Another incoming message' })));
+    await page.waitForTimeout(80);
+    assert.ok(Math.abs(await page.locator('main').evaluate(s => s.scrollTop) - reading) < 2, 'new messages must preserve an earlier reading position');
+    await page.setViewportSize({ ...viewport, height: viewport.height - 100 });
+    await page.waitForTimeout(80);
+    assert.ok(Math.abs(await page.locator('main').evaluate(s => s.scrollTop) - reading) < 2, 'viewport resize must not jump to newest');
+    await page.locator('main').evaluate(s => { s.scrollTop = s.scrollHeight; });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => document.querySelector('#transcript').append(Object.assign(document.createElement('p'), { textContent: 'More conversation '.repeat(20) })));
+    await page.waitForTimeout(80);
+    assert.ok(await page.locator('main').evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop < 2), 'returning to bottom resumes following');
+    // A new request is an intentional jump, even after reading older messages.
+    await page.locator('main').evaluate(s => { s.scrollTop = 100; });
+    await page.waitForTimeout(80);
+    await page.locator('#request').fill('Hello again');
+    await page.locator('#ask').click();
+    await page.waitForFunction(() => !document.getElementById('ask').disabled && !document.getElementById('answer').hidden);
+    await page.waitForFunction(() => {
+      const s = document.querySelector('main');
+      return s.scrollHeight - s.clientHeight - s.scrollTop < 2;
+    });
+    // A long answer may initially position itself at its beginning, but must
+    // not force the reader back there after they return to the bottom.
+    await page.locator('#answer-content').evaluate(el => { el.textContent = 'Long answer. '.repeat(1000); });
+    await page.waitForTimeout(80);
+    await page.locator('main').evaluate(s => { s.scrollTop = s.scrollHeight; });
+    await page.waitForTimeout(80);
+    await page.locator('#answer-content').evaluate(el => { el.append(' Another update.'); });
+    await page.waitForTimeout(80);
+    assert.ok(await page.locator('main').evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop < 2), 'long answer must not reset after scrolling to its end');
+    await page.close();
+  }
 });
