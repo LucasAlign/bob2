@@ -28,7 +28,9 @@ export function followConversation($, scroller) {
   const home = $('home');
   let following = true;
   let frame = 0;
-  const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2;
+  let lastTop = scroller.scrollTop;
+  let touchY = null;
   let main = false;
   const hasChat = () => ['transcript', 'request-turn', 'answer', 'proposal-panel', 'checkins', 'proactive-notices'].some(id => !$(id).hidden);
   const conversing = () => !main && hasChat();
@@ -43,33 +45,61 @@ export function followConversation($, scroller) {
     document.body.classList.toggle('can-go-back', !$('go-back').hidden);
   }
 
+  // Remember Bob's own scroll writes immediately; scroll events can arrive on a later
+  // frame. Never ignore a manual scroll merely because a mutation queued a follow frame.
+  function moveTo(top) {
+    scroller.scrollTop = top;
+    lastTop = scroller.scrollTop;
+  }
+  function readPosition() {
+    if (main || document.body.dataset.screen !== 'home') return;
+    const top = scroller.scrollTop;
+    if (top < lastTop - .5 && !atBottom()) following = false;
+    else if (top > lastTop + .5 && atBottom()) following = true;
+    lastTop = top;
+  }
+
   function settle() {
     frame = 0;
     arrows();
     home.classList.toggle('conversing', conversing());
     home.classList.toggle('at-main', main);
-    if (main) { scroller.scrollTop = 0; return; }
+    if (main) { moveTo(0); return; }
+    readPosition();
     if (!following || document.body.dataset.screen !== 'home') return;
     const turn = $('request-turn');
     const answer = $('answer');
     // A long answer is read from its top, with the question just above it, like a chat app does.
     if (!turn.hidden && !answer.hidden && turn.offsetHeight + answer.offsetHeight + 24 > scroller.clientHeight) {
-      scroller.scrollTop = turn.offsetTop - scroller.offsetTop - 12;
+      moveTo(turn.offsetTop - scroller.offsetTop - 12);
       following = false;
-    } else scroller.scrollTop = scroller.scrollHeight;
+    } else moveTo(scroller.scrollHeight);
   }
   const soon = () => { if (!frame) frame = requestAnimationFrame(settle); };
 
   new MutationObserver(soon).observe(home, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'open'] });
   // Scrolling up by hand stops the following; coming back to the bottom starts it again.
-  scroller.addEventListener('scroll', () => { if (!frame) following = nearBottom(); }, { passive: true });
+  scroller.addEventListener('scroll', readPosition, { passive: true });
+  // Mobile momentum scroll events may lag the gesture. Stop following as soon as a
+  // finger or wheel moves toward earlier messages, including very small scrolls.
+  const pause = () => { if (conversing() && document.body.dataset.screen === 'home') following = false; };
+  scroller.addEventListener('wheel', event => { if (event.deltaY < 0) pause(); }, { passive: true });
+  scroller.addEventListener('touchstart', event => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null; }, { passive: true });
+  scroller.addEventListener('touchmove', event => {
+    const y = event.touches.length === 1 ? event.touches[0].clientY : null;
+    if (touchY !== null && y !== null && y > touchY + 1) pause();
+    touchY = y;
+  }, { passive: true });
+  const endTouch = () => { touchY = null; };
+  scroller.addEventListener('touchend', endTouch, { passive: true });
+  scroller.addEventListener('touchcancel', endTouch, { passive: true });
   new ResizeObserver(soon).observe(scroller);
   soon();
   return {
     // Called when the person sends something: jump to the bottom and follow Bob's answer.
-    sent() { main = false; following = true; soon(); },
+    sent() { main = false; lastTop = scroller.scrollTop; following = true; soon(); },
     // The main screen, with the chat put aside but not cleared; false brings the chat back.
-    showMain(show) { main = show; following = !show; settle(); },
+    showMain(show) { main = show; lastTop = scroller.scrollTop; following = !show; settle(); },
     arrows,
   };
 }
