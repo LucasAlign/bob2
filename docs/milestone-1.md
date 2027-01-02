@@ -24,7 +24,7 @@ Audited 2026-12-15 on `main` at `0a11f65`. Before this branch: 81 of 83 tests pa
 | 1 | File attachments (PDF, DOCX) in chat | Missing | Grants can read files in the browser. Chat can't. |
 | 1 | Voice input and spoken replies | Partial | Uses the browser's own speech features, so it varies by browser. There are no automated tests. |
 | 1 | Conversation synced across devices | Partial | The ongoing conversation is stored on the server. Projects, notes, and tasks live in the browser, with a backup on the server and "Linked devices" to move them. |
-| 1 | SMS, Slack, live voice | Missing | |
+| 1 | SMS, Slack, live voice | Partial | Texting Bob on a Twilio number is built (`sms.mjs`, `test/sms.test.mjs`). Slack and live voice are missing. |
 | 1 | Private vs shared-channel separation | Missing | There are no shared channels yet. |
 | 2 | Web search | Missing | Bob can read a pasted public link, but it can't search the web. |
 | 2 | Gmail search and reading | Partial | Built and tested with mocks only. The Google app is in Testing mode, so tokens expire after 7 days. |

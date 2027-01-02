@@ -39,6 +39,7 @@ import { messagesPilot } from './messages-pilot.mjs';
 import { triageStore } from './triage.mjs';
 import { vapidKeys } from './push.mjs';
 import { categoryFor, outcomeScores } from './router.mjs';
+import { emptyTwiml, sendTwilioText, smsChat, smsConfig, validSignature } from './sms.mjs';
 import { backupTarget, missingProductionSecrets, restoreIfEmpty, snapshotter } from './backup.mjs';
 
 const origin = new URL(process.env.BOB_ORIGIN ?? 'http://localhost:3210').origin;
@@ -1195,6 +1196,38 @@ const emailOf = account => account.db.prepare("SELECT value FROM profile WHERE k
 // Who this is on the access list: their Google email, or the name they sign in with.
 const identityOf = account => emailOf(account) ?? account.db.prepare("SELECT value FROM profile WHERE key = 'login'").get()?.value ?? null;
 
+// Texting Bob (see sms.mjs). Off unless all four Twilio secrets are set.
+const smsSettings = smsConfig();
+const sms = smsSettings && smsChat({
+  config: smsSettings,
+  send: (to, body) => sendTwilioText(smsSettings, to, body),
+  ask: (identity, request, history) => textAnswer(identity, request, history),
+});
+
+function accountFor(identity) {
+  accounts.openAll();
+  return accounts.all().find(account => identityOf(account)?.toLowerCase() === identity) ?? null;
+}
+
+// Runs one text through the same agent as the chat, as that person, with their own connections.
+async function textAnswer(identity, request, history) {
+  const account = accountFor(identity);
+  if (!account || (signInRequired && !access.allows(identityOf(account)))) {
+    return 'This number isn’t linked to a Bob account yet. Sign in to Bob once, then text again.';
+  }
+  return accounts.run(account, async () => {
+    const session = sessionFor(account);
+    await refreshTokens(session);
+    try {
+      const result = await agentRoute(session, { request, history, timeZone: smsSettings.timeZone });
+      if (!result || result.unavailable) return 'Bob can’t answer right now.';
+      const reply = result.reply ?? '';
+      // Sending, saving, and deleting still need a tap in Bob, so texts only point there.
+      return result.actions?.length ? reply + '\n\nOpen Bob to review and approve: ' + origin : reply;
+    } finally { vault.sync(session); }
+  });
+}
+
 // Ends every login, pairing code, and paired computer for an account (used when an admin removes someone).
 // Their saved information stays in their own database, so it is all still there if they are invited back.
 function endAccess(key) {
@@ -2250,6 +2283,15 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
     const url = new URL(req.url, origin);
     const path = url.pathname;
+    if (path === '/sms/twilio') {
+      if (req.method !== 'POST') throw problem(405, 'Use POST.');
+      if (!sms) throw problem(404, 'Texting isn’t set up on this Bob.');
+      const params = Object.fromEntries(new URLSearchParams((await received(req, 16000)).toString('utf8')));
+      if (!validSignature(smsSettings.authToken, origin + req.url, params, req.headers['x-twilio-signature'])) throw problem(403, 'Signature check failed.');
+      sms.receive(params).catch(error => console.error('Text to Bob:', error.message));
+      res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8' });
+      return res.end(emptyTwiml);
+    }
     if (path === '/device/messages/event' || path === '/device/messages/heartbeat') {
       if (req.method !== 'POST') throw problem(405, 'Use POST.');
       const match = req.headers.authorization?.match(/^Bearer (([a-f0-9]{32})\.[a-f0-9]{64})$/);

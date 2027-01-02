@@ -335,6 +335,16 @@ The pilot operator does this once. Testers then use **Connect Google** and appro
 
 Bob checks the primary calendar and attempts to check the recipient's free/busy calendar. When sharing is unavailable it labels suggestions as availability from your calendar. Slots are weekdays from 9 a.m. to 5 p.m. in the browser timezone, within the next seven days. Google sign-ins stay connected across restarts. Bob saves them encrypted in its database and renews them automatically. Set `BOB_SECRET` to a long random value to choose the encryption key yourself; otherwise Bob creates `secret.key` next to the database. Choose **Disconnect** to remove a saved sign-in. If you connected before this change, connect once more so Google grants renewal.
 
+## Texting Bob
+
+Bob can answer texts on a Twilio number. Someone texts the number, Bob runs the same agent as the chat for that person, and texts the answer back. Only the phone numbers listed in `BOB_SMS_CONTACTS` get an answer; texts from any other number are ignored, so strangers can't run up the bill. Anything that sends, saves or deletes still needs a tap in Bob, so a text only says what Bob would do and links to Bob.
+
+1. In Replit **Secrets**, add `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` (Twilio console, Account info), `TWILIO_PHONE_NUMBER` (for example `+14842184699`) and `BOB_SMS_CONTACTS`: each phone and the email or name that person signs in to Bob with, like `+16105550100=you@example.com`, separated by commas. Optional: `BOB_SMS_TIME_ZONE` (default `America/New_York`).
+2. In Twilio, open the number, and under Messaging set **A message comes in** to Webhook, `https://bob.lucasalign.com/sms/twilio`, HTTP POST.
+3. Publish Bob. Texting stays off until all four secrets are set.
+
+US carriers block texts from a local (10DLC) number until the number is registered for A2P 10DLC (a brand and a campaign), so Bob can receive texts before that but its replies won't arrive. Bob checks Twilio's signature on every incoming text, keeps the last few texts of each conversation in memory only (they start fresh after six quiet hours or a restart), and answers at most 30 texts an hour per phone.
+
 ## Windows and phone
 
 Until the person allows the whole computer, the companion searches only the selected folder and its subfolders. It skips links and junctions, and returns filenames, folder names, modification times, and a short preview of text and Word files. **Open on Windows** uses the file's default app on the paired PC. Bob pairs one Windows companion per browser session. Pairing survives a Bob restart: the server keeps only a hash of the helper's token, and the helper saves its token for the Windows user (encrypted with DPAPI) under `%LOCALAPPDATA%\Bob`, so reopening the helper reconnects without a new code. **Disconnect Windows** removes the pairing for good. Pair again after upgrading from the proposal pilot.
