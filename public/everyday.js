@@ -1385,6 +1385,28 @@ export function createEveryday({ $, api, filesAccess, refresh, openView, openFol
         return;
       }
       const effectiveRequest = tidyTypos(resolvePhrase(request));
+      // Explicit owner pilot commands never reach a model or ordinary skill router.
+      // The server is the authority for identity, allowlist, and rate limits.
+      if (/^codex(?:\s+(?:start|status|cancel)\b|\s*$)/i.test(request.trim())) {
+        const result = await api('codex-pilot/command', { command: request, requestId: crypto.randomUUID() });
+        const nodes = [];
+        if (result.task) {
+          const details = result.task.result;
+          if (details) {
+            nodes.push(make('p', 'Verified test exit codes: before ' + details.baseline.exitCode + ', after ' + details.verified.exitCode + '.'));
+            const patch = make('pre', details.patch);
+            // Safe rendering; the patch is text, never interpreted as code or HTML.
+            nodes.push(patch);
+          }
+          if (['queued', 'running', 'cancel_requested'].includes(result.task.state)) {
+            nodes.push(button('Check demo status', () => ask('Codex status ' + result.task.id)));
+            if (result.task.cancellable) nodes.push(button('Cancel demo task', () => ask('Codex cancel ' + result.task.id)));
+          }
+        }
+        answer(result.message, ...nodes);
+        if (voice) say(result.message);
+        return;
+      }
       // "Cancel", "never mind", "stop": drop whatever Bob was asking, and take back a reminder Bob just set.
       if (isCancel(effectiveRequest)) {
         followUp = null;
