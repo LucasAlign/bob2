@@ -216,6 +216,24 @@ $('messages-pilot-revoke').addEventListener('click', async () => {
   } catch (error) { $('messages-pilot-status').textContent = error.message; }
 });
 
+let smsPairPending = false;
+async function refreshSmsPilot() {
+  const state = await api('sms-pilot');
+  if (state.enabled) { smsPairPending = false; $('sms-pilot-status').textContent = 'Texting connected. Send PING to ' + state.number + ' to test.'; }
+  else if (!state.pending) { smsPairPending = false; $('sms-pilot-status').textContent = 'Not connected.'; }
+  else if (!smsPairPending) $('sms-pilot-status').textContent = state.pending ? 'Waiting for your pairing text. Regenerate code if needed.' : 'Not connected.';
+}
+$('sms-pilot-pair').addEventListener('click', async () => {
+  try {
+    const result = await api('sms-pilot/pair', { consent:'dedicated-text-test' });
+    smsPairPending = true;
+    $('sms-pilot-status').textContent = 'Text ' + result.code + ' to ' + result.number + ' within 10 minutes.';
+  } catch (error) { $('sms-pilot-status').textContent = error.message; }
+});
+$('sms-pilot-revoke').addEventListener('click', async () => {
+  try { await api('sms-pilot/revoke', {}); smsPairPending = false; await refreshSmsPilot(); }
+  catch (error) { $('sms-pilot-status').textContent = error.message; }
+});
 async function refresh() {
   const state = await api('status');
   const initial = firstStatus;
@@ -259,6 +277,8 @@ async function refresh() {
   $('connected-search-status').textContent = state.googleConfigured ?
     (state.driveSearchConnected ? 'Google Drive is connected. Bob can find your files there.' : state.driveEnded ? 'Google ended Bob’s connection to Google Drive. Connect it again below.' : 'Connect Google Drive so Bob can find your files there.') :
     'Google Drive needs Google setup on this Bob.';
+  $('sms-pilot-section').hidden = !state.smsPilotAvailable;
+  if (state.smsPilotAvailable) refreshSmsPilot().catch(() => {});
   $('messages-pilot-section').hidden = !state.messagesPilotEnabled;
   if (state.messagesPilotEnabled) refreshMessagesPilot().catch(() => {});
   $('device').textContent = state.device

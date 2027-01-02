@@ -604,6 +604,13 @@
         <textarea id="messages-pilot-token" rows="3" readonly aria-label="Messages pilot device token"></textarea>
       </div>
       </div>
+      <div id="sms-pilot-section" hidden>
+      <h3>Bob’s texting number (pilot)</h3>
+      <p class="muted">Text Bob from your approved phone. This SMS connectivity test does not access your inbox, share private account data, or take actions. Texts are handled by the messaging carrier; standard rates may apply. Reply STOP or disconnect here.</p>
+      <p id="sms-pilot-status" role="status"></p>
+      <button id="sms-pilot-pair" class="primary" type="button">Approve and connect texting</button>
+      <button id="sms-pilot-revoke" class="quiet" type="button">Disconnect texting</button>
+      </div>
       <h3>Windows companion</h3>
       <p id="device" class="muted"></p>
       <button id="helper-open" class="primary" type="button">Set up my computer</button>
